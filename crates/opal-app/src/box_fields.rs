@@ -139,10 +139,12 @@ pub struct Fields<'a> {
 /// Fields for the box `p` (its position that of its point `POINTS[m.reference]`, from
 /// `m.origin`), in `m.unit` at `ppi`, and after them a menu of the units, a grid of the
 /// box's points, and what the position counts from (the canvas or a layer of `doc`, the
-/// image as it was before the box opened, and its point), as a two-column grid. Returns
-/// whether the user changed a number (choosing another unit, point or origin changes none:
-/// the caller shows the box measured so, in the pass this asks egui for at once); what was
-/// entered in the fields for the position, size and angle goes into `entered`.
+/// image as it was before the box opened, and its point) with a button that puts the box's
+/// point on it, as a two-column grid. Returns whether the user changed a number (choosing
+/// another unit, point or origin changes none: the caller shows the box measured so, in the
+/// pass this asks egui for at once); what was entered in the fields for the position, size
+/// and angle goes into `entered` (aligning enters 0 for both x and y). While the pointer or
+/// the focus is in them, [`measuring`] says so.
 pub fn fields(
     ui: &mut egui::Ui,
     p: &mut Params,
@@ -164,7 +166,7 @@ pub fn fields(
     };
     let from = format!("{} of {of}", POINTS[m.origin.point].1.to_lowercase());
     let measured = *m;
-    egui::Grid::new(("box-numbers", how.salt)).num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
+    let grid = egui::Grid::new(("box-numbers", how.salt)).num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
         // The numbers first, how they are measured after them: in a short panel, what shows
         // without scrolling is what is typed in most.
         let scope = Scope { doc: Some(doc), ppi, unit: m.unit, origin: counted, own: Some(own(&before)) };
@@ -219,13 +221,15 @@ pub fn fields(
         ui.label("Units");
         lengths::unit_menu(ui, &mut m.unit, &format!("{}-unit", how.salt));
         ui.end_row();
-        ui.label("Reference").on_hover_text(
-            "Which point of the box the position gives, and what a size or angle typed scales and turns it about.",
+        ui.label(BOX_POINT).on_hover_text(
+            "The point of the box that x and y place; a size or angle typed scales and turns the box about it. \
+             Choosing another moves nothing: x and y then give that point.",
         );
-        reference_grid(ui, &mut m.reference, None, how.salt);
+        reference_grid(ui, &mut m.reference, Some(BOX_POINT), how.salt);
         ui.end_row();
-        ui.label("From").on_hover_text(
-            "What the position counts from: a point of the canvas, or of what a layer holds (its bounds).",
+        ui.label(MEASURED_FROM).on_hover_text(
+            "The point x and y count from: one of the canvas, or of what a layer holds (its bounds). \
+             Choosing another moves nothing: x and y then count from it. Align puts the box's point on it.",
         );
         // The menu beside its label, the grid of its points in a row of its own below (in
         // one row, the grid would stand taller than the label's row).
@@ -239,10 +243,21 @@ pub fn fields(
                 }
             })
             .response
-            .widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, "From"));
+            .widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, MEASURED_FROM));
         ui.end_row();
-        ui.label("");
-        reference_grid(ui, &mut m.origin.point, Some("From"), &format!("{}-from", how.salt));
+        // In the labels' column, beside the grid (laid out in one row with the grid, it pushes
+        // the grid down). Offered unless the box's point is on it already, as the fields
+        // showed the box.
+        let there = before.x.abs() < 1e-9 && before.y.abs() < 1e-9;
+        let r = ui.add_enabled(!there, egui::Button::new("Align"));
+        if r.on_hover_text(format!("Move the box so that its {point} is on the {from}: x and y 0."))
+            .on_disabled_hover_text(format!("The box's {point} is on the {from} already."))
+            .clicked()
+        {
+            (p.x, p.y) = (0.0, 0.0);
+            entered.extend([(BoxNumber::X, "0".to_owned()), (BoxNumber::Y, "0".to_owned())]);
+        }
+        reference_grid(ui, &mut m.origin.point, Some(MEASURED_FROM), &format!("{}-from", how.salt));
         ui.end_row();
     });
     // The numbers above were shown measured as before: shown again at once, measured so now
@@ -250,7 +265,81 @@ pub fn fields(
     if *m != measured {
         ui.ctx().request_discard("a box's numbers are measured otherwise");
     }
+    note_engaged(ui, grid.response.rect, how.salt);
     *p != before
+}
+
+/// What the grid of the box's points is called.
+const BOX_POINT: &str = "Box point";
+/// What the menu and grid of what the position counts from are called.
+const MEASURED_FROM: &str = "Measured from";
+
+/// Notes this pass for [`measuring`] if the pointer or the focus is in a box's fields, which
+/// lie in `rect`. The fields told apart by `salt` ask for another pass when that changes,
+/// so that the canvas, which may be drawn before them, follows it.
+fn note_engaged(ui: &egui::Ui, rect: egui::Rect, salt: &str) {
+    let ctx = ui.ctx();
+    let focused = ctx.memory(|m| m.focused()).and_then(|id| ctx.read_response(id));
+    let now = ui.rect_contains_pointer(rect) || focused.is_some_and(|r| rect.contains_rect(r.rect));
+    if now {
+        // (Read outside `data_mut`, which holds the context's lock.)
+        let pass = ctx.cumulative_pass_nr();
+        ctx.data_mut(|d| d.insert_temp(engaged_id(), pass));
+    }
+    let was_id = egui::Id::unique(("box-numbers-engaged", salt));
+    if ctx.data(|d| d.get_temp::<bool>(was_id)) != Some(now) {
+        ctx.data_mut(|d| d.insert_temp(was_id, now));
+        ctx.request_repaint();
+    }
+}
+
+/// Where the pass in which a box's fields were last engaged is kept.
+fn engaged_id() -> egui::Id {
+    egui::Id::unique("box-numbers-engaged-pass")
+}
+
+/// Whether the canvas shows what a box's position measures (see [`draw_measured`]): while
+/// its numbers are open by it, or while the pointer or the focus is in its fields elsewhere
+/// (the tool settings), as of this pass or the last, which the canvas may be drawn before.
+pub fn measuring(ctx: &egui::Context, open_by_the_box: bool) -> bool {
+    let last: Option<u64> = ctx.data(|d| d.get_temp(engaged_id()));
+    open_by_the_box || last.is_some_and(|p| p + 1 >= ctx.cumulative_pass_nr())
+}
+
+/// The point the boxes' positions on document `d` count from, in the document as history
+/// has it (as the fields count from it).
+pub fn counted(d: &crate::doc::DocState) -> [f64; 2] {
+    let doc = d.history.doc();
+    counted_from(d.origin, doc).locate(doc).expect("counted_from gives one there")
+}
+
+/// Shows on the canvas what a box's position measures: a cross at `from`, the point it counts
+/// from, a dot at `point`, the box's point it gives (both in the document), and between them,
+/// dashed, x (along the document's x) and then y. `to_screen` turns document pixels into
+/// screen points.
+pub fn draw_measured(
+    painter: &egui::Painter,
+    from: [f64; 2],
+    point: [f64; 2],
+    accent: egui::Color32,
+    to_screen: &dyn Fn([f64; 2]) -> egui::Pos2,
+) {
+    use egui::{Color32, Shape, Stroke};
+    let (a, corner, b) = (to_screen(from), to_screen([point[0], from[1]]), to_screen(point));
+    let halo = Stroke::new(3.0, Color32::from_black_alpha(110));
+    let line = Stroke::new(1.0, accent);
+    for stroke in [halo, line] {
+        painter.extend(Shape::dashed_line(&[a, corner, b], stroke, 5.0, 3.0));
+    }
+    // The cross along the document's axes, as the lines run (the view may be turned).
+    const ARM: f32 = 7.0;
+    let along = |to: egui::Pos2| (to - a).normalized() * ARM;
+    let (x, y) = (along(to_screen([from[0] + 1.0, from[1]])), along(to_screen([from[0], from[1] + 1.0])));
+    for stroke in [Stroke::new(4.0, Color32::from_black_alpha(110)), Stroke::new(2.0, accent)] {
+        painter.line_segment([a - x, a + x], stroke);
+        painter.line_segment([a - y, a + y], stroke);
+    }
+    painter.circle(b, 4.0, accent, Stroke::new(1.5, Color32::WHITE));
 }
 
 /// The name what is entered for box number `n` is remembered under.
@@ -335,8 +424,9 @@ pub fn reference_grid(ui: &mut egui::Ui, chosen: &mut usize, what: Option<&str>,
     }
 }
 
-/// The point the preference chooses: its index in [`POINTS`].
-fn reference(st: &AppState) -> usize {
+/// The box point the preference chooses (the one boxes' positions give): its index in
+/// [`POINTS`].
+pub fn reference(st: &AppState) -> usize {
     point_index(&st.prefs.choice("transform.reference"))
 }
 

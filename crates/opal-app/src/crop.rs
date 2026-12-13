@@ -213,6 +213,8 @@ pub fn canvas_crop(
     let palette = st.palette;
     let sampling = crate::prefs::sampling(&st.prefs, "transform");
     let mut numbers = st.box_numbers;
+    let measuring = crate::box_fields::measuring(&ctx, numbers);
+    let reference = crate::box_fields::reference(st);
     let Some(d) = st.doc_mut(id) else { return };
     let c = d.doc().canvas;
     let b = *d.crop.get_or_insert_with(|| EditBox::of(&c));
@@ -294,6 +296,11 @@ pub fn canvas_crop(
         }
     }
     crate::edit_box::draw_handles(&painter, &screen, palette.accent);
+    if measuring {
+        let p = b.numbers([0.0, 0.0], crate::box_fields::point_at(reference));
+        let from = crate::box_fields::counted(d);
+        crate::box_fields::draw_measured(&painter, from, [p.x, p.y], palette.accent, &to_screen);
+    }
     if let Some(p) = response.hover_pos()
         && interactive
     {

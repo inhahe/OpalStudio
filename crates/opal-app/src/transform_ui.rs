@@ -87,6 +87,8 @@ pub fn canvas_box(ui: &mut egui::Ui, st: &mut AppState, id: DocId, response: &Re
     let rotate_step = st.prefs.f64("transform.rotate_step").to_radians();
     let draft = st.prefs.bool("transform.draft");
     let palette = st.palette;
+    let measuring = crate::box_fields::measuring(&ctx, st.box_numbers);
+    let reference = crate::box_fields::reference(st);
     let Some(d) = st.doc_mut(id) else { return };
     let Some(s) = d.transform.as_ref() else { return };
     let view = d.view;
@@ -177,6 +179,10 @@ pub fn canvas_box(ui: &mut egui::Ui, st: &mut AppState, id: DocId, response: &Re
         knob(screen.edge(k));
     }
     painter.circle(screen.rotate, 5.0, Color32::WHITE, Stroke::new(1.0, accent));
+    if measuring {
+        let p = s.params_at(crate::box_fields::point_at(reference));
+        crate::box_fields::draw_measured(&painter, crate::box_fields::counted(d), [p.x, p.y], accent, &to_screen);
+    }
 
     // What the pointer would do.
     if let Some(p) = response.hover_pos()

@@ -84,10 +84,13 @@ cargo test --workspace                     # all tests, interface tests included
   image file copied in Explorer) into a box that moves, scales and rotates it, snapping to
   the canvas and other layers; Enter places it. A pasted image keeps its own pixels, so it
   can be resized again later without losing quality. The numbers button by the box (and
-  the tool settings) gives its exact position, size and angle, in any unit, measured from
-  any of nine points of the box, counted from any of nine points of the canvas or of another
-  layer, and fits it inside, or makes it fill, a rectangle you type, keeping its
-  proportions. Place (File)
+  the tool settings) gives its exact position, size and angle, in any unit: the position of
+  any of nine points of the box (*Box point*), measured from any of nine points of the
+  canvas or of another layer (*Measured from*), both marked on the canvas while you use the
+  numbers. Choosing a point changes what the numbers measure, not where the box is;
+  *Align* puts the box's point on the one it is measured from (so Center and Center
+  centers it). The numbers also fit the box inside, or make it fill, a rectangle you type,
+  keeping its proportions. Place (File)
   puts an image file in the box the same way, at its print size (scaled by its resolution
   against the image's) unless a preference says pixel for pixel; a button on the box
   switches between the two. Open as Layers (File) brings in several image files at once,
@@ -152,7 +155,7 @@ cargo test --workspace                     # all tests, interface tests included
   (Ctrl+J) and Layer via Cut; Crop to Selection; Transform Selection (the
   selection itself moved, sized or turned in the transform box); marching ants round it. The last shape keeps a box whose handles
   move, size and turn it, and whose numbers button gives its exact position, size and angle,
-  in any unit; scripts select shapes so too (`select_rectangle`, `select_ellipse`). View ›
+  in any unit, measured and aligned as a paste's are; scripts select shapes so too (`select_rectangle`, `select_ellipse`). View ›
   Selection Overlay shows what is not selected under red, fading with a soft selection. Grow
   or Shrink (round, square or diamond corners), Feather (inward, outward or centered;
   Gaussian or straight), Smooth (pinholes, specks and jagged corners gone) and Border (a band

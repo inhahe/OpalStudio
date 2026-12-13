@@ -581,13 +581,13 @@ fn a_grid_of_points_is_one_tab_stop_and_the_arrows_move_in_it() {
     h.run();
     h.key_press(egui::Key::Tab);
     h.run();
-    assert_eq!(focus_on(&h), "Top left");
+    assert_eq!(focus_on(&h), "Box point: Top left");
     h.key_press(egui::Key::ArrowRight);
     h.run();
     h.key_press(egui::Key::ArrowDown);
     h.run();
     assert_eq!(chosen(&h), "center", "the arrows did not move the choice");
-    assert_eq!(focus_on(&h), "Center", "the focus did not move with the choice");
+    assert_eq!(focus_on(&h), "Box point: Center", "the focus did not move with the choice");
     // At the grid's edge an arrow moves nothing, and the focus stays (egui, given the arrow,
     // would move it on to what lies that way: the units).
     h.key_press(egui::Key::ArrowUp);
@@ -595,14 +595,14 @@ fn a_grid_of_points_is_one_tab_stop_and_the_arrows_move_in_it() {
     h.key_press(egui::Key::ArrowUp);
     h.run();
     assert_eq!(chosen(&h), "top");
-    assert_eq!(focus_on(&h), "Top", "the focus left the grid at its edge");
+    assert_eq!(focus_on(&h), "Box point: Top", "the focus left the grid at its edge");
     h.key_press(egui::Key::Tab);
     h.run();
-    assert_eq!(focus_on(&h), "From", "Tab went through the other points");
+    assert_eq!(focus_on(&h), "Measured from", "Tab went through the other points");
     // Shift+Tab goes back to the point chosen, past the others.
     h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::Tab);
     h.run();
-    assert_eq!(focus_on(&h), "Top", "Shift+Tab went through the other points");
+    assert_eq!(focus_on(&h), "Box point: Top", "Shift+Tab went through the other points");
     // Arrows pressed between two frames each count (kittest gives each queued event a frame of
     // its own, so these go into one frame's input directly).
     for _ in 0..2 {
@@ -618,13 +618,13 @@ fn a_grid_of_points_is_one_tab_stop_and_the_arrows_move_in_it() {
     h.step();
     h.run();
     assert_eq!(chosen(&h), "bottom", "an arrow was lost");
-    assert_eq!(focus_on(&h), "Bottom");
+    assert_eq!(focus_on(&h), "Box point: Bottom");
     // From the units, the down arrow reaches the point chosen, not one chosen before it.
     h.get(units()).focus();
     h.run();
     h.key_press(egui::Key::ArrowDown);
     h.run();
-    assert_eq!(focus_on(&h), "Bottom", "the down arrow did not reach the point chosen");
+    assert_eq!(focus_on(&h), "Box point: Bottom", "the down arrow did not reach the point chosen");
 }
 
 /// A unit chosen in the menu below a box's numbers shows them in it in the same frame.
@@ -660,20 +660,21 @@ fn a_box_s_field_takes_an_expression_and_says_what_it_comes_to() {
     h.run();
     let x = |h: &Harness<'static, OpalApp>| box_params(h).x;
     let at = x(&h);
-    // The From label is level with the menu it names, and the grid of points the position
+    // The Measured from label is level with the menu it names, and the grid of points the position
     // counts from lies between the menu and what follows the fields.
     let by_the_box = |b| h.get(on_side(b, true)).rect();
-    let label = by_the_box(by().label("From").role(egui::accesskit::Role::Label));
-    let menu = by_the_box(by().label("From").role(egui::accesskit::Role::ComboBox));
+    let label = by_the_box(by().label("Measured from").role(egui::accesskit::Role::Label));
+    let menu = by_the_box(by().label("Measured from").role(egui::accesskit::Role::ComboBox));
     assert!(
         (label.center().y - menu.center().y).abs() < 1.0,
-        "the From label is not beside its menu: {label:?} {menu:?}"
+        "the Measured from label is not beside its menu: {label:?} {menu:?}"
     );
-    let (first, last) = (by_the_box(by().label("From: Top left")), by_the_box(by().label("From: Bottom left")));
+    let (first, last) =
+        (by_the_box(by().label("Measured from: Top left")), by_the_box(by().label("Measured from: Bottom left")));
     let below = by_the_box(by().label("Fit into a rectangle"));
     assert!(
         menu.bottom() <= first.top() && last.bottom() <= below.top(),
-        "the From grid reaches into the rows beside it: {menu:?} {first:?} {last:?} {below:?}"
+        "the Measured from grid reaches into the rows beside it: {menu:?} {first:?} {last:?} {below:?}"
     );
     // A layer's edge, the box's own width, and a bare number in the field's unit (pixels):
     // shown whole, with what it comes to, below the field (which may be too narrow to show
@@ -1533,14 +1534,14 @@ fn the_numbers_button_by_the_box_opens_its_fields_in_the_unit_chosen() {
     // Its position given at its center: filling 100 × 100 from the canvas's corner, the
     // 125 × 100 box's top-left corner is 0.125 in left of it, and its center 0.5 in in.
     assert!(shows(&h, -0.125) >= 1, "the top-left corner is not shown");
-    h.query_all_by_label("Center").last().unwrap().click();
+    h.query_all_by_label("Box point: Center").last().unwrap().click();
     h.run();
     assert_eq!(h.state().state().prefs.choice("transform.reference"), "center");
     assert_eq!(shows(&h, -0.125), 0, "the top-left corner is still shown");
     assert!(shows(&h, 0.5) >= 2, "the center is not shown");
     // Counted from the canvas's bottom-right corner (4 × 3 in): the center is 3.5 in left of
     // it and 2.5 in above.
-    h.query_all_by_label("From: Bottom right").last().unwrap().click();
+    h.query_all_by_label("Measured from: Bottom right").last().unwrap().click();
     h.run();
     assert!(shows(&h, -3.5) >= 1 && shows(&h, -2.5) >= 1, "not counted from the canvas's bottom-right corner");
     // The crop box has them too.
@@ -1549,6 +1550,80 @@ fn the_numbers_button_by_the_box_opens_its_fields_in_the_unit_chosen() {
     h.run();
     assert!(shows(&h, 4.0) >= 1, "the crop box's width is not shown");
     render(&mut h, "crop-numbers");
+}
+
+/// The button among a box's numbers that puts the box's point on the one it counts from.
+fn align_button() -> egui_kittest::kittest::By<'static> {
+    egui_kittest::kittest::by().label("Align").role(egui::accesskit::Role::Button)
+}
+
+/// Choosing the box's point, or the one it counts from, moves nothing (its numbers are
+/// measured so instead); Align puts the one on the other, as 0 typed for x and y would.
+#[test]
+fn align_puts_a_paste_s_point_on_the_point_its_position_counts_from() {
+    use egui_kittest::kittest::NodeT;
+    let _gpu = gpu_lock();
+    let mut h = harness();
+    // A 50 × 40 paste on a 400 × 300 canvas, moved from its center to the top-left corner.
+    pasting(&mut h);
+    h.state_mut().state_mut().box_numbers = true;
+    h.run();
+    let at = |h: &Harness<'static, OpalApp>| {
+        let p = box_params(h);
+        (p.x, p.y)
+    };
+    {
+        let d = h.state_mut().state_mut().active_mut().unwrap();
+        let s = d.transform.as_ref().unwrap();
+        let (p, m) = (s.params(), s.current);
+        d.set_box(m.then(opal_core::geom::Affine::translate(-p.x, -p.y)), None);
+    }
+    h.run();
+    let was = at(&h);
+    assert_eq!(was, (0.0, 0.0));
+    // (By the box, which is the last: the tool settings show the same.)
+    h.query_all_by_label("Box point: Center").last().unwrap().click();
+    h.run();
+    h.query_all_by_label("Measured from: Center").last().unwrap().click();
+    h.run();
+    assert_eq!(at(&h), was, "choosing how it is measured moved it");
+    render(&mut h, "box-measured");
+    let align = h.query_all(align_button()).last().unwrap();
+    assert!(!align.accesskit_node().is_disabled(), "Align is not offered");
+    align.click();
+    h.run();
+    assert_eq!(at(&h), (175.0, 130.0), "its center is not on the canvas's");
+    let align = h.query_all(align_button()).last().unwrap();
+    assert!(align.accesskit_node().is_disabled(), "Align is offered where the box is already");
+    // As typed: 0 for x and for y, measured as they were shown.
+    let d = h.state().state().active().unwrap();
+    let given: Vec<_> =
+        d.transform.as_ref().unwrap().given.iter().map(|g| (g.number, g.anchor, g.origin.point)).collect();
+    use opal_core::document::BoxNumber;
+    assert_eq!(given, [(BoxNumber::X, 4, 4), (BoxNumber::Y, 4, 4)]);
+}
+
+/// The canvas marks what a box's position measures while its numbers are open by it, or
+/// while the pointer is in them in the tool settings, and not otherwise.
+#[test]
+fn the_canvas_marks_what_a_box_s_position_measures_while_its_numbers_are_in_use() {
+    let _gpu = gpu_lock();
+    let mut h = harness();
+    pasting(&mut h);
+    h.run();
+    let canvas = h.state().state().active().unwrap().view.screen_rect.center();
+    h.hover_at(canvas);
+    h.run();
+    let measuring = |h: &Harness<'static, OpalApp>, open| crate::box_fields::measuring(&h.ctx, open);
+    assert!(!measuring(&h, false), "marked with the numbers out of use");
+    assert!(measuring(&h, true), "not marked with the numbers open by the box");
+    // (Only the tool settings show the fields: the numbers by the box are closed.)
+    h.get_by_label("Box point").hover();
+    h.run();
+    assert!(measuring(&h, false), "not marked with the pointer in the tool settings' fields");
+    h.hover_at(canvas);
+    h.run();
+    assert!(!measuring(&h, false), "still marked once the pointer left them");
 }
 
 #[test]
@@ -3190,6 +3265,47 @@ fn the_box_round_the_last_shape_moves_it_sizes_it_and_takes_its_numbers() {
     let d = h.state().state().active().unwrap();
     assert_eq!(d.pending_label(), Some("Edit selection"));
     assert_eq!(d.pixel_selection().unwrap().steps().len(), 2, "the shape was added, not edited");
+}
+
+/// Align puts the selection's box point, and the crop box's, on the point their positions
+/// count from; choosing the points moves neither.
+#[test]
+fn align_puts_the_selection_s_box_and_the_crop_box_on_the_point_they_count_from() {
+    use opal_core::geom::IRect;
+    use opal_core::mask::Extent;
+    let _gpu = gpu_lock();
+    let mut h = harness();
+    image_of(&mut h, 400, 300);
+    let none = egui::Modifiers::NONE;
+    let within = |x0, y0, x1, y1| Some(Extent::Within(IRect::new(x0, y0, x1, y1)));
+    select_drag(&mut h, [100.0, 50.0], [200.0, 120.0], none, none);
+    h.state_mut().state_mut().box_numbers = true;
+    h.run();
+    h.get_by_label("Box point: Bottom right").click();
+    h.run();
+    h.get_by_label("Measured from: Bottom right").click();
+    h.run();
+    assert_eq!(selected(&h), within(100, 50, 200, 120), "choosing how it is measured moved it");
+    h.get(align_button()).click();
+    h.run();
+    assert_eq!(selected(&h), within(300, 230, 400, 300), "its corner is not on the canvas's");
+    assert_eq!(h.state().state().active().unwrap().pending_label(), Some("Edit selection"));
+    // The crop box's center on the canvas's (counted from where it was left: the
+    // bottom-right corner, at the box's chosen point).
+    h.state_mut().state_mut().set_tool(crate::tools::ToolId::Crop);
+    h.run();
+    let crop = |h: &Harness<'static, OpalApp>| h.state().state().active().unwrap().crop;
+    let small = crate::edit_box::EditBox { center: [50.0, 40.0], size: [100.0, 80.0], angle: 0.0 };
+    h.state_mut().state_mut().active_mut().unwrap().crop = Some(small);
+    h.run();
+    h.query_all_by_label("Box point: Center").last().unwrap().click();
+    h.run();
+    h.query_all_by_label("Measured from: Center").last().unwrap().click();
+    h.run();
+    assert_eq!(crop(&h), Some(small), "choosing how it is measured moved it");
+    h.query_all(align_button()).last().unwrap().click();
+    h.run();
+    assert_eq!(crop(&h).map(|b| b.center), Some([200.0, 150.0]), "its center is not on the canvas's");
 }
 
 #[test]
