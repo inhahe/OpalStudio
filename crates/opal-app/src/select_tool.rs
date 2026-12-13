@@ -335,10 +335,8 @@ pub fn draw_box(
     let painter = ui.painter().with_clip_rect(rect);
     painter.add(egui::Shape::closed_line(corners.to_vec(), Stroke::new(1.0, accent.gamma_multiply(0.6))));
     crate::edit_box::draw_handles(&painter, &screen, accent);
-    if crate::box_fields::measuring(&ctx, numbers) {
-        let p = edit_box.numbers([0.0, 0.0], crate::box_fields::point_at(crate::box_fields::reference(st)));
-        crate::box_fields::draw_measured(&painter, crate::box_fields::counted(d), [p.x, p.y], accent, to_screen);
-    }
+    let p = edit_box.numbers([0.0, 0.0], crate::box_fields::point_at(crate::box_fields::reference(st)));
+    crate::box_fields::mark(&painter, d, [p.x, p.y], accent, to_screen);
     let dragging = match &d.drag {
         Some(Drag::Shape(s)) => Some(s.drag.part),
         _ => None,

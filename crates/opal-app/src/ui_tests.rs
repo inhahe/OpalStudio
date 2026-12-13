@@ -1603,27 +1603,56 @@ fn align_puts_a_paste_s_point_on_the_point_its_position_counts_from() {
     assert_eq!(given, [(BoxNumber::X, 4, 4), (BoxNumber::Y, 4, 4)]);
 }
 
-/// The canvas marks what a box's position measures while its numbers are open by it, or
-/// while the pointer is in them in the tool settings, and not otherwise.
+/// The canvas marks what a box's position measures (a ring round the box's point among the
+/// marks) while its numbers are open by it, or while the pointer or the focus is in them in
+/// the tool settings, and not otherwise.
 #[test]
 fn the_canvas_marks_what_a_box_s_position_measures_while_its_numbers_are_in_use() {
+    use egui_kittest::kittest::by;
     let _gpu = gpu_lock();
     let mut h = harness();
+    // A 50 × 40 paste centered on a 400 × 300 canvas, its position given at its center: the
+    // ring is round (200, 150), on red, and the dashed line to it comes from above.
+    let st = h.state_mut().state_mut();
+    st.prefs.set("transform.reference", crate::settings::Value::Choice("center".into()));
     pasting(&mut h);
     h.run();
-    let canvas = h.state().state().active().unwrap().view.screen_rect.center();
-    h.hover_at(canvas);
+    let canvas_corner = h.state().state().active().unwrap().view.screen_rect.min + egui::vec2(20.0, 20.0);
+    let ringed = |h: &mut Harness<'static, OpalApp>, name: &str| {
+        let img = render(h, name);
+        let accent = h.state().state().palette.accent;
+        let v = h.state().state().active().unwrap().view;
+        let ppp = h.ctx.pixels_per_point();
+        let c = (v.screen_rect.min + v.to_screen(egui::vec2(200.0, 150.0)) / ppp) * ppp;
+        // Along the ring's lower half, which nothing else drawn there crosses.
+        (0..=12)
+            .filter(|k| {
+                let a = std::f32::consts::PI * *k as f32 / 12.0;
+                let p = c + egui::vec2(a.cos(), a.sin()) * 8.0 * ppp;
+                let px = img.get_pixel(p.x.round() as u32, p.y.round() as u32);
+                let near = |a: u8, b: u8| a.abs_diff(b) < 48;
+                near(px[0], accent.r()) && near(px[1], accent.g()) && near(px[2], accent.b())
+            })
+            .count()
+    };
+    h.hover_at(canvas_corner);
     h.run();
-    let measuring = |h: &Harness<'static, OpalApp>, open| crate::box_fields::measuring(&h.ctx, open);
-    assert!(!measuring(&h, false), "marked with the numbers out of use");
-    assert!(measuring(&h, true), "not marked with the numbers open by the box");
-    // (Only the tool settings show the fields: the numbers by the box are closed.)
+    assert_eq!(ringed(&mut h, "marks-none"), 0, "marked with the numbers out of use");
+    h.state_mut().state_mut().box_numbers = true;
+    h.run();
+    assert!(ringed(&mut h, "marks-by-the-box") >= 6, "not marked with the numbers open by the box");
+    // (Only the tool settings show the fields once the numbers by the box are closed.)
+    h.state_mut().state_mut().box_numbers = false;
+    h.run();
     h.get_by_label("Box point").hover();
     h.run();
-    assert!(measuring(&h, false), "not marked with the pointer in the tool settings' fields");
-    h.hover_at(canvas);
+    assert!(ringed(&mut h, "marks-hovered") >= 6, "not marked with the pointer in the tool settings' fields");
+    h.hover_at(canvas_corner);
     h.run();
-    assert!(!measuring(&h, false), "still marked once the pointer left them");
+    assert_eq!(ringed(&mut h, "marks-left"), 0, "still marked once the pointer left them");
+    h.get(by().label("Measured from").role(egui::accesskit::Role::ComboBox)).focus();
+    h.run();
+    assert!(ringed(&mut h, "marks-focused") >= 6, "not marked with the focus in the tool settings' fields");
 }
 
 #[test]

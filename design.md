@@ -1501,14 +1501,17 @@ the selection itself (see *Transform Selection*).
   it changes what the numbers measure, as a unit chosen does (and as other editors'
   reference points do), so that choosing the point to scale or turn about never moves the
   box. **Align**, beside the grid of points measured from, puts the box's point on that
-  point: x and y 0, entered as if typed (so a paste's placement takes them as it takes
-  typed ones). While the numbers are in use (open by the box, or the pointer or the focus
-  in them in the tool settings) the canvas marks what they measure
-  (`box_fields::draw_measured`): a cross at the point measured from, a dot on the box's
-  point, and between them, dashed, x along the image's x and then y. The tool settings,
-  which may be drawn after the canvas, note the pass their fields were engaged in, and
-  the canvas reads it a pass late (`box_fields::measuring`); each set of fields asks for
-  another pass when its own engagement changes, so the marks follow at once.
+  point: x and y 0, but for an upright box on whole pixels along each axis its side is
+  whole along (to the nearest, ties toward the top left, as a paste is centered), so that
+  a picture of odd size centered stays sharp and a selection's edges whole; entered as if
+  typed (so a paste's placement takes them as it takes typed ones). While the numbers
+  are in use (open by the box, or the pointer or the focus in them, or their menu open,
+  in the tool settings, for that image's box) the canvas marks what they measure: a cross
+  at the point measured from, a ring round the box's point (round, not over, the handle
+  there), and between them, dashed, x along the image's x and then y, dashed only where
+  in view. The canvas is drawn before the tool settings, so it queues its marks
+  (`box_fields::mark`) and the app paints them into its layer once all the panels have
+  been drawn (`box_fields::paint_marks`), when the fields have said they are in use.
 - **Fit into a rectangle:** the transform box's fields also hold a rectangle, kept per
   image (the canvas, whatever it is then, until one is typed; at the same reference
   point), with *Fit inside* and *Fill*, which keep the box's proportions and its turn and

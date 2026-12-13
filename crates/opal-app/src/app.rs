@@ -1375,6 +1375,8 @@ impl eframe::App for OpalApp {
             }
             None => self.frame_ui(ui),
         }
+        // Over the canvases, once the panels whose fields they answer to have been drawn.
+        crate::box_fields::paint_marks(&ctx, self.st.box_numbers);
 
         dialogs::show_all(&ctx, &mut self.st);
         help::help_window(&ctx, &mut self.st);
