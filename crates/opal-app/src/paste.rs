@@ -221,8 +221,9 @@ impl AppState {
     /// cropping) rather than to a paste.
     pub(crate) fn box_takes_escape(&self) -> bool {
         let crop_tool = self.tool() == crate::tools::ToolId::Crop;
-        // (The crop box is there whenever the tool is chosen: the whole canvas, untouched.)
-        self.active().is_some_and(|d| d.transform.is_some() || crop_tool || d.outlining.is_some())
+        // (The crop box takes it only while there is a box of the user's own to put back.)
+        self.active()
+            .is_some_and(|d| d.transform.is_some() || (crop_tool && d.held_crop().is_some()) || d.outlining.is_some())
     }
 
     /// Gives up the paste being read or waiting to be placed, if there is one.

@@ -465,8 +465,10 @@ impl OpalApp {
         {
             return d.give_up_drag();
         }
-        // The crop box is shown while the tool is chosen, unless a transform box is open.
+        // The crop box is shown while the tool is chosen, unless a transform box is open; Esc is
+        // its only while there is a box of the user's own to put back.
         let cropping = crop_tool && d.transform.is_none();
+        let crop_held = cropping && d.held_crop().is_some();
         // An outline being drawn takes Enter (closing it), Esc (giving it up) and Backspace
         // (taking its last point back), before any command does.
         if d.outlining.is_some() {
@@ -516,7 +518,7 @@ impl OpalApp {
             && d.view.angle() != 0.0
             && d.transform.is_none()
             && !d.dragging()
-            && !cropping
+            && !crop_held
             && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
         {
             d.view.turn_to(0.0);
@@ -537,7 +539,7 @@ impl OpalApp {
         if d.compare.is_some()
             && d.transform.is_none()
             && !d.dragging()
-            && !cropping
+            && !crop_held
             && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
         {
             d.compare = None;
@@ -545,6 +547,7 @@ impl OpalApp {
             return;
         }
         let boxed = d.transform.is_some() || cropping;
+        let box_takes_escape = d.transform.is_some() || crop_held;
         let mut refused = None;
         let (enter, escape, arrows, held) = ctx.input_mut(|i| {
             let step = if i.modifiers.shift { far } else { 1 };
@@ -557,20 +560,21 @@ impl OpalApp {
                 d[1] += dy * step * n as i64;
             }
             let held = [Key::ArrowLeft, Key::ArrowRight, Key::ArrowUp, Key::ArrowDown].iter().any(|k| i.key_down(*k));
-            // Enter and Esc belong to the box only while there is one.
+            // Enter belongs to the box only while there is one; Esc, only while it has
+            // something to give up (the crop box untouched, it goes to a paste, say).
             let enter = boxed && i.consume_key(Modifiers::NONE, Key::Enter);
-            let escape = boxed && i.consume_key(Modifiers::NONE, Key::Escape);
+            let escape = box_takes_escape && i.consume_key(Modifiers::NONE, Key::Escape);
             (enter, escape, d, held)
         });
-        if cropping && d.transform.is_none() {
+        if cropping {
             if enter {
                 let (b, _) = d.crop_box();
                 if !b.crops_nothing(&d.doc().canvas) || crop_delete {
                     let id = d.id;
                     refused = self.st.crop_with(id, b, crop_delete, sampling).err();
                 }
-            } else if escape && d.crop.take().is_some() {
-                d.revision += 1;
+            } else if escape {
+                d.let_go_crop();
             }
             if let Some(why) = refused {
                 self.st.message(crate::state::MessageKind::Info, "Crop", why);

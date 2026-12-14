@@ -1601,18 +1601,24 @@ the selection itself (see *Transform Selection*).
   dragging outside it draws a new one, and so does dragging inside it while it is untouched,
   as other editors' crop tools draw one across the image (that drag is far likelier meant to
   mark what to keep than to slide the whole canvas over what lies beyond it, which the
-  box's edges and numbers still do); inside a box of the user's own, a drag moves it. A new
-  box drawn shorter than a few points on a side is a click (or a press held still, which
-  egui counts as a drag), and leaves the box as it was. The box of the user's own
-  (`DocState::crop`, a `HeldCrop`) is kept with the canvas it was made on, and let go when
-  the canvas changes under it (Resize Image, Trim, an undo), as it would no longer mark what
-  it did; until there is one, the box is the canvas, whatever it is then
-  (`DocState::crop_box`). Shift, with the ratio free, keeps a box's proportions as it is
-  resized, and draws a new one square. Aspect ratio free, the original, or a preset (1:1,
+  box's edges and numbers still do); inside a box of the user's own, a drag moves it. A drag
+  draws a new box only once the pointer has gone a few points both across and down the
+  image (measured before the box is given a pixel's side at least, or the ratio): less is a
+  click, a slip, or a press held still (which egui counts as a drag), and leaves the box as
+  it was; so does a drag on the untouched box that leaves it cropping nothing (a handle
+  pressed and let go). Each drag keeps the box as it was before it (`crop::CropDrag`) to
+  go back to. The box of the user's own (`DocState::held_crop`; private, read through it)
+  is kept with the history state and canvas it was made on, and holds no more once either
+  changes (an edit, an undo or a redo: Resize Image or Trim, and a flip too, which leaves
+  the canvas as it was but not what the box framed); until there is one, the box is the
+  canvas, whatever it is then (`DocState::crop_box`). Shift, with the ratio free, keeps a
+  box's proportions as it is resized, and draws a new one square. Aspect ratio free, the
+  original, or a preset (1:1,
   4:3, 3:2, 16:9, 5:4) or custom one, either way round; guides (rule of thirds, grid, or
   none); what is cropped away is darkened (adjustable). **Straighten:** dragging outside
   the box's corners rotates it; the content is turned to match when committed. Enter
-  crops, Esc cancels. Cropping only moves the canvas, so nothing is lost, unless *Delete
+  crops; Esc puts back a box of the user's own, and with the box untouched goes on to
+  whatever else takes it (a paste being read, Before and After). Cropping only moves the canvas, so nothing is lost, unless *Delete
   cropped pixels* is set. A crop box larger than the canvas enlarges it. Straightening and
   deleting cropped pixels change every layer, so they wait while a layer is locked.
 - **Crop to Content** shrinks the canvas to the visible content.

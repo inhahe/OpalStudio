@@ -393,12 +393,13 @@ pub fn canvas_ui(ui: &mut egui::Ui, st: &mut AppState, id: DocId) {
     if (response.hovered() || response.dragged()) && !box_active && !crop_box_cursor {
         ctx.set_cursor_icon(cursor);
     }
-    if !cropping && d.crop.take().is_some() {
-        // The crop box goes when the tool does; it was only a proposal.
+    if !cropping {
+        // The crop box goes when the tool does (or a transform box takes its place); it was
+        // only a proposal.
         if matches!(d.drag, Some(Drag::Crop(_))) {
             d.drag = None;
         }
-        d.revision += 1;
+        d.let_go_crop();
     }
     let cursor_canvas = pointer_px.map(|p| {
         let c = d.view.to_canvas(p);

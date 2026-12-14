@@ -1822,7 +1822,8 @@ fn a_drag_across_the_image_draws_the_crop_box_and_enter_crops_to_it() {
     h.key_press(egui::Key::C);
     h.run();
     let none = Modifiers::NONE;
-    let held = |h: &Harness<'static, OpalApp>| h.state().state().active().unwrap().crop.map(|c| c.b.canvas().rect());
+    let held =
+        |h: &Harness<'static, OpalApp>| h.state().state().active().unwrap().held_crop().map(|b| b.canvas().rect());
     let canvas = |h: &Harness<'static, OpalApp>| h.state().state().active().unwrap().doc().canvas.rect();
     let pointer_over = |h: &mut Harness<'static, OpalApp>, at: [f32; 2]| {
         let v = h.state().state().active().unwrap().view;
@@ -1872,8 +1873,56 @@ fn a_drag_across_the_image_draws_the_crop_box_and_enter_crops_to_it() {
     h.state_mut().state_mut().finish_edits();
     h.run();
     assert_eq!(canvas(&h), IRect::new(0, 0, 400, 300), "the crop was not undone");
-    let (b, untouched) = h.state_mut().state_mut().active_mut().unwrap().crop_box();
+    let (b, untouched) = h.state().state().active().unwrap().crop_box();
     assert!(untouched && b.canvas().rect() == canvas(&h), "the box left behind: {b:?}");
+}
+
+/// A crop box is drawn only by a drag meant to draw one (not a press held still, nor a slip,
+/// whatever the zoom or ratio); a handle let go where it was pressed leaves the box untouched;
+/// Esc is the box's only while it has one of the user's own to put back; and the user's own
+/// goes once the image changes under it, though the canvas is as it was.
+#[test]
+fn a_crop_box_is_not_drawn_by_a_slip_nor_kept_over_an_image_changed_under_it() {
+    use egui::Modifiers;
+    let _gpu = gpu_lock();
+    let mut h = harness();
+    image_of(&mut h, 400, 300);
+    h.key_press(egui::Key::C);
+    h.run();
+    let none = Modifiers::NONE;
+    let held = |h: &Harness<'static, OpalApp>| h.state().state().active().unwrap().held_crop();
+    // Pressed just outside a corner (where a drag turns the box) and let go where it began.
+    drag_image(&mut h, &[[-10.0, -10.0], [-20.0, -15.0], [-10.0, -10.0]], none);
+    assert_eq!(held(&h), None, "a turn that came back made the box the user's own");
+    // A slip across at 400%, where a pixel is four points; and with a ratio, which makes a
+    // box of one side alone.
+    {
+        let v = &mut h.state_mut().state_mut().active_mut().unwrap().view;
+        v.zoom = 4.0;
+        v.offset = egui::vec2(20.0, 20.0);
+    }
+    h.run();
+    let slip = [[20.0, 20.0], [22.0, 20.0], [24.0, 20.0]];
+    drag_image(&mut h, &slip, none);
+    assert_eq!(held(&h), None, "a slip at a close zoom drew a box");
+    let ratio = |h: &mut Harness<'static, OpalApp>, r: &str| {
+        let s = h.state_mut().state_mut().tool_settings.get_mut(&crate::tools::ToolId::Crop).unwrap();
+        s.set("crop.aspect", crate::settings::Value::Choice(r.into()));
+    };
+    ratio(&mut h, "1:1");
+    drag_image(&mut h, &slip, none);
+    assert_eq!(held(&h), None, "a slip with a ratio drew a box");
+    ratio(&mut h, "free");
+    // Esc goes elsewhere (a paste being read, say) while the box is untouched.
+    assert!(!h.state().state().box_takes_escape(), "the untouched box takes Esc");
+    drag_image(&mut h, &[[20.0, 20.0], [30.0, 25.0], [40.0, 30.0]], none);
+    assert!(held(&h).is_some(), "no box drawn");
+    assert!(h.state().state().box_takes_escape(), "the user's own box does not take Esc");
+    // The image flipped under the box: let go, though the canvas is as it was.
+    command(&mut h, Cmd::FlipHorizontal);
+    h.state_mut().state_mut().finish_edits();
+    h.run();
+    assert_eq!(held(&h), None, "the box kept over an image flipped under it");
 }
 
 #[test]
@@ -1893,7 +1942,7 @@ fn space_keeps_the_crop_box_while_it_scrolls_the_view() {
         modifiers: egui::Modifiers::NONE,
     });
     h.run();
-    assert_eq!(h.state().state().active().unwrap().crop.map(|c| c.b), Some(b), "the box was thrown away");
+    assert_eq!(h.state().state().active().unwrap().held_crop(), Some(b), "the box was thrown away");
 }
 
 #[test]
@@ -3395,7 +3444,7 @@ fn align_puts_the_selection_s_box_and_the_crop_box_on_the_point_they_count_from(
     // bottom-right corner, at the box's chosen point).
     h.state_mut().state_mut().set_tool(crate::tools::ToolId::Crop);
     h.run();
-    let crop = |h: &Harness<'static, OpalApp>| h.state().state().active().unwrap().crop.map(|c| c.b);
+    let crop = |h: &Harness<'static, OpalApp>| h.state().state().active().unwrap().held_crop();
     let small = crate::edit_box::EditBox { center: [50.0, 40.0], size: [100.0, 80.0], angle: 0.0 };
     h.state_mut().state_mut().active_mut().unwrap().hold_crop(small);
     h.run();
@@ -4336,7 +4385,7 @@ fn esc_gives_up_any_drag_and_keys_wait_for_one_outliving_its_button() {
     let d = h.state().state().active().unwrap();
     assert!(d.drag.is_none());
     // (The fresh one is the canvas, untouched: no box of the user's own.)
-    assert_eq!(d.crop, None, "the box dragged kept, not the tool's fresh one");
+    assert_eq!(d.held_crop(), None, "the box dragged kept, not the tool's fresh one");
     // The symmetry's center dragged: Esc puts it back where it was.
     let st = h.state_mut().state_mut();
     st.set_tool(ToolId::Outline);
@@ -5499,13 +5548,13 @@ fn r_held_over_a_box_turns_the_view_and_leaves_the_box_where_it_was() {
     // The crop box.
     h.key_press(egui::Key::C);
     h.run();
-    let crop = h.state().state().active().unwrap().crop;
+    let crop = h.state().state().active().unwrap().held_crop();
     r_key(&mut h, true);
     drag_round(&mut h, 0.0, 40.0);
     r_key(&mut h, false);
     let d = h.state().state().active().unwrap();
     assert!((d.view.angle() - 40.0).abs() < 1.0, "not turned: {}", d.view.angle());
-    assert_eq!(d.crop, crop, "the crop box moved");
+    assert_eq!(d.held_crop(), crop, "the crop box moved");
     // A paste's box.
     command(&mut h, Cmd::ResetRotation);
     h.state_mut().state_mut().set_tool(crate::tools::ToolId::Move);

@@ -225,6 +225,14 @@ pub struct Pending {
     pub label: String,
 }
 
+/// The Crop tool's box of the user's own, and the image as it was made on: the history state
+/// and the canvas then, which it holds for (see [`DocState::held_crop`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct HeldCrop {
+    b: crate::edit_box::EditBox,
+    on: (NodeId, Canvas),
+}
+
 /// A drag under way on an image's canvas (see [`DocState::drag`]).
 #[derive(Clone, Debug)]
 pub enum Drag {
@@ -232,7 +240,7 @@ pub enum Drag {
     /// pending).
     Move(crate::move_tool::MoveDrag),
     /// On the Crop tool's box.
-    Crop(crate::edit_box::BoxDrag),
+    Crop(crate::crop::CropDrag),
     /// The Select tool's, drawing a new shape.
     Select(crate::select_tool::SelectDrag),
     /// On the box round the selection's last shape (its edit pending).
@@ -294,9 +302,9 @@ pub struct DocState {
     /// what Transform Again does again (see [`transform_again_map`](Self::transform_again_map)).
     /// Not part of its history, as in Photoshop: an undo leaves it.
     pub last_transform: Option<LastTransform>,
-    /// The Crop tool's box, while the tool is in use, once the user has made one of their own
-    /// (until then, the box is the whole canvas: see `crop_box`).
-    pub crop: Option<crate::crop::HeldCrop>,
+    /// The Crop tool's box of the user's own, while the tool is in use, read through
+    /// [`held_crop`](Self::held_crop) (until there is one, the box is the whole canvas).
+    crop: Option<HeldCrop>,
     /// The drag under way on its canvas, if one is (one at most), given up as one
     /// ([`give_up_drag`](Self::give_up_drag)).
     pub drag: Option<Drag>,
@@ -588,6 +596,43 @@ impl DocState {
         std::path::Path::new(&self.title)
             .file_stem()
             .map_or_else(|| self.title.clone(), |s| s.to_string_lossy().into_owned())
+    }
+
+    /// The Crop tool's box of the user's own (drawn, dragged, typed or aligned), if they have
+    /// made one on the image as it is now. One made before the image's history moved (an
+    /// edit, an undo or a redo: a flip leaves the canvas as it was, but not what the box
+    /// framed), or its canvas changed, holds no more.
+    pub fn held_crop(&self) -> Option<crate::edit_box::EditBox> {
+        let on = (self.history.current(), self.doc().canvas);
+        self.crop.filter(|h| h.on == on).map(|h| h.b)
+    }
+
+    /// The Crop tool's box as shown, and whether it is untouched: the user's own, else the
+    /// whole canvas.
+    pub fn crop_box(&self) -> (crate::edit_box::EditBox, bool) {
+        match self.held_crop() {
+            Some(b) => (b, false),
+            None => (crate::edit_box::EditBox::of(&self.doc().canvas), true),
+        }
+    }
+
+    /// Makes `b` the Crop tool's box of the user's own, on the image as it is now.
+    pub fn hold_crop(&mut self, b: crate::edit_box::EditBox) {
+        let held = Some(HeldCrop { b, on: (self.history.current(), self.doc().canvas) });
+        if self.crop != held {
+            self.crop = held;
+            self.revision += 1;
+        }
+    }
+
+    /// Lets go of the Crop tool's box of the user's own, the box the whole canvas again.
+    /// Returns whether there was one (as [`held_crop`](Self::held_crop) has it).
+    pub fn let_go_crop(&mut self) -> bool {
+        let held = self.held_crop().is_some();
+        if self.crop.take().is_some() {
+            self.revision += 1;
+        }
+        held
     }
 
     /// The document as shown: the pending edit if there is one, else the current state.

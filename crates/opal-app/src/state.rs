@@ -327,7 +327,7 @@ pub struct Target {
     /// The image; none, a new one.
     pub id: Option<DocId>,
     box_then: Option<u64>,
-    crop_then: Option<crate::crop::HeldCrop>,
+    crop_then: Option<crate::edit_box::EditBox>,
 }
 
 impl AppState {
@@ -337,7 +337,7 @@ impl AppState {
         Target {
             id,
             box_then: d.and_then(|d| d.transform.as_ref()).map(|s| s.serial),
-            crop_then: d.and_then(|d| d.crop),
+            crop_then: d.and_then(|d| d.held_crop()),
         }
     }
 
@@ -353,7 +353,7 @@ impl AppState {
             Some("the edit under way on the image finishes")
         } else if d.transform.as_ref().is_some_and(|s| Some(s.serial) != target.box_then) {
             Some("the transform box closes")
-        } else if d.crop.is_some() && d.crop != target.crop_then {
+        } else if d.held_crop().is_some() && d.held_crop() != target.crop_then {
             Some("you crop or leave the Crop tool")
         } else {
             None

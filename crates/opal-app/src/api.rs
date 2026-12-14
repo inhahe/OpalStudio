@@ -3116,10 +3116,10 @@ impl AppState {
         let d = self.doc_mut(id).expect("found");
         let c = d.doc().canvas;
         // The Crop tool's box, if it had one, goes back around the new canvas (once cropped).
-        if b.canvas() != c || b.angle.abs() > 1e-9 || delete {
+        if !b.crops_nothing(&c) || delete {
             self.crop_with(id, b, delete, sampling).map_err(|why| format!("crop: {why}"))?;
         } else {
-            d.crop = None;
+            d.let_go_crop();
         }
         Ok(())
     }
