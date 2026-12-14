@@ -79,7 +79,7 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::catalog::MODELS;
+    use crate::catalog::{Hash, MODELS};
 
     #[test]
     fn a_model_is_kept_once_its_file_is_there_and_taken_away_with_what_a_download_left() {
@@ -101,8 +101,8 @@ mod tests {
     #[test]
     fn a_model_of_several_files_is_there_once_all_are_and_its_folder_goes_with_it() {
         const FILES: &[File] = &[
-            File { name: "two/graph.onnx", url: "", bytes: 3, sha256: "" },
-            File { name: "two/graph.onnx_data", url: "", bytes: 5, sha256: "" },
+            File { name: "two/graph.onnx", url: "", bytes: 3, hash: Hash::Sha256("") },
+            File { name: "two/graph.onnx_data", url: "", bytes: 5, hash: Hash::Sha256("") },
         ];
         let model = Model { files: FILES, ..MODELS[0] };
         let dir = tempfile::tempdir().unwrap();

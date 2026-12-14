@@ -1032,6 +1032,7 @@ fn model_offer(ctx: &egui::Context, st: &mut AppState) {
     let begun = st.ai.store.begun(m);
     let dir = st.ai.store.dir().display().to_string();
     let mut answer = None;
+    let mut token_kept = true;
     egui::Modal::new(egui::Id::unique("model-offer")).show(ctx, |ui| {
         ui.set_max_width(480.0);
         ui.heading(format!("{}  Download {}?", icons::DOWNLOAD, m.name));
@@ -1056,9 +1057,16 @@ fn model_offer(ctx: &egui::Context, st: &mut AppState) {
             .small()
             .color(weak),
         );
+        if let Some(page) = m.gated {
+            ui.add_space(8.0);
+            gated_ui(ui, page);
+            token_kept = token_ui(ui, st, false);
+        }
         answer = ok_cancel(ui, "Download");
     });
     match answer {
+        // (The token pasted kept first: refused, the offer stays, saying why.)
+        Some(true) if !token_kept && !keep_token(st) => {}
         Some(true) => {
             st.ai.offer = None;
             st.download_model(m, offer.then);
@@ -1073,6 +1081,7 @@ fn model_offer(ctx: &egui::Context, st: &mut AppState) {
 fn models_ui(ui: &mut egui::Ui, st: &mut AppState) {
     use crate::ai::megabytes;
     let weak = st.palette.weak_text;
+    let token_kept = token_kept(st);
     ui.add_space(12.0);
     ui.label(RichText::new("Models").strong());
     let mut asked: Option<(&'static opal_ai::catalog::Model, bool)> = None;
@@ -1088,6 +1097,9 @@ fn models_ui(ui: &mut egui::Ui, st: &mut AppState) {
             ui.hyperlink_to(RichText::new(format!("{} license", m.license.name)).small(), m.license.url);
             ui.label(RichText::new(format!("(allows {})", m.license.allows)).small().color(weak));
         });
+        if let Some(page) = m.gated {
+            gated_ui(ui, page);
+        }
         let downloading = st.ai.download.as_ref().filter(|d| std::ptr::eq(d.model, m));
         ui.horizontal(|ui| match downloading {
             Some(d) => {
@@ -1105,7 +1117,10 @@ fn models_ui(ui: &mut egui::Ui, st: &mut AppState) {
             None => match st.ai.store.begun(m) {
                 0 => {
                     ui.label(RichText::new(format!("{}, not downloaded", megabytes(m.bytes()))).color(weak));
-                    if ui.button(format!("{}  Download", icons::DOWNLOAD)).clicked() {
+                    let download = ui
+                        .add_enabled(m.gated.is_none() || token_kept, egui::Button::new(format!("{}  Download", icons::DOWNLOAD)))
+                        .on_disabled_hover_text("Keep a Hugging Face token of yours below first.");
+                    if download.clicked() {
                         asked = Some((m, true));
                     }
                 }
@@ -1123,11 +1138,94 @@ fn models_ui(ui: &mut egui::Ui, st: &mut AppState) {
         ui.separator();
     }
     ui.label(RichText::new(format!("Kept in {}", st.ai.store.dir().display())).small().color(weak));
+    ui.add_space(12.0);
+    ui.label(RichText::new("Hugging Face token").strong());
+    token_ui(ui, st, true);
     match asked {
         Some((m, true)) => st.download_model(m, None),
         Some((m, false)) => st.delete_model(m),
         None => {}
     }
+}
+
+/// What it takes to download a gated model, whose page is `page`.
+fn gated_ui(ui: &mut egui::Ui, page: &str) {
+    ui.horizontal_wrapped(|ui| {
+        ui.label("It is downloaded with your Hugging Face account, once that account has accepted its terms on");
+        ui.hyperlink_to("its page", page);
+        ui.label("(signed in there), with a token of it.");
+    });
+}
+
+/// Whether a Hugging Face token of the user's is kept (looked at once, then as kept and
+/// forgotten here).
+fn token_kept(st: &mut AppState) -> bool {
+    *st.ai.token_kept.get_or_insert_with(|| matches!(crate::secret::token(), Ok(Some(_))))
+}
+
+/// Keeps the Hugging Face token pasted; whether it is kept (if not, why is shown by the field).
+fn keep_token(st: &mut AppState) -> bool {
+    match crate::secret::keep(&st.ai.token_typed) {
+        Ok(()) => {
+            st.ai.token_typed.clear();
+            st.ai.token_refused = None;
+            st.ai.token_kept = Some(true);
+            true
+        }
+        Err(why) => {
+            st.ai.token_refused = Some(why);
+            false
+        }
+    }
+}
+
+/// The user's Hugging Face token (see `secret`): whether one is kept, to forget; or else a
+/// field to paste one in, kept by its button (or by Enter, if `enter_keeps`: else the dialog
+/// it is in takes Enter). Whether one is kept.
+fn token_ui(ui: &mut egui::Ui, st: &mut AppState, enter_keeps: bool) -> bool {
+    let weak = st.palette.weak_text;
+    if token_kept(st) {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(format!("A token of yours is kept {}.", crate::secret::KEPT_IN));
+            let tip = "Take it away: no gated model is downloaded again till you keep another.";
+            if ui.button("Forget it").on_hover_text(tip).clicked() {
+                match crate::secret::forget() {
+                    Ok(()) => st.ai.token_kept = Some(false),
+                    Err(why) => st.message(MessageKind::Error, "Hugging Face token", format!("It could not be forgotten: {why}.")),
+                }
+            }
+        });
+        return st.ai.token_kept == Some(true);
+    }
+    ui.horizontal(|ui| {
+        let label = ui.label("Token");
+        let field = egui::TextEdit::singleline(&mut st.ai.token_typed).password(true).hint_text("hf_…").desired_width(240.0);
+        let field = ui.add(field).labelled_by(label.id);
+        if field.changed() {
+            st.ai.token_refused = None;
+        }
+        let entered = enter_keeps && field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        if ui.add_enabled(!st.ai.token_typed.trim().is_empty(), egui::Button::new("Keep")).clicked() || entered {
+            keep_token(st);
+        }
+    });
+    if let Some(why) = &st.ai.token_refused {
+        ui.colored_label(ui.visuals().error_fg_color, why);
+    }
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new("Make one at").small().color(weak));
+        ui.hyperlink_to(RichText::new("huggingface.co/settings/tokens").small(), crate::ai::TOKENS_PAGE);
+        ui.label(
+            RichText::new(format!(
+                "(read access is enough). It is kept {}, not in the preferences, and sent to Hugging Face \
+                 alone, when a gated model is downloaded.",
+                crate::secret::KEPT_IN
+            ))
+            .small()
+            .color(weak),
+        );
+    });
+    st.ai.token_kept == Some(true)
 }
 
 fn preferences(ctx: &egui::Context, st: &mut AppState) {

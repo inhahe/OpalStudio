@@ -996,8 +996,10 @@ const QUERIES: &[(&str, &str, &[Param])] = &[
         "models",
         "The AI models the editor may download and run (none comes with it): each one's id (model), name, \
          task (what it is for, as \"Select Subject\"), about (what it is good at), bytes (its size), license \
-         (name, allows: what it lets you do, in a few words, and url: where its text is), source (where it \
-         comes from), downloaded (whether it is there to run), begun (bytes a download stopped or cut off \
+         (name, allows: what it lets you do, in a few words, url: where its text is, and commercial: whether \
+         it allows commercial use), source (where it comes from), gated (for a model Hugging Face gives only \
+         to an account let in, the page where it is let in, else null), downloaded (whether it is there to \
+         run), begun (bytes a download stopped or cut off \
          left, which the next goes on from), downloading (bytes come so far of a download under way, else \
          null) and chosen (whether its task runs it: Preferences › AI models).",
         &[],
@@ -1659,7 +1661,8 @@ const CHANGES: &[(&str, &str, &[Param])] = &[
          is not; at once if it is there already. A download stopped or cut off before goes on from what \
          came. One model downloads at a time: asked for another while one does, it is refused; for the same, \
          it is answered when that one ends. Nothing downloads a model unless asked: select_subject refuses \
-         without its model.",
+         without its model. A gated model is downloaded with the user's Hugging Face token, kept in \
+         Preferences › AI models (scripts can neither see nor set it): refused without one.",
         &[MODEL],
     ),
     (
@@ -1683,6 +1686,7 @@ const MODEL_IDS: &[&str] = &[
     "birefnet-general",
     "birefnet-lite",
     "birefnet-portrait",
+    "rmbg-2.0",
     "sam2.1-base-plus",
     "sam2.1-large",
     "sam2.1-small",
@@ -3476,6 +3480,9 @@ impl AppState {
         let model = self.model_by_args(args);
         if self.ai.store.has(model) {
             return Reply::Now(Ok(crate::ai::model_json(self, model)));
+        }
+        if let Some(why) = self.download_refused(model) {
+            return Reply::Now(Err(format!("download_model: {why}")));
         }
         let n = self.later_answer();
         self.download_model(model, Some(crate::ai::Then::Answer(n)));

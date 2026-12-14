@@ -9,6 +9,8 @@ rust-version.workspace = true
 [dependencies]
 image = { workspace = true }
 sha2 = "0.11"
+# (Git's object ids, by which a gated model's files are pinned: see `catalog::Hash`.)
+sha1 = "0.11"
 # The operating system's TLS (on Windows, its own certificates and proxies' trust).
 ureq = { version = "3", default-features = false, features = ["native-tls"] }
 

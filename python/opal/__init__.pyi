@@ -708,7 +708,7 @@ class Editor:
     def colors(self) -> Any:
         """The colors the painting tools paint with: primary and secondary, each [red, green, blue, alpha], sRGB, 0 to 255."""
     def models(self) -> Any:
-        """The AI models the editor may download and run (none comes with it): each one's id (model), name, task (what it is for, as "Select Subject"), about (what it is good at), bytes (its size), license (name, allows: what it lets you do, in a few words, and url: where its text is), source (where it comes from), downloaded (whether it is there to run), begun (bytes a download stopped or cut off left, which the next goes on from), downloading (bytes come so far of a download under way, else null) and chosen (whether its task runs it: Preferences › AI models)."""
+        """The AI models the editor may download and run (none comes with it): each one's id (model), name, task (what it is for, as "Select Subject"), about (what it is good at), bytes (its size), license (name, allows: what it lets you do, in a few words, url: where its text is, and commercial: whether it allows commercial use), source (where it comes from), gated (for a model Hugging Face gives only to an account let in, the page where it is let in, else null), downloaded (whether it is there to run), begun (bytes a download stopped or cut off left, which the next goes on from), downloading (bytes come so far of a download under way, else null) and chosen (whether its task runs it: Preferences › AI models)."""
     def set_metadata(self, *, document: int | None = None, changes: Any) -> Any:
         """Changes an image's metadata (see the metadata query) as one step of history, as File Info does, and answers with all of it as the metadata query does. Export writes it as its metadata setting says.
 
@@ -877,12 +877,12 @@ class Editor:
         box: A box round it: two opposite corners, [[x, y], [x, y]], as points are. Default: none.
         combine: How it combines with what is selected: in its place, added to it, taken away from it, or keeping only what is in both. Default: "replace".
         """
-    def download_model(self, *, model: Literal["birefnet-general", "birefnet-lite", "birefnet-portrait", "sam2.1-base-plus", "sam2.1-large", "sam2.1-small", "sam2.1-tiny"] | None = None) -> Any:
-        """Downloads an AI model (see the models query: its size, and what its license allows, which downloading it agrees to), answering once it is in place (as the models query tells it), or why it is not; at once if it is there already. A download stopped or cut off before goes on from what came. One model downloads at a time: asked for another while one does, it is refused; for the same, it is answered when that one ends. Nothing downloads a model unless asked: select_subject refuses without its model.
+    def download_model(self, *, model: Literal["birefnet-general", "birefnet-lite", "birefnet-portrait", "rmbg-2.0", "sam2.1-base-plus", "sam2.1-large", "sam2.1-small", "sam2.1-tiny"] | None = None) -> Any:
+        """Downloads an AI model (see the models query: its size, and what its license allows, which downloading it agrees to), answering once it is in place (as the models query tells it), or why it is not; at once if it is there already. A download stopped or cut off before goes on from what came. One model downloads at a time: asked for another while one does, it is refused; for the same, it is answered when that one ends. Nothing downloads a model unless asked: select_subject refuses without its model. A gated model is downloaded with the user's Hugging Face token, kept in Preferences › AI models (scripts can neither see nor set it): refused without one.
 
         model: The model, by its id (the models query lists them). Default: the one Select Subject runs.
         """
-    def delete_model(self, *, model: Literal["birefnet-general", "birefnet-lite", "birefnet-portrait", "sam2.1-base-plus", "sam2.1-large", "sam2.1-small", "sam2.1-tiny"] | None = None) -> Any:
+    def delete_model(self, *, model: Literal["birefnet-general", "birefnet-lite", "birefnet-portrait", "rmbg-2.0", "sam2.1-base-plus", "sam2.1-large", "sam2.1-small", "sam2.1-tiny"] | None = None) -> Any:
         """Deletes an AI model from this computer, and what a download of it left: answers with the models query's account of it. Refused while it downloads.
 
         model: The model, by its id (the models query lists them). Default: the one Select Subject runs.

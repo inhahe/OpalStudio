@@ -628,8 +628,9 @@ pub static PREFS: &[Def] = &[
         label: "Select Subject's model",
         help: "BiRefNet finds the main subject of most pictures, with fine edges; its lite version is \
                twice as fast and a quarter the size, its edges a little coarser; its portrait version \
-               is trained on people, their hair especially. Each is downloaded the first time it is \
-               used.",
+               is trained on people, their hair especially. RMBG-2.0 is BRIA AI's BiRefNet, trained on \
+               pictures licensed for it: for non-commercial use only, and downloaded with your Hugging \
+               Face account (below). Each is downloaded the first time it is used.",
         section: "AI models",
         kind: Kind::Choice(SUBJECT_MODELS),
         default: Init::Choice("birefnet-general"),
@@ -661,9 +662,13 @@ pub static PREFS: &[Def] = &[
 ];
 
 /// The models Select Subject may run (`opal_ai::catalog`'s for the task, which a test holds
-/// this to).
-const SUBJECT_MODELS: &[(&str, &str)] =
-    &[("birefnet-general", "BiRefNet"), ("birefnet-lite", "BiRefNet lite"), ("birefnet-portrait", "BiRefNet portrait")];
+/// this to): each by its name, one whose license does not allow commercial use saying so.
+const SUBJECT_MODELS: &[(&str, &str)] = &[
+    ("birefnet-general", "BiRefNet"),
+    ("birefnet-lite", "BiRefNet lite"),
+    ("birefnet-portrait", "BiRefNet portrait"),
+    ("rmbg-2.0", "RMBG-2.0 (non-commercial)"),
+];
 
 /// The models the AI Object tool may run (`opal_ai::catalog`'s for the task, which a test
 /// holds this to).
@@ -684,8 +689,11 @@ mod tests {
         for (task, key, listed) in
             [(Task::Subject, "ai.subject_model", SUBJECT_MODELS), (Task::Object, "ai.object_model", OBJECT_MODELS)]
         {
-            let catalog: Vec<(&str, &str)> = for_task(task).map(|m| (m.id, m.name)).collect();
-            assert_eq!(listed, &catalog[..]);
+            let catalog: Vec<(&str, String)> = for_task(task)
+                .map(|m| (m.id, if m.license.commercial { m.name.to_owned() } else { format!("{} (non-commercial)", m.name) }))
+                .collect();
+            let listed: Vec<(&str, String)> = listed.iter().map(|&(id, name)| (id, name.to_owned())).collect();
+            assert_eq!(listed, catalog);
             let def = PREFS.iter().find(|d| d.key == key).expect("the preference");
             assert!(matches!(def.default, Init::Choice(id) if id == default_for(task).id));
         }

@@ -774,12 +774,15 @@ sizes and can delete them. The licenses were checked (November 2026): SAM 2.1 Ap
 BiRefNet MIT, ViTMatte MIT, LaMa Apache-2.0; the training data of ViTMatte and LaMa carries
 its own terms, which the model manager shows.
 
-Models whose terms allow only non-commercial use are offered too where they do better (BRIA's
-RMBG-2.0 for Select subject, say), marked so before they are downloaded and in the model
-manager. Their terms bind whoever uses them, not only the project, so a model that allows
-commercial use stays the default for each task, and someone editing a client's photographs is
-never caught out. A preference (Preferences › AI models, *My use is non-commercial*) makes
-the better model the default wherever one is non-commercial.
+Models whose terms allow only non-commercial use are offered too where they may do better:
+BRIA's RMBG-2.0 for Select subject, marked so wherever it is offered (its license, and
+*(non-commercial)* where it is chosen). Their terms bind whoever uses them, not only the
+project, so a model that allows commercial use stays the default for each task (a test holds
+the catalog to it), and someone editing a client's photographs is never caught out: choosing
+such a model is the user's own act (Preferences › AI models), never the editor's. RMBG-2.0 is
+gated, too: Hugging Face gives it only to an account that has accepted BRIA's terms, so it is
+downloaded with a token of the user's own (*The Hugging Face token*, under *Select
+Subject*).
 
 ### Models
 
@@ -820,10 +823,16 @@ documents: the app gives it pictures and takes back what a model found.
   BiRefNet lite, loading 2.4 s and 2.7 s, a run 0.1 to 0.45 s and 5 s. (CUDA would be faster still, but would ask the
   user to install NVIDIA's toolkit.)
 - **The catalog** (`catalog`): each model a list of files, each pinned: its address at a
-  fixed commit, its size and its SHA-256; with what its license allows (its name, in a few words,
-  and where its text is) and where the model comes from. Each
-  task's default comes first. The exports are fp16 (half the download, faster on the card,
-  and the processor runs them as well).
+  fixed commit, its size and its hash (`Hash`): its SHA-256, or, for a gated model's file,
+  the git object id of the Git LFS pointer that stands for it at that commit, which Hugging
+  Face shows anyone while it shows the SHA-256 only to those let in. The pointer names the
+  file's SHA-256 and size, so the file is checked by it as surely (`fetch::lfs_pointer_id`
+  makes the pointer of what came, and its id). With each model: what its license allows (its
+  name, in a few words, whether commercial use, and where its text is), where the model comes
+  from, what it gives for each pixel (`Output`: logits, or likelihoods), and, if it is gated,
+  the page where the user is let in. Each task's default comes first, and allows commercial
+  use. The exports are fp16 (half the download, faster on the card, and the processor runs
+  them as well); but RMBG-2.0's is fp32, its fp16 export being reported not to load.
 - **Fetching** (`fetch`): to the file's place with `.part` after its name, hashed as it
   comes; stopped or cut off, what came is kept, and the next download asks for the rest
   (`Range`), from the start again if the server gives the whole; put in place only once whole
@@ -833,9 +842,13 @@ documents: the app gives it pictures and takes back what a model found.
   would be begun again), so that a proxy's page in its place never takes the place of what
   came. A server silent for a minute
   (`fetch::STALL`: to connect, to answer, or between pieces) is given up on as a connection
-  cut off is, since a connection gone quiet never ends of itself. With `ureq` and the
-  operating system's TLS (its certificates, and a proxy's that it trusts), as
-  `OpalStudio/<version>`.
+  cut off is, since a connection gone quiet never ends of itself. A gated model's files are
+  asked for with the user's token (`Authorization: Bearer`): kept across a redirection within
+  the host, dropped for one to another (`RedirectAuthHeaders::SameHost`; Hugging Face's
+  content servers take signed addresses), so that it goes to Hugging Face alone. A refusal
+  (401: no token, or one not accepted; 403: not let in) is `NotAllowed`, which the app turns
+  into what to do. With `ureq` and the operating system's TLS (its certificates, and a
+  proxy's that it trusts), as `OpalStudio/<version>`.
 - **The store** (`store`): the models folder, which the app chooses; a model is there once
   its files are (how much a download left, `begun`, counts nothing then), and taking it away
   takes what a download of it left too. A model of several
@@ -845,9 +858,10 @@ documents: the app gives it pictures and takes back what a model found.
 - **Pictures** (`picture`): what a model is given, the picture (sRGB) stretched to its square
   (a triangle filter), normalized by ImageNet's means and deviations; and a square of values
   read between its points (each at its square's middle, held past the outer ones).
-- **Select Subject** (`subject`): BiRefNet, given the picture at 1024 × 1024; its one output is a
-  logit for each pixel, which the logistic function makes how likely the pixel is to be the
-  subject's. `Found::at` reads that between the pixels for any point of the picture. A run
+- **Select Subject** (`subject`): BiRefNet (or RMBG-2.0, BRIA's BiRefNet trained anew), given
+  the picture at 1024 × 1024; its one output says for each pixel how likely it is to be the
+  subject's: a logit, which the logistic function makes that (BiRefNet's), or that already
+  (RMBG-2.0's, held within 0 to 1). `Found::at` reads that between the pixels for any point of the picture. A run
   is stopped as it goes once asked to (`runtime::stoppable`: ONNX Runtime's
   `RunOptions::terminate`, from a watch of its own that looks before the run begins and every
   20 ms after, woken as soon as the run ends), so that cancelling Select Subject does not wait
@@ -873,7 +887,8 @@ documents: the app gives it pictures and takes back what a model found.
   graphs, with their inputs and outputs (the decoder's weights in a file beside it, as SAM's
   are), finding what is brighter than mid grey whatever is pointed at, the second of its
   three masks scored best (made by `make_object_fixture.py`); fetching is tested against a
-  server on a local port.
+  server on a local port (a gated one too: the token asked with, 401 and 403 told apart, a
+  redirection to another host not given it).
 - **Measuring** a model: the examples `measure_subject` and `measure_object` load and run one
   as the editor does, saying how long each takes and the most memory in use and committed
   (`measure_object` writes the mask it found over the picture beside it, too).
@@ -908,7 +923,7 @@ keeps what is in both).
   figure is free too. Models run on the card on Windows only (`ai::on_card`); elsewhere every
   check is the processor's.
 - **The model** is the one chosen in Preferences › AI models (*Select Subject's model*:
-  BiRefNet, its lite version or its portrait one), run where *Run models on* says (the
+  BiRefNet, its lite version or its portrait one, or RMBG-2.0), run where *Run models on* says (the
   graphics card if it can, else the processor). It stays loaded once run (loading takes
   seconds), until it has not run for three minutes, another model or device is chosen, it is
   deleted, or the editor ends (let go of between runs only: a run holds it, and the interface
@@ -932,10 +947,23 @@ keeps what is in both).
   may ask for it (`download_model`, answered once the model is in place; `delete_model`;
   the `models` query lists them, as the preferences do).
 - **Preferences › AI models** lists every model of the catalog: what it is for, its size,
-  its license, and whether it is downloaded (to delete), begun (how much came, to go on
-  with or delete) or not (to download); and where
-  they are kept: `%LOCALAPPDATA%\Opal Studio\data\models` (`OPAL_STUDIO_MODELS` names
-  another).
+  its license, what a gated one takes (its page, to be let in), and whether it is downloaded
+  (to delete), begun (how much came, to go on with or delete) or not (to download: a gated
+  one once a token is kept); where they are kept: `%LOCALAPPDATA%\Opal Studio\data\models`
+  (`OPAL_STUDIO_MODELS` names another); and the user's Hugging Face token.
+- **The Hugging Face token** (`secret`): a gated model is downloaded with a token of the
+  user's Hugging Face account, once that account has accepted the model's terms on its page.
+  The user pastes it in Preferences › AI models, or in the offer of such a model (whose
+  Download keeps it first). It is kept by Windows, in Credential Manager (*Opal
+  Studio/Hugging Face token*, persisted on this computer alone, not roaming), never in the
+  preferences file nor anywhere else the editor writes, and never shown again: *Forget it*
+  takes it away. It is read when such a download begins and sent to Hugging Face alone (see
+  *Models*, *Fetching*). Without one, the download is refused, saying what to do (accept the
+  terms, make a token, keep it); refused by Hugging Face, it says which: the token not
+  accepted (401), or the account not let in yet (403). Scripts can neither see nor set it:
+  `download_model` of a gated model is refused without one, and the `models` query says which
+  models are gated (`gated`: their page) and which licenses allow commercial use. Elsewhere
+  than Windows, and in tests, it is kept only while the editor runs.
 - A saved selection holding such a step is format version 7.
 
 ### AI Object

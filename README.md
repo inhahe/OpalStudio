@@ -177,13 +177,20 @@ cargo test --workspace                     # all tests, interface tests included
   Selections are part of history, and turn, flip and resize with the image.
 - **Select Subject** (Select tab) selects the main subject of the picture, hair and fur
   soft at their edges, found by a model run on this computer (BiRefNet, or its lite or
-  portrait version: Preferences › AI models), on the graphics card if it can (DirectML),
+  portrait version; or BRIA AI's RMBG-2.0, for non-commercial use only, which you download
+  with your own Hugging Face account: Preferences › AI models), on the graphics card if it
+  can (DirectML),
   else on the processor. With something selected, it looks within it. The model is
   downloaded the first time, once you agree to it (490 MB; its license, MIT, allows any
   use); Preferences › AI models lists the models, to download or delete them, or to go on
   with a download you stopped. It needs about 7 GB of free memory to run on the processor,
   1 GB on the graphics card. Scripts download a model only when they ask for it
   (`download_model`).
+  RMBG-2.0 is gated: accept its terms on [its page](https://huggingface.co/briaai/RMBG-2.0),
+  make a token at [huggingface.co/settings/tokens](https://huggingface.co/settings/tokens)
+  (read access is enough), and paste it in Preferences › AI models. The token is kept in
+  Windows Credential Manager, not in the preferences, is sent only to Hugging Face, and
+  *Forget it* removes it.
 - **Painting** (in progress). The Brush (B; its Pencil variant paints hard-edged pixels) paints
   with the primary color, the Eraser (E) erases to transparency: size, hardness, opacity, flow
   and spacing; each stroke one undo, Esc gives one up, Shift+click paints a straight line from

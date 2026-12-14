@@ -3720,6 +3720,67 @@ fn select_subject_offers_its_model_and_the_preferences_list_the_models() {
     assert!(!part.exists(), "what a download left was not deleted");
 }
 
+/// A Hugging Face token pasted in Preferences › AI models is kept, not shown again, and
+/// forgotten when asked; a gated model's Download waits for one, and its offer takes one.
+#[test]
+fn a_hugging_face_token_is_kept_and_forgotten_and_a_gated_model_waits_for_one() {
+    use egui_kittest::kittest::{NodeT, by};
+    let _gpu = gpu_lock();
+    let _token = crate::secret::lock();
+    crate::secret::pretend(None);
+    let mut h = harness();
+    let dir = tempfile::tempdir().unwrap();
+    let st = h.state_mut().state_mut();
+    st.ai = crate::ai::Ai::new(dir.path().to_path_buf());
+    st.prefs_open = true;
+    st.prefs_section = crate::prefs::SECTIONS.iter().position(|s| *s == "AI models").expect("the section");
+    h.run();
+    let downloads = |h: &Harness<'static, OpalApp>| {
+        let all: Vec<bool> = h.query_all(by().label_contains("Download")).filter(|n| n.accesskit_node().role() == egui::accesskit::Role::Button).map(|n| n.accesskit_node().is_disabled()).collect();
+        all.iter().filter(|&&d| d).count()
+    };
+    assert_eq!(downloads(&h), 1, "RMBG-2.0's Download does not wait for a token");
+    h.get_by_label("Token").scroll_to_me();
+    h.run();
+    h.get_by_label("Token").focus();
+    h.run();
+    h.get(focused()).type_text("hf_test_token");
+    h.run();
+    h.get_by_label("Keep").click();
+    h.run();
+    assert_eq!(crate::secret::token(), Ok(Some("hf_test_token".into())));
+    assert!(h.query(by().label_contains("A token of yours is kept")).is_some(), "not said to be kept");
+    assert!(h.query(by().predicate(|n| n.value().as_deref() == Some("hf_test_token"))).is_none(), "shown again");
+    assert_eq!(downloads(&h), 0, "RMBG-2.0's Download still waits");
+    render(&mut h, "ai-models-token");
+    h.get_by_label("Forget it").click();
+    h.run();
+    assert_eq!(crate::secret::token(), Ok(None));
+    // Its offer, with no token kept: what it takes, and a field to paste one in; Download with
+    // what is not a token keeps the offer, saying why.
+    let st = h.state_mut().state_mut();
+    st.prefs_open = false;
+    let rmbg = opal_ai::catalog::model("rmbg-2.0").unwrap();
+    st.ai.offer = Some(crate::ai::Offer { model: rmbg, then: None });
+    h.run();
+    assert!(h.query(by().label_contains("Download RMBG-2.0?")).is_some(), "not offered");
+    assert!(h.query(by().label_contains("allows non-commercial use only")).is_some(), "its license not said");
+    assert!(h.query(by().label("its page")).is_some(), "where it is let in not said");
+    render(&mut h, "model-offer-gated");
+    h.get_by_label("Token").focus();
+    h.run();
+    h.get(focused()).type_text("not a token");
+    h.run();
+    h.get_by_label("Download").click();
+    h.run();
+    assert!(h.state().state().ai.offer.is_some() && h.state().state().ai.download.is_none(), "downloaded without a token");
+    assert!(h.query(by().label_contains("not a Hugging Face token")).is_some(), "not said why");
+    h.get_by_label("Cancel").click();
+    h.run();
+    assert!(h.state().state().ai.offer.is_none());
+    crate::secret::pretend(None);
+}
+
 /// The toggle of the line saying what x and y measure, its stop for Tab, is read out as the
 /// line, and says whether it is open.
 #[test]

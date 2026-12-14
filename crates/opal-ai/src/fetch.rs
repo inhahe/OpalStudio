@@ -1,7 +1,9 @@
 //! Downloading a model: to a part file beside where it goes, hashed as it comes, kept if the
 //! download is stopped or cut off (the next one goes on from it), and put in place only once
-//! whole and its SHA-256 is the one expected.
+//! whole and its hash is the one expected. A gated model's files are asked for with the user's
+//! token, which goes to the server asked alone.
 
+use crate::catalog::Hash;
 use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -14,6 +16,9 @@ pub enum FetchError {
     Stopped,
     /// The connection or the server failed, as it says. What came is kept.
     Network(String),
+    /// The server would not give it, as it answered: 401, the user not known (no token, or
+    /// one not accepted); 403, not let in. Nothing came.
+    NotAllowed(u16),
     /// What came is not the file expected (another size, or another hash), as it says: thrown
     /// away.
     NotTheFile(String),
@@ -26,6 +31,7 @@ impl std::fmt::Display for FetchError {
         match self {
             FetchError::Stopped => write!(f, "The download was stopped."),
             FetchError::Network(why) => write!(f, "The download failed: {why}."),
+            FetchError::NotAllowed(status) => write!(f, "The server would not give it (it answered {status})."),
             FetchError::NotTheFile(why) => {
                 write!(f, "What was downloaded is not the file expected ({why}), and was thrown away.")
             }
@@ -47,19 +53,21 @@ pub fn part_of(to: &Path) -> PathBuf {
     to.with_file_name(name)
 }
 
-/// Downloads `url` into `to`: a file `bytes` long whose SHA-256 is `sha256` (lower-case hex).
-/// Goes on from the part file a download before left (from its start again if the server
-/// cannot give the rest alone). `progress(done, of)` is told as it goes; `stop`, looked at
-/// between pieces, ends it, keeping what came.
+/// Downloads `url` into `to`: a file `bytes` long, checked by `expected`. Asks for it with
+/// `token`, if one is given, as a bearer token: sent to `url`'s host alone, never to another
+/// that a redirection leads to. Goes on from the part file a download before left (from its
+/// start again if the server cannot give the rest alone). `progress(done, of)` is told as it
+/// goes; `stop`, looked at between pieces, ends it, keeping what came.
 pub fn fetch(
     url: &str,
+    token: Option<&str>,
     to: &Path,
     bytes: u64,
-    sha256: &str,
+    expected: Hash,
     progress: &mut dyn FnMut(u64, u64),
     stop: &AtomicBool,
 ) -> Result<(), FetchError> {
-    fetch_within(url, to, bytes, sha256, progress, stop, STALL)
+    fetch_within(url, token, to, bytes, expected, progress, stop, STALL)
 }
 
 /// How long a download waits for the server, to connect, to answer, or between pieces of the
@@ -68,11 +76,13 @@ pub fn fetch(
 pub const STALL: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// [`fetch`], waiting no longer than `stall` for the server each time.
+#[allow(clippy::too_many_arguments)]
 fn fetch_within(
     url: &str,
+    token: Option<&str>,
     to: &Path,
     bytes: u64,
-    sha256: &str,
+    expected: Hash,
     progress: &mut dyn FnMut(u64, u64),
     stop: &AtomicBool,
     stall: std::time::Duration,
@@ -106,13 +116,22 @@ fn fetch_within(
             .timeout_connect(Some(stall))
             .timeout_recv_response(Some(stall))
             .timeout_per_read(Some(stall))
+            // (A token kept for a redirection within the host, which Hugging Face may make;
+            // dropped for one elsewhere: its content servers' addresses are signed.)
+            .redirect_auth_headers(ureq::config::RedirectAuthHeaders::SameHost)
             .build()
             .into();
         let mut request = agent.get(url);
         if have > 0 {
             request = request.header("Range", &format!("bytes={have}-"));
         }
-        let response = request.call().map_err(|e| FetchError::Network(e.to_string()))?;
+        if let Some(token) = token {
+            request = request.header("Authorization", &format!("Bearer {token}"));
+        }
+        let response = request.call().map_err(|e| match e {
+            ureq::Error::StatusCode(status @ (401 | 403)) => FetchError::NotAllowed(status),
+            e => FetchError::Network(e.to_string()),
+        })?;
         // What it gives is the rest asked for, or the whole (from the start again), as it says,
         // or not used: a page a proxy answers with in its place must not take the place of
         // what came before.
@@ -170,13 +189,36 @@ fn fetch_within(
     if have != bytes {
         return Err(FetchError::Network(format!("the connection ended after {have} of {bytes} bytes")));
     }
-    let got: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
-    if got != sha256 {
+    let got = hex(&hash.finalize());
+    let wrong = match expected {
+        Hash::Sha256(want) => (got != want).then(|| format!("its SHA-256 is {got}, not {want}")),
+        Hash::LfsPointer(want) => {
+            let its = lfs_pointer_id(&got, bytes);
+            (its != want).then(|| format!("its Git LFS pointer would be {its}, not {want}"))
+        }
+    };
+    if let Some(why) = wrong {
         std::fs::remove_file(&part)?;
-        return Err(FetchError::NotTheFile(format!("its SHA-256 is {got}, not {sha256}")));
+        return Err(FetchError::NotTheFile(why));
     }
     std::fs::rename(&part, to)?;
     Ok(())
+}
+
+/// `bytes` in lower-case hex.
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The git object id of the Git LFS pointer that stands for a file `bytes` long whose SHA-256
+/// is `sha256` (lower-case hex) in a repository: the SHA-1 of the pointer's three lines, as git
+/// names a blob.
+pub fn lfs_pointer_id(sha256: &str, bytes: u64) -> String {
+    let pointer = format!("version https://git-lfs.github.com/spec/v1\noid sha256:{sha256}\nsize {bytes}\n");
+    let mut id = sha1::Sha1::new();
+    id.update(format!("blob {}\0", pointer.len()).as_bytes());
+    id.update(pointer.as_bytes());
+    hex(&id.finalize())
 }
 
 /// What a `Content-Range` header (`bytes 100-199/1000`) says: the first byte given, and the
@@ -213,33 +255,67 @@ mod tests {
         Page,
         /// The file from its start, as long as the rest asked for, said to be that part of it.
         FromStart,
+        /// The whole, to whoever asks with the token `let-in`; refused to anyone else (401
+        /// without a token, 403 with another).
+        Gated,
+        /// The client sent to the address given, the same path on another host.
+        Elsewhere(&'static str),
+    }
+
+    /// What a request asked for: its Range header's first byte, and its Authorization header.
+    #[derive(Clone, Debug, Default, PartialEq)]
+    struct Asked {
+        range: Option<String>,
+        authorization: Option<String>,
     }
 
     /// Serves `body` on a local port, answering each request as the next of `answers` says
-    /// (the last again once they run out). The address, and the Range headers asked with.
-    fn server(body: Vec<u8>, answers: Vec<Answer>) -> (String, Arc<Mutex<Vec<Option<String>>>>) {
+    /// (the last again once they run out). The address, and what each request asked.
+    fn server(body: Vec<u8>, answers: Vec<Answer>) -> (String, Arc<Mutex<Vec<Asked>>>) {
+        server_at("127.0.0.1", body, answers)
+    }
+
+    /// [`server`], its address naming its host as `host` (which is this computer).
+    fn server_at(host: &str, body: Vec<u8>, answers: Vec<Answer>) -> (String, Arc<Mutex<Vec<Asked>>>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!("http://{}/model.onnx", listener.local_addr().unwrap());
-        let ranges = Arc::new(Mutex::new(Vec::new()));
-        let asked = ranges.clone();
+        let url = format!("http://{host}:{}/model.onnx", listener.local_addr().unwrap().port());
+        let all = Arc::new(Mutex::new(Vec::new()));
+        let asked = all.clone();
         std::thread::spawn(move || {
             for (i, stream) in listener.incoming().enumerate() {
                 let Ok(mut stream) = stream else { return };
                 let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
-                let mut range = None;
+                let mut this = Asked::default();
                 loop {
                     let mut line = String::new();
                     if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
                         break;
                     }
                     if let Some(v) = line.to_ascii_lowercase().strip_prefix("range: bytes=") {
-                        range = Some(v.trim().trim_end_matches('-').to_owned());
+                        this.range = Some(v.trim().trim_end_matches('-').to_owned());
+                    }
+                    if line.to_ascii_lowercase().starts_with("authorization:") {
+                        this.authorization = Some(line["authorization:".len()..].trim().to_owned());
                     }
                 }
-                asked.lock().unwrap().push(range.clone());
-                let from = range.as_deref().and_then(|r| r.parse::<usize>().ok());
+                asked.lock().unwrap().push(this.clone());
+                let from = this.range.as_deref().and_then(|r| r.parse::<usize>().ok());
                 let answer = answers.get(i).or(answers.last()).copied().unwrap_or(Answer::Whole);
                 let n = body.len();
+                let refused = match (answer, this.authorization.as_deref()) {
+                    (Answer::Gated, None) => Some("401 Unauthorized"),
+                    (Answer::Gated, Some(a)) if a != "Bearer let-in" => Some("403 Forbidden"),
+                    _ => None,
+                };
+                if let Some(status) = refused {
+                    let _ = stream.write_all(format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes());
+                    continue;
+                }
+                if let Answer::Elsewhere(to) = answer {
+                    let head = format!("HTTP/1.1 302 Found\r\nLocation: {to}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                    let _ = stream.write_all(head.as_bytes());
+                    continue;
+                }
                 let (status, part, range): (&str, &[u8], _) = match (answer, from) {
                     (Answer::Ranges, Some(f)) => ("206 Partial Content", &body[f..], Some(f)),
                     (Answer::FromStart, f) => ("206 Partial Content", &body[..n - f.unwrap_or(0)], Some(0)),
@@ -259,11 +335,17 @@ mod tests {
                 let _ = stream.write_all(part);
             }
         });
-        (url, ranges)
+        (url, all)
     }
 
-    fn sha(bytes: &[u8]) -> String {
-        Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+    /// `bytes`' SHA-256, as the catalog gives it (kept for the test's run).
+    fn sha(bytes: &[u8]) -> Hash {
+        Hash::Sha256(Box::leak(hex(&Sha256::digest(bytes)).into_boxed_str()))
+    }
+
+    /// The Range headers of what was `asked`.
+    fn ranges(asked: &Mutex<Vec<Asked>>) -> Vec<Option<String>> {
+        asked.lock().unwrap().iter().map(|a| a.range.clone()).collect()
     }
 
     fn body() -> Vec<u8> {
@@ -276,7 +358,8 @@ mod tests {
         let (to, body) = (dir.path().join("m.onnx"), body());
         let (url, _) = server(body.clone(), vec![Answer::Whole]);
         let mut last = (0, 0);
-        fetch(&url, &to, body.len() as u64, &sha(&body), &mut |d, of| last = (d, of), &AtomicBool::new(false)).unwrap();
+        fetch(&url, None, &to, body.len() as u64, sha(&body), &mut |d, of| last = (d, of), &AtomicBool::new(false))
+            .unwrap();
         assert_eq!(std::fs::read(&to).unwrap(), body);
         assert_eq!(last, (body.len() as u64, body.len() as u64));
         assert!(!part_of(&to).exists());
@@ -287,22 +370,23 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (to, body) = (dir.path().join("m.onnx"), body());
         let (bytes, hash) = (body.len() as u64, sha(&body));
-        let (url, ranges) = server(body.clone(), vec![Answer::Whole, Answer::Ranges]);
+        let (url, asked) = server(body.clone(), vec![Answer::Whole, Answer::Ranges]);
         // Stopped part way: what came kept.
         let stop = AtomicBool::new(false);
-        let stopped = fetch(&url, &to, bytes, &hash, &mut |d, _| stop.store(d > 1_000_000, Ordering::Relaxed), &stop);
+        let stopped =
+            fetch(&url, None, &to, bytes, hash, &mut |d, _| stop.store(d > 1_000_000, Ordering::Relaxed), &stop);
         assert!(matches!(stopped, Err(FetchError::Stopped)), "{stopped:?}");
         let kept = std::fs::metadata(part_of(&to)).unwrap().len();
         assert!(kept > 1_000_000 && kept < bytes, "{kept}");
         // Then the rest, asked for alone.
-        fetch(&url, &to, bytes, &hash, &mut |_, _| {}, &AtomicBool::new(false)).unwrap();
+        fetch(&url, None, &to, bytes, hash, &mut |_, _| {}, &AtomicBool::new(false)).unwrap();
         assert_eq!(std::fs::read(&to).unwrap(), body);
-        assert_eq!(ranges.lock().unwrap().clone(), vec![None, Some(kept.to_string())]);
+        assert_eq!(ranges(&asked), vec![None, Some(kept.to_string())]);
         // A server that gives the whole whatever is asked: begun again, and still right.
         std::fs::remove_file(&to).unwrap();
         std::fs::write(part_of(&to), &body[..500_000]).unwrap();
         let (url, _) = server(body.clone(), vec![Answer::Whole]);
-        fetch(&url, &to, bytes, &hash, &mut |_, _| {}, &AtomicBool::new(false)).unwrap();
+        fetch(&url, None, &to, bytes, hash, &mut |_, _| {}, &AtomicBool::new(false)).unwrap();
         assert_eq!(std::fs::read(&to).unwrap(), body);
     }
 
@@ -314,40 +398,87 @@ mod tests {
         let go = AtomicBool::new(false);
         // Another hash: thrown away.
         let (url, _) = server(body.clone(), vec![Answer::Whole]);
-        let wrong = fetch(&url, &to, bytes, &sha(b"other"), &mut |_, _| {}, &go);
+        let wrong = fetch(&url, None, &to, bytes, sha(b"other"), &mut |_, _| {}, &go);
         assert!(matches!(wrong, Err(FetchError::NotTheFile(ref why)) if why.contains("SHA-256")), "{wrong:?}");
         assert!(!to.exists() && !part_of(&to).exists());
         // Longer than it should be (the server not saying how long): thrown away.
         let (url, _) = server(body.clone(), vec![Answer::Unsized]);
-        let long = fetch(&url, &to, bytes - 10, &sha(&body), &mut |_, _| {}, &go);
+        let long = fetch(&url, None, &to, bytes - 10, sha(&body), &mut |_, _| {}, &go);
         assert!(matches!(long, Err(FetchError::NotTheFile(ref why)) if why.contains("longer")), "{long:?}");
         assert!(!part_of(&to).exists());
         // Gone quiet: given up, what came kept.
         let quiet = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/model.onnx", quiet.local_addr().unwrap());
         let start = std::time::Instant::now();
-        let gave_up =
-            fetch_within(&url, &to, bytes, &sha(&body), &mut |_, _| {}, &go, std::time::Duration::from_millis(300));
+        let gave_up = fetch_within(
+            &url,
+            None,
+            &to,
+            bytes,
+            sha(&body),
+            &mut |_, _| {},
+            &go,
+            std::time::Duration::from_millis(300),
+        );
         assert!(matches!(gave_up, Err(FetchError::Network(_))), "{gave_up:?}");
         assert!(start.elapsed() < std::time::Duration::from_secs(10), "waited {:?}", start.elapsed());
         drop(quiet);
         // Cut off: what came kept, to go on from.
         let (url, _) = server(body.clone(), vec![Answer::CutAfter(700_000)]);
-        let cut = fetch(&url, &to, bytes, &sha(&body), &mut |_, _| {}, &go);
+        let cut = fetch(&url, None, &to, bytes, sha(&body), &mut |_, _| {}, &go);
         assert!(matches!(cut, Err(FetchError::Network(_))), "{cut:?}");
         assert_eq!(std::fs::metadata(part_of(&to)).unwrap().len(), 700_000);
         assert!(!to.exists());
         // Answered with a page, or another part than the rest: what came before kept as it was.
         for answer in [Answer::Page, Answer::FromStart] {
             let (url, _) = server(body.clone(), vec![answer]);
-            let refused = fetch(&url, &to, bytes, &sha(&body), &mut |_, _| {}, &go);
+            let refused = fetch(&url, None, &to, bytes, sha(&body), &mut |_, _| {}, &go);
             assert!(matches!(refused, Err(FetchError::Network(_))), "{refused:?}");
             assert_eq!(std::fs::read(part_of(&to)).unwrap(), &body[..700_000]);
         }
         // And gone on from.
         let (url, _) = server(body.clone(), vec![Answer::Ranges]);
-        fetch(&url, &to, bytes, &sha(&body), &mut |_, _| {}, &go).unwrap();
+        fetch(&url, None, &to, bytes, sha(&body), &mut |_, _| {}, &go).unwrap();
         assert_eq!(std::fs::read(&to).unwrap(), body);
+    }
+
+    #[test]
+    fn a_gated_file_is_asked_for_with_the_token_and_checked_by_its_lfs_pointer() {
+        let dir = tempfile::tempdir().unwrap();
+        let (to, body) = (dir.path().join("m.onnx"), body());
+        let bytes = body.len() as u64;
+        let go = AtomicBool::new(false);
+        let Hash::Sha256(sha256) = sha(&body) else { unreachable!() };
+        let pointer = Hash::LfsPointer(Box::leak(lfs_pointer_id(sha256, bytes).into_boxed_str()));
+        let (url, asked) = server(body.clone(), vec![Answer::Gated]);
+        // No token, or one not let in: refused, nothing kept.
+        let refused = fetch(&url, None, &to, bytes, pointer, &mut |_, _| {}, &go);
+        assert!(matches!(refused, Err(FetchError::NotAllowed(401))), "{refused:?}");
+        let refused = fetch(&url, Some("not-let-in"), &to, bytes, pointer, &mut |_, _| {}, &go);
+        assert!(matches!(refused, Err(FetchError::NotAllowed(403))), "{refused:?}");
+        assert!(!part_of(&to).exists() && !to.exists());
+        // Let in: the file, checked by the pointer that names it.
+        fetch(&url, Some("let-in"), &to, bytes, pointer, &mut |_, _| {}, &go).unwrap();
+        assert_eq!(std::fs::read(&to).unwrap(), body);
+        let sent: Vec<Option<String>> = asked.lock().unwrap().iter().map(|a| a.authorization.clone()).collect();
+        assert_eq!(sent, [None, Some("Bearer not-let-in".into()), Some("Bearer let-in".into())]);
+        // Another pointer: not the file.
+        std::fs::remove_file(&to).unwrap();
+        let other = Hash::LfsPointer(Box::leak(lfs_pointer_id(sha256, bytes + 1).into_boxed_str()));
+        let wrong = fetch(&url, Some("let-in"), &to, bytes, other, &mut |_, _| {}, &go);
+        assert!(matches!(wrong, Err(FetchError::NotTheFile(ref why)) if why.contains("LFS")), "{wrong:?}");
+        // Sent to another host: the token not sent there.
+        let (there, asked_there) = server_at("localhost", body.clone(), vec![Answer::Whole]);
+        let (here, _) = server(body.clone(), vec![Answer::Elsewhere(Box::leak(there.into_boxed_str()))]);
+        fetch(&here, Some("let-in"), &to, bytes, pointer, &mut |_, _| {}, &go).unwrap();
+        assert_eq!(asked_there.lock().unwrap()[0].authorization, None, "the token went to another host");
+    }
+
+    #[test]
+    fn an_lfs_pointer_is_named_as_git_names_it() {
+        // BiRefNet's file, whose pointer's id Hugging Face shows (onnx-community/BiRefNet-ONNX).
+        let id = lfs_pointer_id("3654c741eb80bd926ada8fed1713b506ccf8d30eb1f6487e87eb9f234f33df09", 489_666_272);
+        assert_eq!(id, "0bd1330bbc16814d76ca978d02dab34d4ad2e4d0");
     }
 
     #[test]

@@ -39,6 +39,9 @@ getrandom = "0.3"
 
 [target.'cfg(windows)'.dependencies]
 clipboard-win = "5.4"
+# Windows Credential Manager, where the user's Hugging Face token is kept (see `secret`).
+keyring-core = "1.1"
+windows-native-keyring-store = "1.1"
 # The version eframe uses, for its Windows message hook.
 winit = "0.30"
 windows = { version = "0.62", features = [

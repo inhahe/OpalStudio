@@ -3,6 +3,8 @@
 //! process had in use and committed meanwhile, which the catalog's `Memory` figures come from.
 //!
 //! `cargo run --release -p opal-ai --example measure_subject -- <model.onnx> <cpu|gpu>`
+//!
+//! (What it gives is not read: logits or likelihoods, the run takes the same.)
 
 #[path = "common/peaks.rs"]
 mod peaks;
@@ -23,7 +25,8 @@ fn main() {
     );
     for _ in 0..2 {
         let t = std::time::Instant::now();
-        opal_ai::subject::find(&mut loaded.session, &picture, &|| false).expect("it runs");
+        opal_ai::subject::find(&mut loaded.session, opal_ai::catalog::Output::Logits, &picture, &|| false)
+            .expect("it runs");
         println!("ran in {:?}", t.elapsed());
     }
     let (used, committed) = peaks();

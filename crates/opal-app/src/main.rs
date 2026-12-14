@@ -53,6 +53,7 @@ mod projector;
 mod recent;
 mod ribbon;
 mod rulers;
+mod secret;
 mod select;
 mod select_tool;
 mod selection_panel;

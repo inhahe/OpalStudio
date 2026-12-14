@@ -4,7 +4,7 @@
 
 use crate::doc::DocId;
 use crate::state::{AppState, MessageKind, Target};
-use opal_ai::catalog::{self, Model, Task};
+use opal_ai::catalog::{self, Hash, Model, Task};
 use opal_ai::fetch::FetchError;
 use opal_ai::runtime::{Device, Loaded, RunError};
 use opal_ai::store::Store;
@@ -182,10 +182,15 @@ pub struct Ai {
     pub(crate) finder: Option<crate::object_tool::Finder>,
     /// What it found that waits to be used (its image busy, or the pointer held).
     pub(crate) object_told: Vec<crate::object_tool::Told>,
+    /// Whether a Hugging Face token of the user's is kept (see `secret`), once looked.
+    pub(crate) token_kept: Option<bool>,
+    /// The token as it is being pasted, till it is kept; and why it was not, if it was not.
+    pub(crate) token_typed: String,
+    pub(crate) token_refused: Option<String>,
     /// Where a download's files come from instead of the catalog's addresses, their sizes and
     /// their hashes: for tests.
     #[cfg(test)]
-    pub source: Option<Vec<(String, u64, String)>>,
+    pub source: Option<Vec<(String, u64, Hash)>>,
 }
 
 impl Ai {
@@ -201,6 +206,9 @@ impl Ai {
             told_no_gpu: None,
             finder: None,
             object_told: Vec::new(),
+            token_kept: None,
+            token_typed: String::new(),
+            token_refused: None,
             #[cfg(test)]
             source: None,
         }
@@ -338,7 +346,7 @@ impl AppState {
             let picture = over_white(&small);
             let (found, device, no_gpu) =
                 run_kept(&mut holding(&loaded), model, std::slice::from_ref(&path), gpu, measure, |s, _| {
-                    opal_ai::subject::find(&mut s[0].session, &picture, &stop)
+                    opal_ai::subject::find(&mut s[0].session, model.output, &picture, &stop)
                 })?;
             let (w, h) = (rect.width() as f64, rect.height() as f64);
             let level_at =
@@ -387,6 +395,11 @@ impl AppState {
             };
             return self.message(MessageKind::Info, "Download", why);
         }
+        if let Some(why) = self.download_refused(model) {
+            return self.message(MessageKind::Error, format!("Downloading {}", model.name), why);
+        }
+        // (Read just now, there.)
+        let token = model.gated.and_then(|_| crate::secret::token().ok().flatten());
         if let Err(why) = self.ai.store.make(model) {
             return self.message(
                 MessageKind::Error,
@@ -395,16 +408,11 @@ impl AppState {
             );
         }
         // Each file: where it comes from, its size and hash, and where it goes.
-        let files: Vec<(String, u64, String, std::path::PathBuf)> = model
-            .files
-            .iter()
-            .map(|f| (f.url.to_owned(), f.bytes, f.sha256.to_owned(), self.ai.store.path(f)))
-            .collect();
+        let files: Vec<(String, u64, Hash, std::path::PathBuf)> =
+            model.files.iter().map(|f| (f.url.to_owned(), f.bytes, f.hash, self.ai.store.path(f))).collect();
         #[cfg(test)]
         let files = match &self.ai.source {
-            Some(source) => {
-                files.into_iter().zip(source).map(|((.., to), (u, b, h))| (u.clone(), *b, h.clone(), to)).collect()
-            }
+            Some(source) => files.into_iter().zip(source).map(|((.., to), (u, b, h))| (u.clone(), *b, *h, to)).collect(),
             None => files,
         };
         let (done, stop, (tell, ended)) =
@@ -423,10 +431,12 @@ impl AppState {
                 }
             };
             let mut result = Ok(());
-            for (url, bytes, sha256, to) in &files {
+            for (url, bytes, hash, to) in &files {
                 // (One there already came whole, and was checked, before.)
                 if !to.is_file() {
-                    result = opal_ai::fetch::fetch(url, to, *bytes, sha256, &mut |d, _| progress(before, d), &stopping);
+                    let token = token.as_deref();
+                    result =
+                        opal_ai::fetch::fetch(url, token, to, *bytes, *hash, &mut |d, _| progress(before, d), &stopping);
                     if result.is_err() {
                         break;
                     }
@@ -441,6 +451,21 @@ impl AppState {
         }
         let users = !matches!(then, Some(Then::Answer(_)));
         self.ai.download = Some(Download { model, done, stop, ended, thens: then.into_iter().collect(), users });
+    }
+
+    /// Why `model` cannot be downloaded now, if it cannot: it is gated, and no Hugging Face
+    /// token of the user's is kept (or it cannot be read).
+    pub(crate) fn download_refused(&self, model: &Model) -> Option<String> {
+        let page = model.gated?;
+        match crate::secret::token() {
+            Ok(Some(_)) => None,
+            Ok(None) => Some(format!(
+                "{} is downloaded with your Hugging Face account: accept its terms at {page}, make a token \
+                 at {TOKENS_PAGE} (read access is enough), and keep it in Preferences › AI models.",
+                model.name
+            )),
+            Err(why) => Some(format!("Your Hugging Face token could not be read: {why}.")),
+        }
     }
 
     /// Stops the download under way; what came is kept, for the next to go on from.
@@ -496,7 +521,7 @@ impl AppState {
         for then in thens.iter().copied() {
             match (then, &result) {
                 (Then::Answer(n), Ok(())) => self.answered.push((n, Ok(model_json(self, model)))),
-                (Then::Answer(n), Err(why)) => self.answered.push((n, Err(why.to_string()))),
+                (Then::Answer(n), Err(why)) => self.answered.push((n, Err(download_failed(model, why)))),
                 (Then::SelectSubject(target), Ok(())) => {
                     if let Some(until) = self.waits_for(&target) {
                         self.notify(format!("{} is downloaded: Select Subject runs when {until}.", model.name));
@@ -511,7 +536,7 @@ impl AppState {
                 self.notify(format!("{} is downloaded.", model.name))
             }
             Err(why) if users && !matches!(why, FetchError::Stopped) => {
-                self.message(MessageKind::Error, format!("Downloading {}", model.name), why.to_string())
+                self.message(MessageKind::Error, format!("Downloading {}", model.name), download_failed(model, &why))
             }
             _ => {}
         }
@@ -559,6 +584,26 @@ impl AppState {
     }
 }
 
+/// Where the user makes a Hugging Face token.
+pub(crate) const TOKENS_PAGE: &str = "https://huggingface.co/settings/tokens";
+
+/// What the user is told of why `model`'s download ended as `why`: for a gated model refused,
+/// what to do about it.
+fn download_failed(model: &Model, why: &FetchError) -> String {
+    match (model.gated, why) {
+        (Some(_), FetchError::NotAllowed(401)) => format!(
+            "Hugging Face did not accept your token: make another at {TOKENS_PAGE} (read access is enough) \
+             and keep it in Preferences › AI models."
+        ),
+        (Some(page), FetchError::NotAllowed(_)) => format!(
+            "Your Hugging Face account is not let in to {} yet: accept its terms at {page}, signed in as the \
+             account your token is of, then download it again.",
+            model.name
+        ),
+        _ => why.to_string(),
+    }
+}
+
 /// The memory a run of `model` takes beyond what is held already: what its run takes where it
 /// runs (on the graphics card when `gpu` unless it is loaded on the processor, that not known
 /// till it is loaded), less what loading it holds if it is loaded (`on`); and the picture.
@@ -572,8 +617,9 @@ fn run_needs(model: &Model, gpu: bool, on: Option<Device>) -> u64 {
 }
 
 /// `model` as the API's `models` query tells it: its id, name, task, what it is good at, its
-/// size, license and source, and whether it is downloaded (or how much of it a download
-/// left, or how much has come of one under way), and whether its task runs it.
+/// size, license (and whether it allows commercial use) and source, where the user is let in to
+/// it if it is gated, and whether it is downloaded (or how much of it a download left, or how
+/// much has come of one under way), and whether its task runs it.
 pub(crate) fn model_json(st: &AppState, model: &'static Model) -> serde_json::Value {
     let downloading = st.ai.download.as_ref().filter(|d| std::ptr::eq(d.model, model));
     serde_json::json!({
@@ -582,8 +628,14 @@ pub(crate) fn model_json(st: &AppState, model: &'static Model) -> serde_json::Va
         "task": model.task.name(),
         "about": model.about,
         "bytes": model.bytes(),
-        "license": {"name": model.license.name, "allows": model.license.allows, "url": model.license.url},
+        "license": {
+            "name": model.license.name,
+            "allows": model.license.allows,
+            "url": model.license.url,
+            "commercial": model.license.commercial,
+        },
         "source": model.source,
+        "gated": model.gated,
         "downloaded": st.ai.store.has(model),
         "begun": st.ai.store.begun(model),
         "downloading": downloading.map(|d| d.done.load(Ordering::Relaxed)),
@@ -719,7 +771,7 @@ pub(crate) mod tests {
             });
             url
         });
-        st.ai.source = Some(vec![(url, body.len() as u64, sha)]);
+        st.ai.source = Some(vec![(url, body.len() as u64, Hash::Sha256(Box::leak(sha.into_boxed_str())))]);
     }
 
     /// Has `st` download each of a model's `files` as `body`, from a server on a local port,
@@ -741,7 +793,47 @@ pub(crate) mod tests {
                 let _ = out.write_all(&body);
             }
         });
-        st.ai.source = Some(vec![(url, len, "0".repeat(64)); files]);
+        st.ai.source = Some(vec![(url, len, Hash::Sha256(Box::leak("0".repeat(64).into_boxed_str()))); files]);
+    }
+
+    /// Has `st` download a gated model's file as the fixture, from a server on a local port that
+    /// gives it to whoever asks with the token `hf_let_in` (401 without a token, 403 with
+    /// another), checked by its LFS pointer.
+    fn serve_gated(st: &mut AppState) {
+        use std::io::{BufRead, Write};
+        let body = fixture();
+        let sha: String = {
+            use sha2::Digest;
+            sha2::Sha256::digest(&body).iter().map(|b| format!("{b:02x}")).collect()
+        };
+        let pointer = opal_ai::fetch::lfs_pointer_id(&sha, body.len() as u64);
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/model.onnx", listener.local_addr().unwrap());
+        let len = body.len() as u64;
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let mut reader = std::io::BufReader::new(&stream);
+                let (mut line, mut token) = (String::new(), None);
+                while reader.read_line(&mut line).unwrap_or(0) > 2 {
+                    if let Some(t) = line.to_ascii_lowercase().strip_prefix("authorization: bearer ") {
+                        token = Some(t.trim().to_owned());
+                    }
+                    line.clear();
+                }
+                let mut out = &stream;
+                let status = match token.as_deref() {
+                    None => "401 Unauthorized",
+                    Some("hf_let_in") => {
+                        let _ = write!(out, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                        let _ = out.write_all(&body);
+                        continue;
+                    }
+                    Some(_) => "403 Forbidden",
+                };
+                let _ = write!(out, "HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            }
+        });
+        st.ai.source = Some(vec![(url, len, Hash::LfsPointer(Box::leak(pointer.into_boxed_str())))]);
     }
 
     /// Looks after `st`'s download, as between frames, until it has ended.
@@ -964,6 +1056,43 @@ pub(crate) mod tests {
     fn a_likelihood_near_enough_0_or_1_is_taken_as_certain() {
         assert_eq!([sure(0.001), sure(0.5), sure(0.999)], [0.0, 0.5, 1.0]);
         assert_eq!([sure(0.01), sure(0.99)], [0.01, 0.99]);
+    }
+
+    #[test]
+    fn a_gated_model_is_downloaded_with_the_user_s_token_and_refused_without_one() {
+        use crate::api::Reply;
+        let _token = crate::secret::lock();
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = editor(dir.path(), false);
+        let rmbg = catalog::model("rmbg-2.0").expect("in the catalog");
+        let page = rmbg.gated.expect("gated");
+        let ctx = eframe::egui::Context::default();
+        let args = serde_json::from_value(serde_json::json!({ "model": "rmbg-2.0" })).unwrap();
+        // No token: refused at once, saying what to do.
+        crate::secret::pretend(None);
+        let Reply::Now(Err(why)) = st.call("download_model", &args, &ctx) else { panic!("not refused") };
+        assert!(why.contains(page) && why.contains(TOKENS_PAGE) && why.contains("Preferences › AI models"), "{why}");
+        st.download_model(rmbg, None);
+        assert!(st.ai.download.is_none(), "begun without a token");
+        assert!(st.messages.pop_back().is_some_and(|m| m.body.contains(page)), "not told why");
+        // A token the server will not let in: told to accept the model's terms.
+        serve_gated(&mut st);
+        crate::secret::pretend(Some("hf_not_let_in"));
+        st.download_model(rmbg, None);
+        until_downloaded(&mut st);
+        let told = st.messages.pop_back().expect("told").body;
+        assert!(told.contains("not let in") && told.contains(page), "{told}");
+        // Let in: downloaded, checked by its pointer.
+        crate::secret::pretend(Some("hf_let_in"));
+        let Reply::Later(n) = st.call("download_model", &args, &ctx) else { panic!("not answered later") };
+        until_downloaded(&mut st);
+        let at = st.answered.iter().position(|(m, _)| *m == n).expect("not answered");
+        let answer = st.answered.remove(at).1.expect("refused");
+        assert_eq!(answer["downloaded"], true);
+        assert_eq!(answer["gated"], page);
+        assert_eq!(answer["license"]["commercial"], false);
+        assert!(st.ai.store.has(rmbg));
+        crate::secret::pretend(None);
     }
 
     #[test]
