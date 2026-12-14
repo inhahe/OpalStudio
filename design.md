@@ -789,7 +789,10 @@ documents: the app gives it pictures and takes back what a model found.
 - **The runtime** is ONNX Runtime 1.28 through `ort` 2.0.0-rc.13, linked into the program:
   pyke's builds of it, downloaded as the crate is built (attested builds; see `ort`'s
   *Prebuilt binaries*), which ask for a processor of x86-64-v3 (Intel's since 2013, any
-  Ryzen). On Windows its DirectML provider runs a model on the graphics card DirectML
+  Ryzen): the editor as a whole does not start on an older one. That was weighed in December
+  2026 against loading Microsoft's own `onnxruntime.dll` when a model first runs (it chooses
+  its processor code as it runs, but is an older runtime, and 20 MB more to ship or
+  download), and kept. On Windows its DirectML provider runs a model on the graphics card DirectML
   prefers for speed (`PerformancePreference::HighPerformance`: on a computer with an
   integrated GPU beside a card, the card, which DirectML's adapter 0 is not). `DirectML.dll`
   is an import loaded only when first used, so the program starts without it, and it is not
