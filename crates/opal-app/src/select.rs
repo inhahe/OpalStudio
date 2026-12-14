@@ -890,7 +890,7 @@ fn clear(doc: &mut Document, layers: &[LayerId], mask: &Mask) -> bool {
 }
 
 /// Whether two bitmaps hold the very same tiles.
-fn same_tiles(a: &opal_core::raster::RasterImage, b: &opal_core::raster::RasterImage) -> bool {
+pub(crate) fn same_tiles(a: &opal_core::raster::RasterImage, b: &opal_core::raster::RasterImage) -> bool {
     a.tile_count() == b.tile_count() && a.tiles().all(|(c, t)| b.tile(c).is_some_and(|u| Arc::ptr_eq(t, u)))
 }
 

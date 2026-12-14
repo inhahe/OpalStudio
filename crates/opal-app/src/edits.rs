@@ -366,6 +366,9 @@ mod tests {
         assert!(why.starts_with("Rename it is under way"), "{why}");
         assert!(availability(&st, Cmd::Undo).is_err());
         assert!(availability(&st, Cmd::ZoomIn).is_ok() && availability(&st, Cmd::Copy).is_ok());
+        // (The colors painted with are not the image's.)
+        assert!(availability(&st, Cmd::SwapColors).is_ok() && availability(&st, Cmd::ResetColors).is_ok());
+        assert!(availability(&st, Cmd::FillPrimary).is_err());
         assert!(st.scripts_wait(false), "scripts' calls do not wait for it");
         st.create_image(&NewImage { width: 10, height: 10, background: Background::White, resolution: 72.0 });
         assert!(availability(&st, Cmd::NewLayer).is_ok(), "another image is not free");

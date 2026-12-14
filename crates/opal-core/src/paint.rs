@@ -10,7 +10,7 @@ use crate::mask::Mask;
 use crate::raster::RasterImage;
 use crate::tile::{PixelF32, TILE_PIXELS, TILE_SIZE, Tile, TileCoord};
 use rayon::prelude::*;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 /// A brush: its tip, and how it lays paint.
@@ -34,10 +34,12 @@ pub struct Brush {
 
 impl Brush {
     /// How much a dab covers a pixel whose middle is `d` pixels from the dab's middle.
+    /// (Without antialiasing, the dab's middle is that of the pixel it is in: see
+    /// [`Stroke::to`].)
     fn tip(&self, d: f64) -> f32 {
         let r = self.size / 2.0;
         if !self.antialias {
-            // At least the pixel the dab is in: a pencil a pixel wide paints a pixel.
+            // The pixel the dab is in at least: a pencil a pixel wide paints a pixel.
             return if d <= r.max(0.5) { 1.0 } else { 0.0 };
         }
         // The edge smoothed over a pixel; a tip smaller than a pixel covers what it is wide.
@@ -48,7 +50,8 @@ impl Brush {
         let small = (r * 2.0).min(1.0) as f32;
         let t = (d / r.max(1e-9)) as f32;
         let h = self.hardness.clamp(0.0, 1.0);
-        let soft = if t <= h || h >= 1.0 {
+        // (A tip no wider than a pixel or two has no falloff to speak of: its edge is it.)
+        let soft = if t <= h || h >= 1.0 || r <= 1.0 {
             1.0
         } else {
             // Smoothly from 1 at `h` to 0 at the edge.
@@ -152,30 +155,33 @@ impl Stroke {
             return false;
         }
         let r = self.brush.size / 2.0 + 1.0;
-        let mut touched = HashSet::new();
+        // Each tile the dabs reach, with the dabs that reach it (in the bitmap's own pixels;
+        // without antialiasing, at the middle of the pixel each is in).
+        let mut reach: HashMap<TileCoord, Vec<[f64; 2]>> = HashMap::new();
         let tile = f64::from(TILE_SIZE);
         for &[x, y] in dabs {
-            // In the bitmap's own pixels.
-            let (x, y) = (x - self.offset[0] as f64, y - self.offset[1] as f64);
+            let (mut x, mut y) = (x - self.offset[0] as f64, y - self.offset[1] as f64);
+            if !self.brush.antialias {
+                (x, y) = (x.floor() + 0.5, y.floor() + 0.5);
+            }
             let (x0, y0) = (((x - r) / tile).floor() as i32, ((y - r) / tile).floor() as i32);
             let (x1, y1) = (((x + r) / tile).floor() as i32, ((y + r) / tile).floor() as i32);
             for ty in y0..=y1 {
                 for tx in x0..=x1 {
-                    touched.insert(TileCoord { x: tx, y: ty });
+                    reach.entry(TileCoord { x: tx, y: ty }).or_default().push([x, y]);
                 }
             }
         }
-        // Each tile's coverage carried on by every dab that reaches it.
+        // Each tile's coverage carried on by the dabs that reach it.
         let brush = self.brush;
-        let offset = self.offset;
-        let mut tiles: Vec<(TileCoord, Box<[f32]>)> = touched
-            .iter()
-            .map(|&c| (c, self.cover.remove(&c).unwrap_or_else(|| vec![0.0; TILE_PIXELS].into_boxed_slice())))
+        // (Each tile, its coverage, and the dabs that reach it.)
+        let mut tiles: Vec<_> = reach
+            .into_iter()
+            .map(|(c, ds)| (c, self.cover.remove(&c).unwrap_or_else(|| vec![0.0; TILE_PIXELS].into_boxed_slice()), ds))
             .collect();
-        tiles.par_iter_mut().for_each(|(c, cover)| {
+        tiles.par_iter_mut().for_each(|(c, cover, ds)| {
             let origin = [i64::from(c.x) * i64::from(TILE_SIZE), i64::from(c.y) * i64::from(TILE_SIZE)];
-            for &[dx, dy] in dabs {
-                let (cx, cy) = (dx - offset[0] as f64, dy - offset[1] as f64);
+            for &[cx, cy] in ds.iter() {
                 let s = i64::from(TILE_SIZE);
                 let lo = |v: f64, o: i64| (((v - r).floor() as i64) - o).clamp(0, s);
                 let hi = |v: f64, o: i64| (((v + r).ceil() as i64) - o + 1).clamp(0, s);
@@ -192,7 +198,7 @@ impl Stroke {
             }
         });
         let made: Vec<(TileCoord, Option<Arc<Tile>>)> =
-            tiles.par_iter().map(|(c, cover)| (*c, self.tile_out(*c, cover))).collect();
+            tiles.par_iter().map(|(c, cover, _)| (*c, self.tile_out(*c, cover))).collect();
         let mut changed = false;
         for (c, tile) in made {
             if self.out.tile(c).map(Arc::as_ptr) != tile.as_ref().map(Arc::as_ptr) {
@@ -200,7 +206,7 @@ impl Stroke {
             }
             self.out.set_tile(c, tile);
         }
-        self.cover.extend(tiles);
+        self.cover.extend(tiles.into_iter().map(|(c, cover, _)| (c, cover)));
         changed
     }
 
@@ -236,17 +242,27 @@ fn lay_tile(
             _ => Some(m.levels_in(area)),
         },
     };
+    if cover.iter().all(|&c| c == 0.0) {
+        return before.cloned();
+    }
     let mut px = vec![[0.0f32; 4]; TILE_PIXELS];
     if let Some(t) = before {
         t.to_f32(&mut px);
     }
     let opacity = opacity.clamp(0.0, 1.0);
+    let mut changed = false;
     for (i, p) in px.iter_mut().enumerate() {
         let s = selected.as_ref().map_or(1.0, |l| f32::from(l[i]) / f32::from(u16::MAX));
         let e = cover[i] * opacity * s;
         if e > 0.0 {
-            *p = paint.over(*p, e);
+            let new = paint.over(*p, e);
+            changed |= new != *p;
+            *p = new;
         }
+    }
+    // (Kept as it was, 8-bit tiles too, and shared with the state before.)
+    if !changed {
+        return before.cloned();
     }
     let t = Tile::from_f32(&px);
     (!t.is_transparent()).then(|| Arc::new(t))
@@ -385,6 +401,14 @@ mod tests {
         assert_eq!(pixel_to_f32(out.pixel(200, 10)), [0.0; 4], "painted what it does not cover");
         assert_eq!(pixel_to_f32(out.pixel(10, 70)), [0.0; 4], "painted outside the selection");
         assert_eq!(pixel_to_f32(out.pixel(10, 300)), [0.0; 4]);
+        // Laid where it was already, or where nothing covers: the tiles as they were.
+        let again = lay(&out, [0, 0], &area, &half, Paint::Color([1.0, 0.0, 0.0, 1.0]), 1.0, None);
+        let after = lay(&again, [0, 0], &area, &half, Paint::Color([1.0, 0.0, 0.0, 1.0]), 1.0, None);
+        let shared =
+            |a: &RasterImage, b: &RasterImage| a.tiles().all(|(c, t)| b.tile(c).is_some_and(|u| Arc::ptr_eq(t, u)));
+        assert!(shared(&again, &after) && after.tile_count() == again.tile_count(), "made anew though nothing changed");
+        let none = lay(&out, [0, 0], &area, &|_, _| 0.0, RED, 1.0, None);
+        assert!(shared(&out, &none), "made anew though nothing covered");
     }
 
     fn brush() -> Brush {
@@ -411,8 +435,29 @@ mod tests {
         // The Pencil: each pixel painted or not.
         let mut s = Stroke::new(Brush { antialias: false, ..brush() }, RED, Arc::new(RasterImage::new()), [0, 0], None);
         s.to([100.0, 100.0]);
-        let alpha: HashSet<u32> = (85..115).map(|x| (at(s.result(), x, 100)[3] * 1000.0) as u32).collect();
+        let alpha: std::collections::HashSet<u32> =
+            (85..115).map(|x| (at(s.result(), x, 100)[3] * 1000.0) as u32).collect();
         assert!(alpha.iter().all(|&a| a == 0 || a == 1000), "{alpha:?}");
+        // A pencil a pixel wide: one pixel, wherever in it the dab falls, and a line one row.
+        let pencil = Brush { size: 1.0, antialias: false, ..brush() };
+        for at_ in [[10.0, 10.0], [10.99, 10.99], [10.5, 10.5]] {
+            let mut s = Stroke::new(pencil, RED, Arc::new(RasterImage::new()), [0, 0], None);
+            s.to(at_);
+            let painted: Vec<(i64, i64)> = (8..13)
+                .flat_map(|y| (8..13).map(move |x| (x, y)))
+                .filter(|&(x, y)| at(s.result(), x, y)[3] > 0.0)
+                .collect();
+            assert_eq!(painted, [(10, 10)], "at {at_:?}");
+        }
+        let mut s = Stroke::new(pencil, RED, Arc::new(RasterImage::new()), [0, 0], None);
+        s.to([5.0, 10.0]);
+        s.to([20.0, 10.0]);
+        assert!((5..20).all(|x| at(s.result(), x, 10)[3] > 0.0) && at(s.result(), 12, 9)[3] == 0.0);
+        // A soft tip a pixel wide paints, wherever it falls.
+        let mut s =
+            Stroke::new(Brush { size: 1.0, hardness: 0.0, ..brush() }, RED, Arc::new(RasterImage::new()), [0, 0], None);
+        s.to([10.0, 10.0]);
+        assert!((9..11).any(|y| (9..11).any(|x| at(s.result(), x, y)[3] > 0.0)), "nothing painted");
     }
 
     #[test]

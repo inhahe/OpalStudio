@@ -188,7 +188,7 @@ cargo test --workspace                     # all tests, interface tests included
   with the primary color, the Eraser (E) erases to transparency: size, hardness, opacity, flow
   and spacing; each stroke one undo, Esc gives one up, Shift+click paints a straight line from
   where the last ended, [ and ] size the tip. The Fill tool (G) fills what is like the pixel
-  clicked (a tolerance; joined to it or anywhere). Edit › Fill with Primary Color
+  clicked (a tolerance; joined to it or anywhere). Select › Fill with Primary Color
   (Alt+Backspace) or Secondary Color (Ctrl+Backspace) fills what is selected. Painting stays
   within the selection. The two colors show beside the tools: click one to change it (a
   color square, hue and opacity sliders, RGB and hex); D makes them black and white, X swaps

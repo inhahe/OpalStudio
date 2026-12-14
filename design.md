@@ -2475,21 +2475,27 @@ Milestone 3 is under way. What paints now:
   `lay` puts paint over what a fill covers; `flood` finds what a fill from a pixel reaches
   (every channel, opacity too, within a tolerance of the seed's, 8-bit sRGB; joined to it by
   a side, scanline by scanline, or anywhere).
-- **Where it paints:** the active layer's topmost pixel object (`paint_tool::target`); a layer
-  with no objects gets one, at the document's corner, made by its first stroke. Refused, the
-  status bar saying why: a locked layer, a hidden one, a group, or a layer whose topmost object
-  is an image kept whole (placed or transformed: rasterize it first).
+- **Where it paints:** the active layer's one pixel object (`paint_tool::target`), as a
+  script's pixels go (`api::pixels_go_into`); a layer with no objects gets one, at the
+  document's corner, made by its first stroke. Refused, the status bar (or the script's call)
+  saying why: a group; a layer locked, or in a group that is; hidden, or in a group that is; or
+  one that holds an image kept whole (placed or transformed) or several objects: rasterize it
+  first. A bitmap painting leaves as it was is kept as it was: a tile no paint reaches, or
+  that paint does not change, is the very tile it was (shared with the state before, 8-bit
+  tiles staying 8-bit). A script's stroke is laid at once, one history state, and refused if
+  its dabs would be more than a million.
 - **The Brush** (B; variants Paint and Pencil) and **the Eraser** (E): size, hardness,
   opacity, flow, spacing (advanced). A drag is a stroke: an edit pending (`Drag::Paint`),
   carried on each frame and committed when the button is let go, one history state (*Brush
   stroke*, *Erase*); Esc, or the tool changing under it (Space, a box), gives it up.
   Shift+click strokes a straight line from where the last ended (`DocState::painted_to`).
-  [ and ] make the tip smaller and larger (by a quarter). The tip's outline follows the pointer.
+  [ and ] make the tip smaller and larger (by a quarter, a pixel at least). The tip's outline follows the pointer.
 - **The Fill tool** (G): a click fills what is like the pixel clicked (tolerance, contiguous
   or anywhere, by the active layer's own pixels or the image as it shows) with the primary
   color at its opacity, on the active layer, on the canvas and within the selection: an edit
-  off the interface thread, one history state.
-- **Edit › Fill with Primary Color** (Alt+Backspace) and **with Secondary Color**
+  off the interface thread, one history state, refused if the memory it takes (about 13 bytes
+  a canvas pixel, 21 looking at the image) is not there.
+- **Select › Fill with Primary Color** (Alt+Backspace) and **with Secondary Color**
   (Ctrl+Backspace): what is selected on the active layer (the canvas, if nothing is), as much
   of each pixel as it is selected.
 - **Colors:** the primary and secondary (`AppState::colors`, linear, not premultiplied; black
@@ -2498,7 +2504,9 @@ Milestone 3 is under way. What paints now:
   tool picks the color the image shows there, opaque, as the primary. A click on a swatch
   opens the picker, version 1 (`color_picker`): a square of saturation and value for the hue,
   a hue strip, an opacity slider, and the sRGB values as numbers and hex, all in sRGB-encoded
-  HSV; it changes the color as it goes, and keeps the hue through greys.
+  HSV; it changes the color as it goes, and keeps the hue through greys. A color changed
+  elsewhere while it is open (swapped, reset, picked, by a script) it follows; the hex field
+  keeps what is typed until it is six digits.
 - **Scripts:** `paint` (points, erase, and the tip's size, hardness, opacity, flow, pencil;
   else the tool's settings), `bucket_fill` (x, y, tolerance, contiguous, sample, opacity),
   `fill_primary`, `fill_secondary`, `reset_colors`, `swap_colors`, `set_colors` and the

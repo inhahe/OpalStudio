@@ -186,7 +186,7 @@ RMBG-2.0, gated on Hugging Face (downloading it needs the user's account and a t
 ## 3. Painting
 Under way, taken up before the rest of A (asked for in December 2026). Done: the brush engine
 (a round tip; size, hardness, opacity, flow, spacing; antialiasing on or off), the Brush
-(Paint and Pencil), the Eraser (to transparency), the Fill tool and Edit › Fill with the primary
+(Paint and Pencil), the Eraser (to transparency), the Fill tool and Select › Fill with the primary
 or secondary color, the eyedropper (Alt+click), primary and secondary colors (D, X), and the
 color picker's first version.
 - The brush engine that every painting and retouching tool is a preset of: what it paints
@@ -204,7 +204,7 @@ color picker's first version.
   in the picker; blending space; the color model behind Hue, Saturation, Color and
   Luminosity; Soft Light formulas; the Channels mode. Behind and Clear for brushes.
 - Eraser (Brush variant), erasing to transparency or into the layer's mask.
-- Fill, gradient, eyedropper. *(new)* Edit › Fill and Stroke: the selection filled with a
+- Fill, gradient, eyedropper. *(new)* Fill and Stroke: the selection filled with a
   color, the secondary color, 50% gray, a pattern or a gradient, or its outline stroked
   (width; inside, centered or outside), with a blend mode and opacity.
 - *(new)* Primary and secondary colors, D to reset them to black and white, X to swap them.
@@ -357,7 +357,7 @@ color picker's first version.
   each as a spot of its own, to look over, move or delete.
 - *(new)* Red eye: a click on a pupil finds the red and darkens it.
 - History brush: from any state on any branch, or a named snapshot. *(new)* Fill from a
-  state, in Edit › Fill.
+  state, in Fill and Stroke.
 - *(new)* Versions: named snapshots kept in the file, as versions of the image to switch
   between, compare side by side (milestone N) and export each; and the whole history kept in
   the file, when chosen (`design.md`, *Undo history tree*).

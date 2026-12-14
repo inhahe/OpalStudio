@@ -170,9 +170,9 @@ pub const PENCIL: char = '\u{e8d7}';
 pub const ERASER: char = '\u{e5ec}';
 /// The Fill tool.
 pub const FILL_TOOL: char = '\u{f595}';
-/// Edit › Fill with Primary Color.
+/// Select › Fill with Primary Color.
 pub const FILL_PRIMARY: char = '\u{f2f9}';
-/// Edit › Fill with Secondary Color.
+/// Select › Fill with Secondary Color.
 pub const FILL_SECONDARY: char = '\u{f2f5}';
 /// Reset Colors: black and white.
 pub const RESET_COLORS: char = '\u{f2bd}';

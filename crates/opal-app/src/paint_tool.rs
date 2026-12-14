@@ -1,7 +1,8 @@
 //! The painting tools (design.md, *Painting*): the Brush (its Pencil variant without a smooth
 //! edge) and the Eraser, which paint strokes with the brush engine (`opal_core::paint`) on the
 //! active layer's pixels, one history state a stroke; the Fill tool, which fills what is like
-//! the pixel clicked; Edit › Fill; and the primary and secondary colors they paint with, which
+//! the pixel clicked; Select › Fill with Primary Color, and with Secondary; and the primary and
+//! secondary colors they paint with, which
 //! Alt+click picks from the image.
 
 use crate::doc::{DocId, DocState, Drag};
@@ -58,46 +59,53 @@ pub enum Onto {
     New(ObjectId),
 }
 
-/// Where painting goes in layer `layer` of `doc`, its bitmap and where that lies: its topmost
-/// pixel object, or (it has none) a new one, at the document's corner, which is what `new`
-/// gives an identifier to; or why it cannot be painted on.
+/// Where painting goes in layer `layer` of `doc`, its bitmap and where that lies: its one pixel
+/// object, or (it has none) a new one, at the document's corner, which is what `new` gives an
+/// identifier to; or why it cannot be painted on: a group, a layer locked (or in a group that
+/// is), hidden (or in a group that is), or holding an image kept whole or several objects (as
+/// pixels a script puts go into no such layer: `api::pixels_go_into`).
 pub fn target(
     doc: &Document,
     layer: LayerId,
     new: impl FnOnce() -> ObjectId,
 ) -> Result<(Onto, Arc<RasterImage>, [i64; 2]), String> {
     let l = doc.layer(layer).ok_or("Choose a layer to paint on.")?;
-    if l.locked {
-        return Err("The layer is locked: unlock it to paint on it.".into());
-    }
-    if !l.visible {
-        return Err("The layer is hidden: show it to paint on it.".into());
-    }
     let LayerContent::Objects(objects) = &l.content else {
         return Err("A group has no pixels of its own: choose a layer in it to paint on.".into());
     };
-    match objects.iter().enumerate().next_back() {
-        None => Ok((Onto::New(new()), Arc::new(RasterImage::new()), [0, 0])),
-        Some((i, o)) => match &o.kind {
-            ObjectKind::Pixels(p) => Ok((Onto::Object(i), p.image.clone(), p.offset)),
-            ObjectKind::Image(_) => {
-                Err("The layer holds an image placed or transformed, kept whole: rasterize it to paint on it \
-                 (Layer › Rasterize)."
-                    .into())
-            }
+    if let Some(locked) = crate::commands::locked_for(doc, l) {
+        return Err(format!("\"{}\" is locked: unlock it to paint on it.", locked.name));
+    }
+    let above = crate::commands::groups_above(doc, layer);
+    if let Some(hidden) = std::iter::once(l).chain(above).find(|g| !g.visible) {
+        return Err(format!("\"{}\" is hidden: show it to paint on it.", hidden.name));
+    }
+    match &objects[..] {
+        [] => Ok((Onto::New(new()), Arc::new(RasterImage::new()), [0, 0])),
+        [only] => match &only.kind {
+            ObjectKind::Pixels(p) => Ok((Onto::Object(0), p.image.clone(), p.offset)),
+            ObjectKind::Image(_) => Err(format!(
+                "\"{}\" holds an image placed or transformed, kept whole: rasterize it to paint on it \
+                 (Layer › Rasterize).",
+                l.name
+            )),
         },
+        _ => Err(format!("\"{}\" holds several objects: rasterize it to paint on it (Layer › Rasterize).", l.name)),
     }
 }
 
 /// Puts `image` in place of what painting goes `into` in layer `layer` of `doc` (a new object
-/// made the first time, at `offset`).
+/// made the first time, at `offset`); one with the very tiles it has is left as it was, so that
+/// painting that changes nothing makes no history state.
 pub fn put(doc: &mut Document, layer: LayerId, into: Onto, image: RasterImage, offset: [i64; 2]) {
     let Some(l) = doc.layer_mut(layer) else { return };
     let LayerContent::Objects(objects) = &mut l.content else { return };
     let image = Arc::new(image);
     match into {
         Onto::Object(i) => {
-            if let Some(ObjectKind::Pixels(p)) = objects.get_mut(i).map(|o| &mut o.kind) {
+            if let Some(ObjectKind::Pixels(p)) = objects.get_mut(i).map(|o| &mut o.kind)
+                && !crate::select::same_tiles(&p.image, &image)
+            {
                 p.image = image;
             }
         }
@@ -263,6 +271,10 @@ impl AppState {
     pub(crate) fn pick_color(&mut self, doc: DocId, at: [f64; 2]) {
         let Some(d) = self.doc(doc) else { return };
         let (x, y) = (at[0].floor() as i64, at[1].floor() as i64);
+        // (Off the canvas the image shows nothing, whatever a layer reaches there.)
+        if !d.doc().canvas.rect().contains(x, y) {
+            return;
+        }
         let c = opal_core::tile::TileCoord::containing(x, y);
         let Some(t) = opal_core::composite::composite_tile(&d.doc().layers, c) else { return };
         let r = c.rect(0);
@@ -276,24 +288,26 @@ impl AppState {
     /// Fills what is like the pixel at `at` (document coordinates) in image `doc` with the
     /// primary color, on the active layer, as the Fill tool's settings say (or `given`, a
     /// script's): what is within the tolerance of its color, joined to it or anywhere, in the
-    /// layer or in the image as it shows, on the canvas and within the selection. An edit off the
+    /// layer or in the image as it shows, on the canvas and within the selection; why not, if
+    /// it cannot be (off the canvas, no layer that takes paint, not memory enough). An edit off the
     /// interface thread, one history state.
-    pub(crate) fn bucket_fill(&mut self, doc: DocId, at: [f64; 2], given: Option<FillOptions>) {
+    pub(crate) fn bucket_fill(&mut self, doc: DocId, at: [f64; 2], given: Option<FillOptions>) -> Result<(), String> {
         let o = given.unwrap_or_else(|| FillOptions::of(self.tool_settings(ToolId::Fill)));
         let color = self.colors[0];
-        let Some(d) = self.doc(doc) else { return };
+        let d = self.doc(doc).ok_or("The image is not open.")?;
         let canvas = d.doc().canvas.rect();
         let (x, y) = (at[0].floor() as i64, at[1].floor() as i64);
         if !canvas.contains(x, y) {
-            return self.notify("Click on the canvas to fill.");
+            return Err("Click on the canvas to fill.".into());
         }
-        let Some(layer) = d.active_layer() else {
-            return self.notify("Choose a layer to fill on.");
-        };
+        let layer = d.active_layer().ok_or("Choose a layer to fill on.")?;
         // (Checked now, so that a fill that cannot be is not begun.)
-        if let Err(why) = target(d.doc(), layer, || ObjectId(0)) {
-            return self.notify(why);
-        }
+        target(d.doc(), layer, || ObjectId(0))?;
+        // What it holds at once over the canvas: the pixels looked at (twice, for the image's,
+        // composited first), their 8-bit picture, and what the fill reaches.
+        let pixels = (canvas.width() * canvas.height()) as u64;
+        let need = pixels * (if o.sample_image { 16 } else { 8 } + 4 + 1);
+        crate::memory::Measure::here().check(need)?;
         let work = move |doc: &mut Document, ids: &mut opal_core::document::IdGen, progress: &opal_io::Progress| {
             let (into, before, offset) = target(doc, layer, || ids.object())?;
             let (w, h) = (canvas.width() as usize, canvas.height() as usize);
@@ -333,10 +347,11 @@ impl AppState {
             Ok(())
         };
         self.edit_later(doc, "Fill", crate::memory::Allowance::now(), work, |_, _, ()| {});
+        Ok(())
     }
 
     /// Fills what is selected on the active layer (the canvas, if nothing is) with the primary
-    /// color (or the secondary, `secondary`): Edit › Fill with Primary Color, with Secondary
+    /// color (or the secondary, `secondary`): Select › Fill with Primary Color, with Secondary
     /// Color. One history state.
     pub(crate) fn fill_selected(&mut self, secondary: bool) {
         let color = self.colors[usize::from(secondary)];
@@ -377,14 +392,34 @@ impl AppState {
     pub(crate) fn paint_stroke(&mut self, doc: DocId, points: &[[f64; 2]], opts: Options) -> Result<(), String> {
         let d = self.doc_mut(doc).ok_or("The image is not open.")?;
         let first = *points.first().ok_or("Give a point at least.")?;
-        begin(d, opts, None, first)?;
-        for &p in &points[1..] {
-            carry(d, p);
+        // A path so long that its dabs alone would not fit is refused.
+        let step = (opts.brush.size * opts.brush.spacing).max(0.5);
+        let length: f64 = points.windows(2).map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1])).sum();
+        if length / step > MOST_DABS {
+            return Err(format!("The stroke is too long: it would lay more than {MOST_DABS} dabs."));
         }
-        end(d, *points.last().expect("one at least"));
+        let layer = d.active_layer().ok_or("Choose a layer to paint on.")?;
+        let mut ids = d.ids.clone();
+        let (into, before, offset) = target(d.doc(), layer, || ids.object())?;
+        d.ids = ids;
+        let within = d.pixel_selection().map(|s| s.mask().clone());
+        let mut stroke = Stroke::new(opts.brush, opts.paint, before, offset, within);
+        for &p in std::iter::once(&first).chain(&points[1..]) {
+            stroke.to(p);
+        }
+        let image = stroke.result().clone();
+        d.apply(opts.label, |doc, _| {
+            put(doc, layer, into, image, offset);
+            Ok::<(), std::convert::Infallible>(())
+        })
+        .map_err(|e| e.to_string())?;
+        d.painted_to = points.last().copied();
         Ok(())
     }
 }
+
+/// The most dabs a script's stroke may lay (see `paint_stroke`).
+const MOST_DABS: f64 = 1_000_000.0;
 
 /// The Fill tool's settings: how near a color must be to the one clicked to be filled (0 to
 /// 255 on each channel), whether only what is joined to it, whether what the image shows is
@@ -489,6 +524,129 @@ mod tests {
         assert!(why.contains("locked"), "{why}");
     }
 
+    /// Makes the layer whose identifier `of` gives the active and only selected layer.
+    fn activate(st: &mut AppState, of: impl Fn(&opal_core::document::Document) -> LayerId) {
+        let d = st.active_mut().unwrap();
+        let l = of(d.doc());
+        d.set_layer_selection_state((Some(l), [l].into()));
+    }
+
+    /// Changes layer `layer` of the active image, as a history state.
+    fn change(st: &mut AppState, layer: LayerId, f: impl FnOnce(&mut opal_core::document::Layer, ObjectId)) {
+        let _ = st.active_mut().unwrap().apply("Change", |doc, ids| {
+            f(doc.layer_mut(layer).unwrap(), ids.object());
+            Ok::<(), ()>(())
+        });
+    }
+
+    #[test]
+    fn a_group_locked_or_hidden_a_layer_of_several_objects_and_a_point_off_the_canvas_are_refused() {
+        let mut st = editor();
+        let ctx = egui::Context::default();
+        st.run(crate::commands::Cmd::NewLayer, &ctx);
+        call(&mut st, "paint", json!({ "points": [[10, 10]], "size": 4 })).unwrap();
+        let layer = st.active().unwrap().active_layer().unwrap();
+        st.run(crate::commands::Cmd::GroupLayers, &ctx);
+        let group = crate::commands::groups_above(st.active().unwrap().doc(), layer)[0].id;
+        activate(&mut st, |_| layer);
+        // The group locked: what it holds is part of it.
+        change(&mut st, group, |g, _| g.locked = true);
+        let fills = |st: &mut AppState| {
+            let at = [5.0, 5.0];
+            let doc = st.active().unwrap().id;
+            [
+                call(st, "paint", json!({ "points": [[20, 20]] })).unwrap_err(),
+                call(st, "bucket_fill", json!({ "x": 5, "y": 5 })).unwrap_err(),
+                call(st, "fill_primary", json!({})).unwrap_err(),
+                st.bucket_fill(doc, at, None).unwrap_err(),
+            ]
+        };
+        for why in fills(&mut st) {
+            assert!(why.contains("locked"), "{why}");
+        }
+        // Hidden: painting on what does not show.
+        change(&mut st, group, |g, _| (g.locked, g.visible) = (false, false));
+        for why in fills(&mut st) {
+            assert!(why.contains("hidden"), "{why}");
+        }
+        change(&mut st, group, |g, _| g.visible = true);
+        // Off the canvas: no fill, no color picked.
+        let why = call(&mut st, "bucket_fill", json!({ "x": -10, "y": 5 })).unwrap_err();
+        assert!(why.contains("canvas"), "{why}");
+        let doc = st.active().unwrap().id;
+        let _ = st.active_mut().unwrap().apply("Move", |doc, _| {
+            if let opal_core::document::LayerContent::Objects(o) = &mut doc.layer_mut(layer).unwrap().content
+                && let ObjectKind::Pixels(p) = &mut o[0].kind
+            {
+                p.offset = [-20, 0];
+            }
+            Ok::<(), ()>(())
+        });
+        call(&mut st, "set_colors", json!({ "primary": [255, 0, 0] })).unwrap();
+        st.pick_color(doc, [-10.5, 10.5]);
+        assert_eq!(call(&mut st, "colors", json!({})).unwrap()["primary"], json!([255, 0, 0, 255]), "picked off the canvas");
+        // Two objects in it: which would paint go into?
+        change(&mut st, layer, |l, id| {
+            if let opal_core::document::LayerContent::Objects(o) = &mut l.content {
+                let mut second = o[0].clone();
+                second.id = id;
+                o.push(second);
+            }
+        });
+        let why = call(&mut st, "paint", json!({ "points": [[20, 20]] })).unwrap_err();
+        assert!(why.contains("several objects"), "{why}");
+    }
+
+    #[test]
+    fn painting_or_filling_what_is_there_already_keeps_its_tiles_and_a_stroke_too_long_is_refused() {
+        let mut st = editor();
+        let tiles = |st: &AppState| {
+            let d = st.active().unwrap();
+            let l = d.doc().layer(d.active_layer().unwrap()).unwrap();
+            match &l.content {
+                opal_core::document::LayerContent::Objects(o) => match &o[0].kind {
+                    ObjectKind::Pixels(p) => p.image.clone(),
+                    ObjectKind::Image(_) => unreachable!(),
+                },
+                _ => unreachable!(),
+            }
+        };
+        // White on white, filled white: the layer's tiles the very ones they were.
+        let before = tiles(&st);
+        call(&mut st, "set_colors", json!({ "primary": [255, 255, 255] })).unwrap();
+        call(&mut st, "bucket_fill", json!({ "x": 5, "y": 5 })).unwrap();
+        call(&mut st, "paint", json!({ "points": [[50, 50], [150, 60]], "size": 30 })).unwrap();
+        let after = tiles(&st);
+        assert!(Arc::ptr_eq(&before, &after) || crate::select::same_tiles(&before, &after), "tiles made anew");
+        // A path whose dabs would be far too many.
+        let why = call(&mut st, "paint", json!({ "points": [[-1e7, -1e7], [1e7, 1e7]], "size": 1 })).unwrap_err();
+        assert!(why.contains("too long"), "{why}");
+    }
+
+    #[test]
+    fn a_fill_without_the_memory_it_takes_is_refused_before_it_begins() {
+        let mut st = editor();
+        let states = st.active().unwrap().history.nodes().count();
+        // (Less than a byte a canvas pixel.)
+        let _short = crate::memory::testing::pretend_free(Some(400 * 300 / 2));
+        let why = call(&mut st, "bucket_fill", json!({ "x": 5, "y": 5 })).unwrap_err();
+        assert!(why.contains("would need"), "{why}");
+        assert_eq!(st.active().unwrap().history.nodes().count(), states);
+    }
+
+    #[test]
+    fn set_colors_refused_changes_neither_color() {
+        let mut st = editor();
+        let was = call(&mut st, "colors", json!({})).unwrap();
+        for given in [
+            json!({ "primary": [255, 0, 0], "secondary": [300, 0, 0] }),
+            json!({ "primary": [255, "x", 0, 0] }),
+        ] {
+            assert!(call(&mut st, "set_colors", given.clone()).is_err(), "{given} accepted");
+            assert_eq!(call(&mut st, "colors", json!({})).unwrap(), was, "{given} changed a color");
+        }
+    }
+
     #[test]
     fn a_fill_fills_what_is_like_the_pixel_clicked_and_edit_fill_what_is_selected() {
         let mut st = editor();
@@ -506,7 +664,7 @@ mod tests {
         call(&mut st, "bucket_fill", json!({ "x": 100, "y": 100, "contiguous": false, "tolerance": 0 })).unwrap();
         assert_eq!(shows(&st, 100, 100), [0, 0, 255, 255]);
         assert_eq!(shows(&st, 300, 250), [0, 255, 0, 255]);
-        // Edit › Fill with Secondary Color: nothing selected, the canvas.
+        // Select › Fill with Secondary Color: nothing selected, the canvas.
         call(&mut st, "swap_colors", json!({})).unwrap();
         assert_eq!(call(&mut st, "colors", json!({})).unwrap()["secondary"], json!([0, 0, 255, 255]));
         call(&mut st, "fill_secondary", json!({})).unwrap();

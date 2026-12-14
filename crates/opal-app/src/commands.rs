@@ -1680,6 +1680,8 @@ pub fn availability(st: &AppState, cmd: Cmd) -> Result<(), String> {
         && !matches!(
             cmd,
             New | Open
+                | ResetColors
+                | SwapColors
                 | Preferences
                 | Exit
                 | ConnectAssistant

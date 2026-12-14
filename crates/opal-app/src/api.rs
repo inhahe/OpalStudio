@@ -3489,9 +3489,11 @@ impl AppState {
 
     /// `set_colors`.
     fn set_colors_by_args(&mut self, args: &Args) -> Result<Value, String> {
+        // Both read first: refused, neither changes.
+        let mut colors = self.colors;
         for (i, name) in ["primary", "secondary"].iter().enumerate() {
             let Some(v) = args.get(name) else { continue };
-            let channels: Option<Vec<f64>> = v.as_array().map(|a| a.iter().filter_map(Value::as_f64).collect());
+            let channels: Option<Vec<f64>> = v.as_array().and_then(|a| a.iter().map(Value::as_f64).collect());
             let c = match channels.as_deref() {
                 Some(&[r, g, b]) => [r, g, b, 255.0],
                 Some(&[r, g, b, a]) => [r, g, b, a],
@@ -3501,8 +3503,9 @@ impl AppState {
                 return Err(format!("set_colors: {name}'s channels are from 0 to 255."));
             }
             let dec = |v: f64| opal_color::srgb_decode(v / 255.0) as f32;
-            self.colors[i] = [dec(c[0]), dec(c[1]), dec(c[2]), (c[3] / 255.0) as f32];
+            colors[i] = [dec(c[0]), dec(c[1]), dec(c[2]), (c[3] / 255.0) as f32];
         }
+        self.colors = colors;
         Ok(colors_json(self))
     }
 
@@ -3553,7 +3556,9 @@ impl AppState {
         }
         let c = self.doc(id).expect("found").doc().canvas;
         let at = [args.number("x") + c.x as f64, args.number("y") + c.y as f64];
-        self.bucket_fill(id, at, Some(o));
+        if let Err(why) = self.bucket_fill(id, at, Some(o)) {
+            return Reply::Now(Err(format!("bucket_fill: {why}")));
+        }
         self.reply_when_done(|_, _| json!({}))
     }
 

@@ -96,7 +96,12 @@ pub fn picker(ctx: &egui::Context, st: &mut AppState) {
     let Some(i) = st.picking else { return };
     let mut open = true;
     let mut c = st.colors[i];
+    // Changed elsewhere (swapped, reset, picked, by a script): its hue, saturation and value
+    // taken anew, a grey's hue kept.
     let mut hsv = st.picker_hsv;
+    if srgb8(from_hsv(hsv, c[3])) != srgb8(c) {
+        hsv = keeping_hue(hsv, c);
+    }
     let window = egui::Window::new(name(i)).open(&mut open).resizable(false).collapsible(false);
     window.default_pos(ctx.content_rect().center() - Vec2::new(110.0, 160.0)).show(ctx, |ui| {
         let changed_sv = sv_square(ui, &mut hsv);
@@ -120,28 +125,50 @@ pub fn picker(ctx: &egui::Context, st: &mut AppState) {
                 typed |= ui.add(egui::DragValue::new(&mut rgb[j]).range(0..=255)).labelled_by(label.id).changed();
             }
         });
-        let mut hex = format!("{:02X}{:02X}{:02X}", rgb[0], rgb[1], rgb[2]);
+        // While it is typed in, the text as typed (six digits not there yet, the color stays),
+        // unless the color has changed since.
+        let hex_id = ui.make_persistent_id(("hex", i));
+        let typing = ui.memory(|m| m.has_focus(hex_id));
+        let mut hex = typing
+            .then(|| ui.data(|d| d.get_temp::<(String, [u8; 3])>(hex_id)))
+            .flatten()
+            .filter(|(_, of)| *of == rgb)
+            .map_or_else(|| format!("{:02X}{:02X}{:02X}", rgb[0], rgb[1], rgb[2]), |(text, _)| text);
         ui.horizontal(|ui| {
             let label = ui.label("Hex");
-            let edit = ui.add(egui::TextEdit::singleline(&mut hex).desired_width(70.0)).labelled_by(label.id);
+            let edit = ui.add(egui::TextEdit::singleline(&mut hex).id(hex_id).desired_width(70.0)).labelled_by(label.id);
             if edit.changed()
                 && let Some(parsed) = parse_hex(&hex)
             {
                 rgb = parsed;
                 typed = true;
             }
+            if edit.has_focus() {
+                ui.data_mut(|d| d.insert_temp(hex_id, (hex.clone(), rgb)));
+            } else {
+                ui.data_mut(|d| d.remove::<(String, [u8; 3])>(hex_id));
+            }
         });
         if typed {
             c = from_srgb8(rgb, c[3]);
-            let h = self::hsv(c);
-            // (No hue in a grey: the hue kept.)
-            hsv = if h[1] == 0.0 { [hsv[0], 0.0, h[2]] } else { h };
+            hsv = keeping_hue(hsv, c);
         }
     });
     st.colors[i] = c;
     st.picker_hsv = hsv;
     if !open {
         st.picking = None;
+    }
+}
+
+/// `c`'s hue, saturation and value; a grey's (it has no hue) `was`'s hue, and a black's (it has
+/// no saturation either) `was`'s saturation too, so that a color taken grey or black and back
+/// keeps where it was in the picker.
+fn keeping_hue(was: [f32; 3], c: PixelF32) -> [f32; 3] {
+    match hsv(c) {
+        [_, _, 0.0] => [was[0], was[1], 0.0],
+        [_, 0.0, v] => [was[0], 0.0, v],
+        h => h,
     }
 }
 

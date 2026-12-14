@@ -731,9 +731,12 @@ fn tool_rows(single: bool) -> usize {
 /// The width of the tools on the ribbon (in the full ribbon, the colors' swatches beside them,
 /// a column more: the single-line one has no room, and the painting tools' settings show them).
 fn tools_width(single: bool) -> f32 {
-    let swatches = usize::from(!single);
-    ((ToolId::ALL.len().div_ceil(tool_rows(single)) + swatches) as f32 * (TOOL_SIZE + 2.0)).max(40.0)
+    let swatches = if single { 0.0 } else { SWATCHES + 4.0 };
+    (ToolId::ALL.len().div_ceil(tool_rows(single)) as f32 * (TOOL_SIZE + 2.0) + swatches).max(40.0)
 }
+
+/// The side of the colors' swatches in the full ribbon's Tools group.
+const SWATCHES: f32 = TOOL_SIZE * 1.6;
 
 /// The tools, pinned at the ribbon's left end: two rows of icon buttons, [`tools_width`]
 /// wide.
@@ -752,7 +755,7 @@ fn tools_group(ui: &mut egui::Ui, st: &mut AppState, area: Rect, single: bool) {
     // The colors the painting tools paint with, after them.
     if !single {
         let column = ToolId::ALL.len().div_ceil(rows) as f32;
-        let side = (TOOL_SIZE * 1.6).min(area.height() - 6.0);
+        let side = SWATCHES.min(area.height() - 6.0);
         let at = Pos2::new(area.left() + column * (TOOL_SIZE + 2.0) + 2.0, top);
         crate::color_picker::swatches(ui, st, Rect::from_min_size(at, Vec2::splat(side)));
     }

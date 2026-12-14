@@ -667,7 +667,11 @@ pub fn canvas_ui(ui: &mut egui::Ui, st: &mut AppState, id: DocId) {
     }
     match asked {
         Some(crate::paint_tool::Asked::Pick(at)) => st.pick_color(id, at),
-        Some(crate::paint_tool::Asked::Fill(at)) => st.bucket_fill(id, at, None),
+        Some(crate::paint_tool::Asked::Fill(at)) => {
+            if let Err(why) = st.bucket_fill(id, at, None) {
+                st.notify(why);
+            }
+        }
         None => {}
     }
     if let Some(n) = notice {

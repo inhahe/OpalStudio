@@ -448,7 +448,7 @@ static FILL: ToolInfo = ToolInfo {
            primary color: the pixels within the tolerance of its color, joined to it (or anywhere, \
            with Contiguous off), on the canvas and within the selection, if anything is selected. \
            What is like it is decided by the active layer's own pixels, or by the image as it \
-           shows (Look at). One history state. Alt+click picks a color; Edit › Fill with Primary \
+           shows (Look at). One history state. Alt+click picks a color; Select › Fill with Primary \
            Color (Alt+Backspace) fills what is selected instead.",
     settings: FILL_SETTINGS,
     variants: None,

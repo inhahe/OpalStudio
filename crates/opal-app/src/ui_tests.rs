@@ -6914,6 +6914,15 @@ fn the_brush_paints_and_the_fill_tool_fills() {
     h.key_press(egui::Key::CloseBracket);
     h.run();
     assert!(size(&h) > was);
+    // (A pixel at least each time: small tips are not stuck.)
+    h.state_mut().state_mut().tool_settings.get_mut(&ToolId::Brush).unwrap().set("brush.size", crate::settings::Value::Float(2.0));
+    h.key_press(egui::Key::OpenBracket);
+    h.run();
+    assert_eq!(size(&h), 1.0);
+    h.key_press(egui::Key::CloseBracket);
+    h.run();
+    assert_eq!(size(&h), 2.0);
+    h.state_mut().state_mut().tool_settings.get_mut(&ToolId::Brush).unwrap().set("brush.size", crate::settings::Value::Float(was));
     // X swaps the colors, D puts them back; Alt+click picks the color shown.
     h.key_press(egui::Key::X);
     h.run();
@@ -6931,6 +6940,23 @@ fn the_brush_paints_and_the_fill_tool_fills() {
     h.run();
     assert!(h.query_by_label("Hue").is_some() && h.query_by_label("Hex").is_some(), "no picker");
     render(&mut h, "brush");
+    // Hex typed in: what is typed stays until it is a color.
+    h.get_by_label("Hex").focus();
+    h.run();
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.get(focused()).type_text("00F");
+    h.run();
+    let hex = |h: &Harness<'static, OpalApp>| h.get_by_label("Hex").value().unwrap_or_default();
+    assert_eq!(hex(&h), "00F", "the text typed thrown away");
+    h.get(focused()).type_text("F00");
+    h.run();
+    assert_eq!(h.state().state().colors[1], [0.0, 1.0, 0.0, 1.0]);
+    // Changed elsewhere (a script, X, D, a pick): the picker follows.
+    h.state_mut().state_mut().colors[1] = [0.0, 0.0, 1.0, 1.0];
+    h.run();
+    assert_eq!(hex(&h), "0000FF");
+    let hsv = h.state().state().picker_hsv;
+    assert!((hsv[0] - 2.0 / 3.0).abs() < 1e-3 && hsv[1] == 1.0 && hsv[2] == 1.0, "{hsv:?}");
     h.state_mut().state_mut().picking = None;
     h.run();
     // The Fill tool: the white joined to the pixel clicked, filled black.
