@@ -3394,9 +3394,15 @@ impl AppState {
                     .collect()
             })
         };
+        // On the canvas: a box cut to it, a point off it refused.
+        use crate::object_tool::{Pointed, on_canvas};
+        let canvas = c.rect();
         let frame = match read("box")[..] {
             [] => None,
-            [a, b] => Some([a[0], a[1], b[0], b[1]]),
+            [a, b] => match on_canvas(Pointed::Frame([a[0], a[1], b[0], b[1]]), &canvas) {
+                Some(Pointed::Frame(f)) => Some(f),
+                _ => return Reply::Now(Err("select_object: The box is off the canvas.".into())),
+            },
             _ => return Reply::Now(Err("select_object: A box is two corners.".into())),
         };
         let points: Vec<([f64; 2], bool)> = read("points")
@@ -3404,6 +3410,10 @@ impl AppState {
             .map(|p| (p, true))
             .chain(read("outside").into_iter().map(|p| (p, false)))
             .collect();
+        if let Some((p, _)) = points.iter().find(|&&(p, inside)| on_canvas(Pointed::At(p, inside), &canvas).is_none()) {
+            let [x, y] = [p[0] - c.x as f64, p[1] - c.y as f64];
+            return Reply::Now(Err(format!("select_object: [{x}, {y}] is off the canvas.")));
+        }
         if points.is_empty() && frame.is_none() {
             return Reply::Now(Err("select_object: Give points, outside points or a box.".into()));
         }

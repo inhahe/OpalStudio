@@ -834,7 +834,8 @@ documents: the app gives it pictures and takes back what a model found.
   operating system's TLS (its certificates, and a proxy's that it trusts), as
   `OpalStudio/<version>`.
 - **The store** (`store`): the models folder, which the app chooses; a model is there once
-  its files are, and taking it away takes what a download of it left too. A model of several
+  its files are (how much a download left, `begun`, counts nothing then), and taking it away
+  takes what a download of it left too. A model of several
   files keeps them in a folder of its own, each named as the file it is downloaded from (a
   graph names the file its weights are in). A download fetches its files one after another,
   those there already (whole and checked) not again.
@@ -846,7 +847,8 @@ documents: the app gives it pictures and takes back what a model found.
   subject's. `Found::at` reads that between the pixels for any point of the picture. A run
   is stopped as it goes once asked to (`runtime::stoppable`: ONNX Runtime's
   `RunOptions::terminate`, from a watch of its own that looks before the run begins and every
-  20 ms after), so that cancelling Select Subject does not wait out the model.
+  20 ms after, woken as soon as the run ends), so that cancelling Select Subject does not wait
+  out the model.
 - **AI Object** (`object`): SAM 2.1, two graphs (onnx-community's fp16 exports, each with
   its weights in a file beside it). The image encoder runs once for a picture (at 1024 ×
   1024): `encode` keeps its three outputs (16 MB), the `Embedding`. The prompt decoder then
@@ -949,34 +951,44 @@ and the box; the brushes, matting and decontamination are to come.
   the selection again from what was selected before it began: a click adds a point in it,
   Alt+click a point out of it, a drag draws a box round it (one box; another replaces it).
   Shift+click begins another object, added (once the one pointed at has been found, if it is
-  still being looked for, so that it adds to that). Enter or Esc ends it (what it selected
-  stays), and so does choosing another tool; Backspace takes its last point back (then its
-  box), and once none is left puts back what was selected before it began. Anything else
-  changing the selection meanwhile ends it (the keys are then no longer its): the next click
-  begins anew. Each change to what is pointed at, in any image, has a number of its own, so
-  that what is found for one is never taken for another's. A box dragged is given up if the
-  drag ends while something else has the canvas (Space, a box opened). Points in it are drawn as filled
-  dots, points out of it as white dots with a bar, the box as a rectangle (`draw`).
+  still being looked for, so that it adds to that; what is pointed with meanwhile is for the
+  one waiting to begin, and Backspace takes that back first). Enter or Esc ends it (what it
+  selected stays), and so does choosing another tool; Backspace takes its last point back
+  (then its box), and once none is left puts back what was selected before it began.
+  Anything else changing the selection meanwhile ends it (the keys are then no longer its):
+  the next click begins anew. Each change to what is pointed at, in any image, has a number
+  of its own, so that what is found for one is never taken for another's. Only what is on the
+  canvas is pointed at: a point off it is not taken, a box is cut to it (`on_canvas`). A drag
+  shorter than 12 points (a hand's shake, past what egui still counts a click) is a click
+  where it began. Esc while a box is dragged gives the box up (the object kept: the keys
+  above are not the object's while the button is held), and so does the drag ending while
+  something else has the canvas (Space, a box opened). Points in it are drawn as filled dots,
+  points out of it as white dots with a bar, the box as a rectangle (`draw`).
 - **The finder** (`Finder`): the model runs on a thread of its own, begun when the tool is
   first used, which keeps the model loaded and what its encoder made of the image last
   looked at (`Seen`: the image's layers, held weakly, so that a closed image's pixels are not
   kept, and compared by where they are; and its canvas; looked at again once either changes,
   so a selection's change costs nothing). Each image's latest ask is answered, older ones
-  dropped; a script's are all answered, a panic too (as an error, the model let go of). What it answers is the
-  selection made (the mask built over the canvas from the decoder's best mask, each pixel as
-  much as `Found::coverage` gives it, within the memory free, and combined with what was
-  selected before), used between frames (`poll_objects`): only if it is for what is pointed
-  at now and what is selected is still what it was (else dropped); kept while the image is
-  not free for it as the user had it when it was asked (`AppState::waits_for`, as a paste
-  waits: an edit under way, a dialog open, a box opened since) or the pointer is held. Idle for
-  three minutes (`ai::KEEP_LOADED`), the thread lets go of the model and what it saw; so it
-  does once another model or device is chosen, or the model is deleted (`Finder::let_go`). A run on the card that fails is tried once
-  more on the processor, and why the card was not used is said once.
+  dropped; a script's are all answered, a panic too (as an error, the model let go of). What
+  it answers is the selection made (the mask built over the canvas from the decoder's best
+  mask, each pixel as much as `Found::coverage` gives it, within the memory free, and
+  combined with what was selected before), used between frames (`poll_objects`): only if it
+  is for what is pointed at now and what is selected is still what it was (else dropped), and
+  it was found in the image as it is (its layers and canvas; else asked again: an undo, a
+  turn of the image, since); kept while the image is not free for it as the user had it when
+  it was asked (`AppState::waits_for`, as a paste waits: an edit under way, a dialog open, a
+  box opened since) or the pointer is held (a script's answer too: an edit in progress would
+  be committed under it). Selecting nothing, the status bar says so (`select_made`). While it
+  finds, that is work under way (`AppState::work_under_way`), so that a windowless editor
+  looks for the answer at once. Idle for three minutes (`ai::KEEP_LOADED`), the thread lets
+  go of the model and what it saw; so it does once another model or device is chosen, or the
+  model is deleted (`Finder::let_go`). The model is loaded and run as Select Subject's is
+  (`ai::run_kept`, which both share): its memory checked before it is loaded, a run the card
+  fails tried once more on the processor, and why the card was not used said once.
 - **First use:** the model not downloaded, the click is kept and the model offered (as Select
   Subject's is); once it is in place, what was pointed at is found. Declined, the pointing
-  ends. Its memory (the catalog's figure, small beside an image's own) is checked before it is
-  asked for anything, unless the finder holds it already; loaded on the processor though the
-  card was asked for, the processor's figure is checked before it runs.
+  ends. Already downloading (a script asked for it), the click waits for that download, which
+  is then the user's too: how it ends is told.
 - The tool settings say how to end an object and which model runs; once finding has taken
   150 ms (the first look at an image, or on the processor), a spinner says so: on the card a
   click is answered sooner, and would only flash it.

@@ -6824,6 +6824,34 @@ fn the_ai_object_tool_selects_what_is_clicked_and_shows_what_is_pointed_at() {
     let f = pointing(&h).unwrap().frame.expect("no box");
     assert!((f[0] - 50.0).abs() < 1.0 && (f[3] - 260.0).abs() < 1.0, "{f:?}");
     assert_eq!(steps(&h), 1, "the box began another object");
+    // A drag too short for a box (a hand's shake) is a click where it began.
+    let (a, b) = (screen(&h, [120.0, 100.0]), screen(&h, [120.0, 100.0]) + egui::vec2(8.0, 3.0));
+    h.hover_at(a);
+    h.step();
+    h.drag_at(a);
+    h.step();
+    h.hover_at(b);
+    h.step();
+    h.drop_at(b);
+    h.step();
+    until_found(&mut h);
+    let p = pointing(&h).unwrap();
+    assert_eq!((p.points.len(), p.frame), (3, Some(f)), "a shaky click taken for a box");
+    // Esc while a box is dragged gives the box up, the object kept.
+    let (from, to) = (screen(&h, [60.0, 60.0]), screen(&h, [300.0, 250.0]));
+    h.hover_at(from);
+    h.step();
+    h.drag_at(from);
+    h.step();
+    h.hover_at(to);
+    h.step();
+    h.key_press(egui::Key::Escape);
+    h.step();
+    h.drop_at(to);
+    h.step();
+    h.step();
+    let p = pointing(&h).expect("Esc ended the object, not the box");
+    assert_eq!(p.frame, Some(f), "the box given up was used");
     h.run();
     render(&mut h, "ai-object");
     h.key_press(egui::Key::Enter);

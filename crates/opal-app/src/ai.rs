@@ -75,12 +75,86 @@ impl Download {
     }
 }
 
-/// A model loaded: which, whether asked for on the graphics card, it, and when it last ran.
-struct Kept {
+/// A model loaded: which, whether asked for on the graphics card, its sessions (its graphs,
+/// in the order its task runs them), and when it last ran.
+pub(crate) struct Kept {
     id: &'static str,
     gpu: bool,
-    loaded: Loaded,
+    sessions: Vec<Loaded>,
     used: std::time::Instant,
+}
+
+impl Kept {
+    /// Where it runs: on the card, if all of it does.
+    fn device(&self) -> Device {
+        if self.sessions.iter().all(|s| s.device == Device::Gpu) { Device::Gpu } else { Device::Cpu }
+    }
+
+    /// Why the card does not run it (or part of it), if it was asked to.
+    fn no_gpu(&self) -> Option<String> {
+        self.sessions.iter().find_map(|s| s.no_gpu.clone())
+    }
+}
+
+/// What a run of a model gave, where it ran, and why not on the graphics card if it was asked.
+pub(crate) type Ran<R> = (R, Device, Option<String>);
+
+/// Runs `run` on `model`'s sessions in `kept`, loading them first (its graphs `graphs`, on the
+/// graphics card if `gpu` and it takes them) unless they are there as asked, once the memory
+/// free (as `measure` says) holds what the model takes there; `run` is told whether they were
+/// just loaded (what it kept of runs before is then not of them). A run on the card that
+/// fails is tried once more on the processor (a card short of memory, or reset; its memory
+/// checked first), the model kept loaded there with the reason; one that fails on the
+/// processor lets go of it, so that the next run loads it anew.
+pub(crate) fn run_kept<R>(
+    kept: &mut Option<Kept>,
+    model: &'static Model,
+    graphs: &[std::path::PathBuf],
+    gpu: bool,
+    measure: crate::memory::Measure,
+    mut run: impl FnMut(&mut [Loaded], bool) -> Result<R, RunError>,
+) -> Result<Ran<R>, String> {
+    let load = |on_card: bool| {
+        measure.check(if on_card { model.memory.card } else { model.memory.processor })?;
+        let one = |g: &std::path::PathBuf| {
+            opal_ai::runtime::load(g, on_card).map_err(|why| format!("{} could not be loaded: {why}", model.name))
+        };
+        let sessions = graphs.iter().map(one).collect::<Result<Vec<_>, _>>()?;
+        let k = Kept { id: model.id, gpu, sessions, used: std::time::Instant::now() };
+        // The card did not take it: the processor takes more than was checked.
+        if on_card && k.device() == Device::Cpu {
+            measure.check(model.memory.processor.saturating_sub(model.bytes()))?;
+        }
+        Ok::<_, String>(k)
+    };
+    let fresh = !kept.as_ref().is_some_and(|k| k.id == model.id && k.gpu == gpu);
+    if fresh {
+        *kept = None;
+        *kept = Some(load(gpu)?);
+    }
+    let k = kept.as_mut().expect("loaded");
+    k.used = std::time::Instant::now();
+    let failed = match run(&mut k.sessions, fresh) {
+        Ok(r) => return Ok((r, k.device(), k.no_gpu())),
+        Err(RunError::Stopped) => return Err(crate::edits::CANCELLED.to_owned()),
+        Err(RunError::Failed(why)) => why,
+    };
+    let on_card = k.sessions.iter().any(|s| s.device == Device::Gpu);
+    *kept = None;
+    if !on_card {
+        return Err(format!("{} failed: {failed}", model.name));
+    }
+    let mut on_cpu = load(false)?;
+    on_cpu.sessions[0].no_gpu = Some(failed);
+    let k = kept.insert(on_cpu);
+    match run(&mut k.sessions, true) {
+        Ok(r) => Ok((r, Device::Cpu, k.no_gpu())),
+        Err(RunError::Stopped) => Err(crate::edits::CANCELLED.to_owned()),
+        Err(RunError::Failed(why)) => {
+            *kept = None;
+            Err(format!("{} failed: {why}", model.name))
+        }
+    }
 }
 
 /// How long a model loaded is kept once it has run, unless it runs again: loading one takes
@@ -142,11 +216,17 @@ impl Ai {
         true
     }
 
+    /// Whether the AI Object tool's model is finding something, or what it found waits to be
+    /// used.
+    pub(crate) fn finding(&self) -> bool {
+        self.finder.as_ref().is_some_and(crate::object_tool::Finder::busy) || !self.object_told.is_empty()
+    }
+
     /// Where `model` runs, if it is loaded now as asked for (`gpu`); not known while a run
     /// holds it (then `None`).
     fn loaded_on(&self, model: &Model, gpu: bool) -> Option<Device> {
         let kept = try_holding(&self.loaded)?;
-        kept.as_ref().filter(|k| k.id == model.id && k.gpu == gpu).map(|k| k.loaded.device)
+        kept.as_ref().filter(|k| k.id == model.id && k.gpu == gpu).map(Kept::device)
     }
 }
 
@@ -187,65 +267,18 @@ fn try_holding(loaded: &Mutex<Option<Kept>>) -> Option<MutexGuard<'_, Option<Kep
     }
 }
 
-/// What a model found, where it ran, and why not on the graphics card if it was asked for.
-type Ran = (opal_ai::subject::Found, Device, Option<String>);
-
-/// Runs `model` (at `path`, on the graphics card if `gpu`) on `picture`, loading it into
-/// `loaded` if another is there. A run on the graphics card that fails is tried again on the
-/// processor (a card short of memory, or reset), and the model kept loaded there, the reason
-/// kept with it; one that fails on the processor lets go of it, so that the next run loads it
-/// anew. Loaded on the processor though the card was asked for (the card did not take it), it
-/// runs only if the memory free (as `measure` says) holds what it takes there.
-fn run_model(
-    loaded: &Mutex<Option<Kept>>,
-    model: &'static Model,
-    path: &std::path::Path,
-    gpu: bool,
-    picture: &image::RgbImage,
-    stop: &(dyn Fn() -> bool + Sync),
-    measure: crate::memory::Measure,
-) -> Result<Ran, String> {
-    let mut kept = holding(loaded);
-    let load = |on_card: bool| {
-        let loaded = opal_ai::runtime::load(path, on_card)
-            .map_err(|why| format!("{} could not be loaded: {why}", model.name))?;
-        // (Checked against the card's figure, before: the processor takes more.)
-        if on_card && loaded.device == Device::Cpu {
-            measure.check(model.memory.processor.saturating_sub(model.bytes()))?;
-        }
-        Ok::<_, String>(Kept { id: model.id, gpu, loaded, used: std::time::Instant::now() })
-    };
-    if !kept.as_ref().is_some_and(|k| k.id == model.id && k.gpu == gpu) {
-        *kept = None;
-        *kept = Some(load(gpu)?);
-    }
-    let k = kept.as_mut().expect("just loaded");
-    k.used = std::time::Instant::now();
-    let failed = match opal_ai::subject::find(&mut k.loaded.session, picture, stop) {
-        Ok(found) => return Ok((found, k.loaded.device, k.loaded.no_gpu.clone())),
-        Err(RunError::Stopped) => return Err(crate::edits::CANCELLED.to_owned()),
-        Err(RunError::Failed(why)) => why,
-    };
-    let on_gpu = k.loaded.device == Device::Gpu;
-    *kept = None;
-    if !on_gpu {
-        return Err(format!("{} failed: {failed}", model.name));
-    }
-    measure.check(model.memory.processor)?;
-    let mut on_cpu = load(false)?;
-    on_cpu.loaded.no_gpu = Some(failed);
-    let k = kept.insert(on_cpu);
-    match opal_ai::subject::find(&mut k.loaded.session, picture, stop) {
-        Ok(found) => Ok((found, Device::Cpu, k.loaded.no_gpu.clone())),
-        Err(RunError::Stopped) => Err(crate::edits::CANCELLED.to_owned()),
-        Err(RunError::Failed(why)) => {
-            *kept = None;
-            Err(format!("{} failed: {why}", model.name))
-        }
-    }
-}
-
 impl AppState {
+    /// Says why `what` ran on the processor, if it did though the graphics card was asked for
+    /// (`no_gpu`): once for each reason.
+    pub(crate) fn tell_ran_on_processor(&mut self, what: &str, device: Device, no_gpu: Option<String>) {
+        if let (Device::Cpu, Some(why)) = (device, no_gpu)
+            && self.ai.told_no_gpu.as_ref() != Some(&why)
+        {
+            self.notify(format!("{what} ran on the processor: the graphics card could not run it ({why})."));
+            self.ai.told_no_gpu = Some(why);
+        }
+    }
+
     /// The model `task` runs: the one chosen in the preferences, else its default.
     pub fn model_for(&self, task: Task) -> &'static Model {
         let key = match task {
@@ -302,7 +335,11 @@ impl AppState {
             let stop = || progress.is_cancelled();
             let small = opal_core::composite::downscaled(&doc.layers, &rect, PICTURE_SIDE, &stop)
                 .ok_or_else(|| crate::edits::CANCELLED.to_owned())?;
-            let (found, device, no_gpu) = run_model(&loaded, model, &path, gpu, &over_white(&small), &stop, measure)?;
+            let picture = over_white(&small);
+            let (found, device, no_gpu) =
+                run_kept(&mut holding(&loaded), model, std::slice::from_ref(&path), gpu, measure, |s, _| {
+                    opal_ai::subject::find(&mut s[0].session, &picture, &stop)
+                })?;
             let (w, h) = (rect.width() as f64, rect.height() as f64);
             let level_at =
                 |x: i64, y: i64| sure(found.at(((x - rect.x0) as f64 + 0.5) / w, ((y - rect.y0) as f64 + 0.5) / h));
@@ -324,13 +361,7 @@ impl AppState {
             Ok((device, no_gpu))
         };
         let then = move |st: &mut AppState, _: DocId, (device, no_gpu): (Device, Option<String>)| {
-            // The graphics card asked for and not used: said once for each reason.
-            if let (Device::Cpu, Some(why)) = (device, no_gpu)
-                && st.ai.told_no_gpu.as_ref() != Some(&why)
-            {
-                st.notify(format!("Select Subject ran on the processor: the graphics card could not run it ({why})."));
-                st.ai.told_no_gpu = Some(why);
-            }
+            st.tell_ran_on_processor("Select Subject", device, no_gpu);
         };
         self.edit_later(doc, "Select subject", crate::memory::Allowance::now(), work, then);
     }
@@ -691,8 +722,30 @@ pub(crate) mod tests {
         st.ai.source = Some(vec![(url, body.len() as u64, sha)]);
     }
 
+    /// Has `st` download each of a model's `files` as `body`, from a server on a local port,
+    /// told to expect another hash: so that each download fails, thrown away.
+    pub(crate) fn serve_bytes(st: &mut AppState, body: Vec<u8>, files: usize) {
+        use std::io::{BufRead, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/model.onnx", listener.local_addr().unwrap());
+        let len = body.len() as u64;
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let mut reader = std::io::BufReader::new(&stream);
+                let mut line = String::new();
+                while reader.read_line(&mut line).unwrap_or(0) > 2 {
+                    line.clear();
+                }
+                let mut out = &stream;
+                let _ = write!(out, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                let _ = out.write_all(&body);
+            }
+        });
+        st.ai.source = Some(vec![(url, len, "0".repeat(64)); files]);
+    }
+
     /// Looks after `st`'s download, as between frames, until it has ended.
-    fn until_downloaded(st: &mut AppState) {
+    pub(crate) fn until_downloaded(st: &mut AppState) {
         for _ in 0..2000 {
             st.poll_models(false);
             if st.ai.download.is_none() {
@@ -868,8 +921,12 @@ pub(crate) mod tests {
         // Loaded on the processor, the card having refused it.
         let mut on_cpu = opal_ai::runtime::load(&st.ai.store.path(&model.files[0]), false).unwrap();
         on_cpu.no_gpu = Some("no card".into());
-        *holding(&st.ai.loaded) =
-            Some(Kept { id: model.id, gpu: on_card(&st.prefs), loaded: on_cpu, used: std::time::Instant::now() });
+        *holding(&st.ai.loaded) = Some(Kept {
+            id: model.id,
+            gpu: on_card(&st.prefs),
+            sessions: vec![on_cpu],
+            used: std::time::Instant::now(),
+        });
         // A first run that finds nothing.
         let corner = opal_core::mask::Shape::rectangle(&IRect::new(0, 0, 50, 50).to_f(), false);
         let s = opal_core::selection::Selection::new(Step::Shape { shape: corner, combine: Combine::Replace });

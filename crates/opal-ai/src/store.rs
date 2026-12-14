@@ -32,8 +32,11 @@ impl Store {
     }
 
     /// How much of `model` a download stopped or cut off left, to go on from: its files there,
-    /// and what came of the next. Bytes.
+    /// and what came of the next. Bytes; none once it is all there.
     pub fn begun(&self, model: &Model) -> u64 {
+        if self.has(model) {
+            return 0;
+        }
         let size = |p: &Path| std::fs::metadata(p).map_or(0, |m| m.len());
         model.files.iter().map(|f| size(&self.path(f)).max(size(&crate::fetch::part_of(&self.path(f))))).sum()
     }
@@ -111,6 +114,7 @@ mod tests {
         assert_eq!(store.begun(&model), 3 + 2);
         std::fs::write(store.path(&FILES[1]), [1u8; 5]).unwrap();
         assert!(store.has(&model));
+        assert_eq!(store.begun(&model), 0, "a model there counted as begun");
         assert_eq!(store.delete(&model).unwrap(), 3 + 5 + 2);
         assert!(!dir.path().join("models/two").exists(), "its folder was left");
         assert!(dir.path().join("models").exists(), "the models folder went with it");

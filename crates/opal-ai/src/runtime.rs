@@ -65,24 +65,25 @@ impl From<ort::Error> for RunError {
 /// Runs `run` (a run of a model, with the options it is given, and what is read from its
 /// outputs), stopped as it goes once `stop` says so: ONNX Runtime is told to end the run, by a
 /// watch of its own (as the run holds this thread till it ends), which looks once before the
-/// run begins and then every 20 ms.
+/// run begins and then every 20 ms, woken as soon as the run ends.
 pub fn stoppable<R>(
     stop: &(dyn Fn() -> bool + Sync),
     run: impl FnOnce(&ort::session::RunOptions) -> ort::Result<R>,
 ) -> Result<R, RunError> {
     use std::sync::atomic::{AtomicBool, Ordering};
-    /// Says the run has ended when dropped, a panic in it too, so that the watch ends and the
-    /// panic is not held up waiting for it.
-    struct Ended<'a>(&'a AtomicBool);
+    /// Says the run has ended when dropped, a panic in it too, waking the watch (`.1`), so that
+    /// it ends at once and the panic is not held up waiting for it.
+    struct Ended<'a>(&'a AtomicBool, std::thread::Thread);
     impl Drop for Ended<'_> {
         fn drop(&mut self) {
             self.0.store(true, Ordering::Relaxed);
+            self.1.unpark();
         }
     }
     let options = ort::session::RunOptions::new()?;
     let (ended, looked) = (AtomicBool::new(false), std::sync::Barrier::new(2));
     let result = std::thread::scope(|s| {
-        s.spawn(|| {
+        let watch = s.spawn(|| {
             let stopped = stop();
             if stopped {
                 let _ = options.terminate();
@@ -96,10 +97,10 @@ pub fn stoppable<R>(
                     let _ = options.terminate();
                     return;
                 }
-                std::thread::sleep(std::time::Duration::from_millis(20));
+                std::thread::park_timeout(std::time::Duration::from_millis(20));
             }
         });
-        let _ended = Ended(&ended);
+        let _ended = Ended(&ended, watch.thread().clone());
         looked.wait();
         run(&options)
     });

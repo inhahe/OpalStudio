@@ -133,9 +133,14 @@ pub enum Pointed {
 /// looked for); else begins one, combining with what is selected as the keys say (Shift adds,
 /// Alt takes away, both keep what is in both) or else as `chosen` (the tool's setting) does,
 /// its first point in it whatever the keys.
+///
+/// A point off the canvas is not taken, and a box is cut to it (one with nothing of it left is
+/// not taken). Once another object waits to begin, what follows is for that one.
 pub fn point(d: &mut DocState, pointed: Pointed, modifiers: egui::Modifiers, chosen: Combine) {
+    let Some(pointed) = on_canvas(pointed, &d.doc().canvas.rect()) else { return };
     let live = d.pointing.as_ref().is_some_and(|p| p.live(d));
-    if let Some(p) = d.pointing.as_mut().filter(|p| live && modifiers.shift && p.answered < p.serial) {
+    let waits = |p: &Pointing| !p.next.is_empty() || (modifiers.shift && p.answered < p.serial);
+    if let Some(p) = d.pointing.as_mut().filter(|p| live && waits(p)) {
         p.next.push((pointed, modifiers, chosen));
         return;
     }
@@ -161,10 +166,31 @@ pub fn point(d: &mut DocState, pointed: Pointed, modifiers: egui::Modifiers, cho
     d.revision += 1;
 }
 
-/// A drag of the tool: a box round the object, from where it began.
+/// `pointed` as far as it is on `canvas`: a point on it, or a box cut to it (at least a pixel
+/// either way); else nothing.
+pub(crate) fn on_canvas(pointed: Pointed, canvas: &IRect) -> Option<Pointed> {
+    let (x0, y0, x1, y1) = (canvas.x0 as f64, canvas.y0 as f64, canvas.x1 as f64, canvas.y1 as f64);
+    match pointed {
+        Pointed::At([x, y], _) => ((x0..x1).contains(&x) && (y0..y1).contains(&y)).then_some(pointed),
+        Pointed::Frame([a, b, c, d]) => {
+            let (l, r) = (a.min(c).max(x0), a.max(c).min(x1));
+            let (t, bottom) = (b.min(d).max(y0), b.max(d).min(y1));
+            (r - l >= 1.0 && bottom - t >= 1.0).then_some(Pointed::Frame([l, t, r, bottom]))
+        }
+    }
+}
+
+/// How far the pointer must go from where it was pressed for a drag to draw a box rather than
+/// be taken for a click (a hand's shake, past what egui still counts as a click; or a press held
+/// long), in points: no box round an object is drawn that small.
+const LEAST_BOX: f32 = 12.0;
+
+/// A drag of the tool: a box round the object, from where it began (in the image, and on the
+/// screen), and the keys held then.
 #[derive(Clone, Copy, Debug)]
 struct FrameDrag {
     from: [f64; 2],
+    at: Pos2,
     modifiers: egui::Modifiers,
 }
 
@@ -174,8 +200,9 @@ fn frame_id(response: &Response) -> egui::Id {
 }
 
 /// The tool on image `d`'s canvas: a click points at an object, a drag draws a box round it
-/// (see [`point`]); `chosen` is how a new one combines with what is selected unless keys say
-/// otherwise. Ctrl+click picks a layer instead, whatever the tool.
+/// (see [`point`]: one shorter than [`LEAST_BOX`] is a click where it began), which Esc gives
+/// up; `chosen` is how a new one combines with what is selected unless keys say otherwise.
+/// Ctrl+click picks a layer instead, whatever the tool.
 pub fn canvas(
     ctx: &egui::Context,
     d: &mut DocState,
@@ -190,10 +217,18 @@ pub fn canvas(
         && let Some(p) = response.interact_pointer_pos()
     {
         let [x, y] = to_doc(p);
-        point(d, Pointed::Frame([drag.from[0], drag.from[1], x, y]), drag.modifiers, chosen);
+        let pointed = if p.distance(drag.at) < LEAST_BOX {
+            Pointed::At(drag.from, true)
+        } else {
+            Pointed::Frame([drag.from[0], drag.from[1], x, y])
+        };
+        point(d, pointed, drag.modifiers, chosen);
     }
-    // Let go of however it ended (here, or while the tool was not in use).
-    if !ctx.input(|i| i.pointer.primary_down()) {
+    // Let go of however it ended (here, or while the tool was not in use), or once Esc gives it
+    // up (which nothing else then takes: see `OpalApp::editing_keys`).
+    let dragging = ctx.data(|m| m.get_temp::<FrameDrag>(id)).is_some();
+    let escaped = dragging && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+    if escaped || !ctx.input(|i| i.pointer.primary_down()) {
         give_up(ctx, response);
     }
     if modifiers.command {
@@ -207,7 +242,7 @@ pub fn canvas(
     if response.drag_started_by(egui::PointerButton::Primary)
         && let Some(p) = ctx.input(|i| i.pointer.press_origin())
     {
-        ctx.data_mut(|m| m.insert_temp(id, FrameDrag { from: to_doc(p), modifiers }));
+        ctx.data_mut(|m| m.insert_temp(id, FrameDrag { from: to_doc(p), at: p, modifiers }));
     }
 }
 
@@ -344,13 +379,16 @@ enum Message {
 }
 
 /// What the finder answers: the selection made for an ask (or why none was), where the model
-/// ran, and why not on the graphics card if it was asked for.
+/// ran, and why not on the graphics card if it was asked for; and what of the image it was
+/// found in (its layers, held weakly, and canvas).
 pub struct Told {
     doc: DocId,
     serial: u64,
     target: Target,
     made: Result<(Selection, Device, Option<String>), String>,
     call: Option<Call>,
+    layers: Vec<Weak<Layer>>,
+    canvas: IRect,
 }
 
 /// The AI Object tool's model, on a thread of its own: asked, it answers once it has found
@@ -359,17 +397,10 @@ pub struct Finder {
     asks: mpsc::Sender<Message>,
     told: mpsc::Receiver<Told>,
     /// The model it was last asked to run, and whether on the graphics card if it can: what it
-    /// holds loaded, unless it has let go of it since.
+    /// may hold loaded (what it is told to let go of).
     pub holds: Option<(&'static str, bool)>,
-}
-
-/// The model the finder holds loaded: which, asked for on the card or not, its encoder and
-/// decoder.
-struct Sessions {
-    id: &'static str,
-    gpu: bool,
-    encoder: opal_ai::runtime::Loaded,
-    decoder: opal_ai::runtime::Loaded,
+    /// How many asks it has not answered yet.
+    out: usize,
 }
 
 /// What the finder last looked at: an image's layers (weakly, so as not to keep a closed
@@ -390,13 +421,13 @@ impl Finder {
         std::thread::Builder::new()
             .name("ai-object".into())
             .spawn(move || {
-                let (mut sessions, mut seen) = (None, None);
+                let (mut kept, mut seen): (Option<crate::ai::Kept>, Option<Seen>) = (None, None);
                 loop {
                     let first = match asked.recv_timeout(crate::ai::KEEP_LOADED) {
                         Ok(m) => m,
                         // Idle a while, it lets go of the model and what it saw.
                         Err(mpsc::RecvTimeoutError::Timeout) => {
-                            (sessions, seen) = (None, None);
+                            (kept, seen) = (None, None);
                             match asked.recv() {
                                 Ok(m) => m,
                                 Err(_) => return,
@@ -408,26 +439,32 @@ impl Finder {
                     for m in std::iter::once(first).chain(asked.try_iter()) {
                         match m {
                             Message::Find(ask) => asks.push(ask),
-                            Message::LetGo => (sessions, seen) = (None, None),
+                            Message::LetGo => (kept, seen) = (None, None),
                         }
                     }
                     // Of the tool's, each image's latest only; every script's.
                     let latest = |i: usize, a: &Ask| {
                         a.call.is_some() || !asks[i + 1..].iter().any(|b| b.call.is_none() && b.doc == a.doc)
                     };
-                    let kept: Vec<usize> = (0..asks.len()).filter(|&i| latest(i, &asks[i])).collect();
-                    for i in kept {
+                    let answered: Vec<usize> = (0..asks.len()).filter(|&i| latest(i, &asks[i])).collect();
+                    for i in answered {
                         let ask = &asks[i];
                         // A panic is an answer too (a script waits for one), the model let go of.
-                        let found = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                            find(&mut sessions, &mut seen, ask)
-                        }));
+                        let found =
+                            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| find(&mut kept, &mut seen, ask)));
                         let made = found.unwrap_or_else(|panic| {
-                            (sessions, seen) = (None, None);
+                            (kept, seen) = (None, None);
                             Err(format!("This went wrong: {}.", crate::background::panic_message(&*panic)))
                         });
-                        let told =
-                            Told { doc: ask.doc, serial: ask.serial, target: ask.target, made, call: ask.call.clone() };
+                        let told = Told {
+                            doc: ask.doc,
+                            serial: ask.serial,
+                            target: ask.target,
+                            made,
+                            call: ask.call.clone(),
+                            layers: ask.layers.iter().map(Arc::downgrade).collect(),
+                            canvas: ask.canvas,
+                        };
                         if tell.send(told).is_err() {
                             return;
                         }
@@ -436,7 +473,12 @@ impl Finder {
                 }
             })
             .map_err(|e| e.to_string())?;
-        Ok(Finder { asks, told, holds: None })
+        Ok(Finder { asks, told, holds: None, out: 0 })
+    }
+
+    /// Whether it has been asked anything it has not answered yet.
+    pub fn busy(&self) -> bool {
+        self.out > 0
     }
 
     /// Has it let go of the model it holds loaded, and what it saw (once it has answered what
@@ -448,51 +490,23 @@ impl Finder {
     }
 }
 
-/// The selection `ask` makes: what it points at found (the model loaded into `sessions`, and
-/// the image encoded into `seen`, if they are not), made a mask over the canvas, combined with
-/// its base. A run on the graphics card that fails is tried again on the processor; a model
-/// the card did not take, loaded on the processor instead, runs only if the memory free holds
-/// it there.
+/// The selection `ask` makes: what it points at found (the model loaded into `kept`, and the
+/// image encoded into `seen`, if they are not: see `ai::run_kept`, which checks the memory a
+/// model takes before loading it, and tries a run the card failed again on the processor),
+/// made a mask over the canvas, combined with its base.
 fn find(
-    sessions: &mut Option<Sessions>,
+    kept: &mut Option<crate::ai::Kept>,
     seen: &mut Option<Seen>,
     ask: &Ask,
 ) -> Result<(Selection, Device, Option<String>), String> {
-    let name = ask.model.name;
-    let load = |gpu: bool| {
-        let one = |p: &std::path::Path| {
-            opal_ai::runtime::load(p, gpu).map_err(|why| format!("{name} could not be loaded: {why}"))
-        };
-        let s = Sessions { id: ask.model.id, gpu: ask.gpu, encoder: one(&ask.paths[0])?, decoder: one(&ask.paths[1])? };
-        // (Checked against the card's figure: the processor takes more.)
-        if gpu && s.encoder.device == Device::Cpu {
-            ask.measure.check(ask.model.memory.processor.saturating_sub(ask.model.bytes()))?;
-        }
-        Ok::<_, String>(s)
-    };
-    if !sessions.as_ref().is_some_and(|s| s.id == ask.model.id && s.gpu == ask.gpu) {
-        (*sessions, *seen) = (None, None);
-        *sessions = Some(load(ask.gpu)?);
-    }
-    let on_card = |s: &Sessions| s.encoder.device == Device::Gpu || s.decoder.device == Device::Gpu;
-    let found = match look(sessions.as_mut().expect("loaded"), seen, ask) {
-        Ok(found) => found,
-        Err(RunError::Stopped) => return Err(crate::edits::CANCELLED.to_owned()),
-        Err(RunError::Failed(why)) if sessions.as_ref().is_some_and(on_card) => {
-            (*sessions, *seen) = (None, None);
-            ask.measure.check(ask.model.memory.processor)?;
-            let mut on_cpu = load(false)?;
-            on_cpu.encoder.no_gpu = Some(why);
-            let s = sessions.insert(on_cpu);
-            look(s, seen, ask).map_err(|e| format!("{name} failed: {e:?}"))?
-        }
-        Err(RunError::Failed(why)) => {
-            (*sessions, *seen) = (None, None);
-            return Err(format!("{name} failed: {why}"));
-        }
-    };
-    let s = sessions.as_ref().expect("loaded");
-    let (device, no_gpu) = (s.decoder.device, s.encoder.no_gpu.clone().or_else(|| s.decoder.no_gpu.clone()));
+    let (found, device, no_gpu) =
+        crate::ai::run_kept(kept, ask.model, &ask.paths, ask.gpu, ask.measure, |s, fresh| {
+            // (Just loaded: what the encoder made before is not of these sessions.)
+            if fresh {
+                *seen = None;
+            }
+            look(s, seen, ask)
+        })?;
     let rect = ask.canvas;
     let (w, h) = (rect.width() as f64, rect.height() as f64);
     let cover = |x: i64, y: i64| {
@@ -513,8 +527,13 @@ fn same_layers(seen: &[Weak<Layer>], layers: &[Arc<Layer>]) -> bool {
     seen.len() == layers.len() && seen.iter().zip(layers).all(|(w, a)| std::ptr::eq(w.as_ptr(), Arc::as_ptr(a)))
 }
 
-/// What `ask` points at, found: the image encoded first, unless `seen` is of it as it is.
-fn look(s: &mut Sessions, seen: &mut Option<Seen>, ask: &Ask) -> Result<opal_ai::object::Found, RunError> {
+/// What `ask` points at, found by its model's sessions `s` (its encoder and decoder): the
+/// image encoded first, unless `seen` is of it as it is.
+fn look(
+    s: &mut [opal_ai::runtime::Loaded],
+    seen: &mut Option<Seen>,
+    ask: &Ask,
+) -> Result<opal_ai::object::Found, RunError> {
     let fresh = seen
         .as_ref()
         .is_some_and(|v| v.doc == ask.doc && v.canvas == ask.canvas && same_layers(&v.layers, &ask.layers));
@@ -522,11 +541,11 @@ fn look(s: &mut Sessions, seen: &mut Option<Seen>, ask: &Ask) -> Result<opal_ai:
         *seen = None;
         let small = opal_core::composite::downscaled(&ask.layers, &ask.canvas, crate::ai::PICTURE_SIDE, &|| false)
             .ok_or_else(|| RunError::Failed("there is nothing of the canvas to look at".into()))?;
-        let embedding = opal_ai::object::encode(&mut s.encoder.session, &crate::ai::over_white(&small), &|| false)?;
+        let embedding = opal_ai::object::encode(&mut s[0].session, &crate::ai::over_white(&small), &|| false)?;
         let layers = ask.layers.iter().map(Arc::downgrade).collect();
         *seen = Some(Seen { doc: ask.doc, layers, canvas: ask.canvas, embedding });
     }
-    opal_ai::object::decode(&mut s.decoder.session, &seen.as_ref().expect("encoded").embedding, &ask.prompt)
+    opal_ai::object::decode(&mut s[1].session, &seen.as_ref().expect("encoded").embedding, &ask.prompt)
 }
 
 impl AppState {
@@ -542,8 +561,10 @@ impl AppState {
             }
         }
         let mut told: Vec<Told> = std::mem::take(&mut self.ai.object_told);
-        if let Some(f) = &self.ai.finder {
-            told.extend(f.told.try_iter());
+        if let Some(f) = &mut self.ai.finder {
+            let came: Vec<Told> = f.told.try_iter().collect();
+            f.out = f.out.saturating_sub(came.len());
+            told.extend(came);
         }
         for t in told {
             self.found(t, pointer_held);
@@ -570,7 +591,10 @@ impl AppState {
             let awaited = p.awaits.is_some_and(|m| std::ptr::eq(m, model));
             if !awaited {
                 p.awaits = Some(model);
-                if !downloading {
+                if downloading {
+                    // (One a script began: the user is told how it ends, now that it is theirs too.)
+                    self.download_model(model, None);
+                } else {
                     self.ai.offer = Some(crate::ai::Offer { model, then: None });
                 }
             } else if !offered && !downloading {
@@ -595,8 +619,7 @@ impl AppState {
 
     /// Asks the finder, begun if it has not been, for what `points` and `frame` point at in
     /// image `doc` with `model` (on the graphics card if it can, when `gpu`), for the tool's
-    /// pointing there, or for a script's `call`: refused if the memory free cannot hold the
-    /// model (unless the finder holds it already).
+    /// pointing there, or for a script's `call`.
     fn ask(
         &mut self,
         doc: DocId,
@@ -607,10 +630,6 @@ impl AppState {
         call: Option<(u64, Combine)>,
     ) -> Result<(), String> {
         let measure = crate::memory::Measure::here();
-        let holds = self.ai.finder.as_ref().and_then(|f| f.holds);
-        if holds != Some((model.id, gpu)) {
-            measure.check(if gpu { model.memory.card } else { model.memory.processor })?;
-        }
         let target = self.target_now(Some(doc));
         let d = self.doc(doc).expect("checked by the caller");
         let canvas = d.doc().canvas.rect();
@@ -642,12 +661,12 @@ impl AppState {
             self.ai.finder = Some(finder);
         }
         let finder = self.ai.finder.as_mut().expect("begun");
-        finder.holds = Some((model.id, gpu));
+        (finder.holds, finder.out) = (Some((model.id, gpu)), finder.out + 1);
         // (Its thread gone, it is begun again.)
         if let Err(mpsc::SendError(Message::Find(ask))) = finder.asks.send(Message::Find(Box::new(ask))) {
             self.ai.finder = None;
             let mut finder = Finder::start(self.repaint.clone()).map_err(|e| format!("It could not be begun: {e}."))?;
-            finder.holds = Some((model.id, gpu));
+            (finder.holds, finder.out) = (Some((model.id, gpu)), 1);
             let _ = finder.asks.send(Message::Find(ask));
             self.ai.finder = Some(finder);
         }
@@ -657,8 +676,10 @@ impl AppState {
     /// Uses what the finder told: for a script's call, its answer (the selection made, as one
     /// history state joining the call's groups; refused if the image changed since); for the
     /// tool, the selection it made, if it is still for what is pointed at, and what is selected
-    /// has not changed since (else dropped). Kept for later while the image is not free for it
-    /// (see `waits_for`), or, for the tool, the pointer is held.
+    /// has not changed since (else dropped), and was found in the image as it is (else asked
+    /// again). Kept for later while the image is not free for it (see `waits_for`) or the
+    /// pointer is held (an edit in progress, which would be committed under it). Made selecting
+    /// nothing, the status bar says so (`select_made`).
     fn found(&mut self, told: Told, pointer_held: bool) {
         let Some(d) = self.doc(told.doc) else {
             if let Some(c) = told.call {
@@ -666,7 +687,7 @@ impl AppState {
             }
             return;
         };
-        if d.busy.is_some() || self.waits_for(&told.target).is_some() || (pointer_held && told.call.is_none()) {
+        if d.busy.is_some() || self.waits_for(&told.target).is_some() || pointer_held {
             self.ai.object_told.push(told);
             return;
         }
@@ -678,7 +699,7 @@ impl AppState {
                 }
                 Ok((made, ..)) => {
                     let mine = std::mem::replace(&mut d.groups, c.groups);
-                    d.set_pixel_selection(Some(made), "Select object");
+                    d.select_made(made, "Select object");
                     d.groups = mine;
                     Ok(crate::api::selection_json(d))
                 }
@@ -692,10 +713,16 @@ impl AppState {
             d.pointing = None;
             return;
         }
+        // Found in the image as it was (an undo, a turn of the image, since): asked again.
+        let now = &d.doc();
+        if told.canvas != now.canvas.rect() || !same_layers(&told.layers, &now.layers) {
+            d.pointing.as_mut().expect("found above").asked = 0;
+            return;
+        }
         let next = d.pointing.as_mut().map(|p| std::mem::take(&mut p.next)).unwrap_or_default();
         match told.made {
             Ok((made, device, no_gpu)) => {
-                d.set_pixel_selection(Some(made), "Select object");
+                d.select_made(made, "Select object");
                 let now = d.pixel_selection().cloned();
                 let p = d.pointing.as_mut().expect("found above");
                 (p.made, p.answered) = (Some(now), told.serial);
@@ -704,12 +731,7 @@ impl AppState {
                 for (pointed, modifiers, chosen) in next {
                     point(d, pointed, modifiers, chosen);
                 }
-                if let (Device::Cpu, Some(why)) = (device, no_gpu)
-                    && self.ai.told_no_gpu.as_ref() != Some(&why)
-                {
-                    self.notify(format!("AI Object ran on the processor: the graphics card could not run it ({why})."));
-                    self.ai.told_no_gpu = Some(why);
-                }
+                self.tell_ran_on_processor("AI Object", device, no_gpu);
             }
             Err(why) => {
                 d.pointing = None;
@@ -752,6 +774,10 @@ impl DocState {
         self.revision += 1;
         if !back {
             self.pointing = None;
+            return true;
+        }
+        // (What waits to begin is the last pointed with.)
+        if p.next.pop().is_some() {
             return true;
         }
         if p.points.pop().is_none() {
@@ -1078,5 +1104,133 @@ pub(crate) mod tests {
         let layers: Vec<Weak<Layer>> = st.active().unwrap().doc().layers.iter().map(Arc::downgrade).collect();
         st.close_now(doc);
         assert!(layers.iter().all(|l| l.upgrade().is_none()), "a closed image's layers kept");
+    }
+
+    #[test]
+    fn what_is_found_waits_for_the_pointer_and_is_asked_again_once_the_image_changed() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = editor(dir.path(), false);
+        keep_fixtures(&st);
+        let doc = st.active().unwrap().id;
+        click(&mut st, [200.0, 150.0], egui::Modifiers::NONE);
+        st.poll_objects(false);
+        assert!(st.work_under_way(), "finding is not work under way");
+        // The image changes (a layer added) before what was found is used: asked again.
+        let d = st.active_mut().unwrap();
+        let _ = d.apply("Add", |doc, made| {
+            let layer = Layer::new_raster(made.layer(), made.object(), "More", opal_core::raster::RasterImage::new());
+            doc.insert(opal_core::document::Position { parent: None, index: 0 }, layer).map_err(|_| ())
+        });
+        let serial = st.active().unwrap().pointing.as_ref().unwrap().serial;
+        until_told(&mut st, serial, true);
+        st.poll_objects(false);
+        assert_eq!(st.active().unwrap().history.undo_label(), Some("Add"), "used, found in the image as it was");
+        until_found(&mut st, doc);
+        assert_eq!(st.active().unwrap().history.undo_label(), Some("Select object"));
+        assert!(!st.work_under_way(), "still work under way");
+        // A script's answer waits for the pointer too.
+        let args = serde_json::from_value(serde_json::json!({ "points": [[200, 150]], "combine": "add" })).unwrap();
+        let crate::api::Reply::Later(n) = st.call("select_object", &args, &egui::Context::default()) else {
+            panic!("not answered later")
+        };
+        for _ in 0..4000 {
+            st.poll_objects(true);
+            if st.ai.object_told.iter().any(|t| t.call.as_ref().is_some_and(|c| c.n == n)) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(!st.answered.iter().any(|(m, _)| *m == n), "used under the user's hand");
+        st.poll_objects(false);
+        assert!(st.answered.iter().any(|(m, _)| *m == n), "not used once the pointer was let go");
+    }
+
+    #[test]
+    fn points_off_the_canvas_are_not_taken_and_a_box_is_cut_to_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = editor(dir.path(), false);
+        keep_fixtures(&st);
+        click(&mut st, [-20.0, 150.0], egui::Modifiers::NONE);
+        assert!(st.active().unwrap().pointing.is_none(), "a point off the canvas taken");
+        let d = st.active_mut().unwrap();
+        point(d, Pointed::Frame([-50.0, -50.0, 200.0, 500.0]), egui::Modifiers::NONE, Combine::Replace);
+        assert_eq!(d.pointing.as_ref().unwrap().frame, Some([0.0, 0.0, 200.0, 300.0]));
+        point(d, Pointed::Frame([500.0, 10.0, 600.0, 20.0]), egui::Modifiers::NONE, Combine::Replace);
+        assert_eq!(d.pointing.as_ref().unwrap().frame, Some([0.0, 0.0, 200.0, 300.0]), "a box off the canvas taken");
+        let args = serde_json::from_value(serde_json::json!({ "points": [[500, 20]] })).unwrap();
+        let crate::api::Reply::Now(Err(why)) = st.call("select_object", &args, &egui::Context::default()) else {
+            panic!("a point off the canvas not refused")
+        };
+        assert!(why.contains("off the canvas"), "{why}");
+    }
+
+    #[test]
+    fn what_is_pointed_at_after_another_object_waits_goes_to_that_one_and_nothing_selected_is_said() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = editor(dir.path(), false);
+        keep_fixtures(&st);
+        let doc = st.active().unwrap().id;
+        click(&mut st, [200.0, 150.0], egui::Modifiers::NONE);
+        st.poll_objects(false);
+        click(&mut st, [150.0, 100.0], egui::Modifiers::SHIFT);
+        click(&mut st, [160.0, 110.0], egui::Modifiers::NONE);
+        assert_eq!(st.active().unwrap().pointing.as_ref().unwrap().points.len(), 1, "the first refined");
+        // Backspace takes back the last pointed with, the click waiting.
+        assert!(st.active_mut().unwrap().end_pointing(true));
+        assert_eq!(st.active().unwrap().pointing.as_ref().unwrap().next.len(), 1);
+        click(&mut st, [160.0, 110.0], egui::Modifiers::NONE);
+        until_found(&mut st, doc);
+        let p = st.active().unwrap().pointing.as_ref().unwrap();
+        assert_eq!(p.points.len(), 2, "the second's points: {:?}", p.points);
+        until_found(&mut st, doc);
+        assert_eq!(steps(&st), [(MaskOf::Object, Combine::Replace), (MaskOf::Object, Combine::Add)]);
+        // Nothing left selected: said.
+        st.active_mut().unwrap().end_pointing(false);
+        st.active_mut().unwrap().set_pixel_selection(None, "Deselect");
+        click(&mut st, [200.0, 150.0], egui::Modifiers::ALT);
+        until_found(&mut st, doc);
+        assert!(st.active().unwrap().pixel_selection().is_none());
+        assert!(st.active().unwrap().notice.is_some(), "nothing selected, and nothing said");
+    }
+
+    #[test]
+    fn the_memory_a_model_takes_is_checked_when_the_finder_loads_it_whatever_the_interface_thinks_it_holds() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = editor(dir.path(), false);
+        keep_fixtures(&st);
+        let doc = st.active().unwrap().id;
+        click(&mut st, [200.0, 150.0], egui::Modifiers::NONE);
+        until_found(&mut st, doc);
+        // The finder lets go of it of itself (idle a while), the interface still thinking it
+        // holds it.
+        let f = st.ai.finder.as_ref().unwrap();
+        f.asks.send(Message::LetGo).unwrap();
+        assert!(f.holds.is_some());
+        {
+            // (Enough for what is found, not for the model.)
+            let _short = crate::memory::testing::pretend_free(Some(100_000_000));
+            st.active_mut().unwrap().end_pointing(false);
+            click(&mut st, [200.0, 150.0], egui::Modifiers::NONE);
+            until_found(&mut st, doc);
+        }
+        let said = st.messages.pop_front().map(|m| m.body).unwrap_or_default();
+        assert!(said.contains("would need"), "loaded without its memory: {said:?}");
+    }
+
+    #[test]
+    fn a_click_waiting_on_a_download_a_script_began_is_told_how_it_ends() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = editor(dir.path(), false);
+        // A server of something else than the model: the download fails.
+        crate::ai::tests::serve_bytes(&mut st, b"not a model".to_vec(), 4);
+        let args = serde_json::from_value(serde_json::json!({ "model": "sam2.1-base-plus" })).unwrap();
+        let crate::api::Reply::Later(_) = st.call("download_model", &args, &egui::Context::default()) else {
+            panic!("not answered later")
+        };
+        click(&mut st, [200.0, 150.0], egui::Modifiers::NONE);
+        st.poll_objects(false);
+        assert!(st.ai.offer.is_none(), "offered while it downloads");
+        crate::ai::tests::until_downloaded(&mut st);
+        assert!(!st.messages.is_empty(), "the user not told the download failed");
     }
 }

@@ -525,9 +525,11 @@ impl AppState {
 
     /// Whether work that a call will be answered with once it is done is under way: a
     /// write, a copy, a paste or files being read, an answer being made off this thread, a
-    /// change made ready waiting to be made, or an answer made and not yet passed on.
+    /// change made ready waiting to be made, an object being found (the AI Object tool's
+    /// model's), or an answer made and not yet passed on.
     pub fn work_under_way(&self) -> bool {
         !self.answered.is_empty()
+            || self.ai.finding()
             || self.writer.busy()
             || self.reading.is_some()
             || self.reading_files()
