@@ -2318,15 +2318,24 @@ fn check_value(p: &Param, value: &Value) -> Result<(), String> {
         }),
         Kind::Outline => given_outline(value, true).is_some(),
         Kind::Falloff => match serde_json::from_value::<opal_core::modify::Falloff>(value.clone()) {
-            // (A curve's points out of 0 to 1 would be moved there: refused instead.)
-            Ok(_) => {
-                let points = value.pointer("/custom/points").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
-                let within = |v: &Value| v.as_f64().is_some_and(|v| (0.0..=1.0).contains(&v));
-                if !points.iter().all(|p| p.as_array().is_some_and(|xy| xy.iter().all(within))) {
-                    return Err(format!("\"{name}\"'s curve must have its points within 0 to 1"));
+            // A curve made other than given (a point moved within 0 to 1, or one too near the
+            // next taken out), or not given as an object of points: refused, not changed quietly.
+            Ok(opal_core::modify::Falloff::Custom(curve)) => {
+                let given = value
+                    .pointer("/custom/points")
+                    .and_then(|p| serde_json::from_value::<Vec<[f64; 2]>>(p.clone()).ok());
+                let mut given = given.unwrap_or_default();
+                given.sort_by(|a, b| a[0].total_cmp(&b[0]));
+                if given != curve.points() {
+                    return Err(format!(
+                        "\"{name}\"'s curve must be {{\"custom\": {{\"points\": [[x, y], ...]}}}}, each point within 0 to 1 \
+                         and at least {} across from the next",
+                        opal_core::curve::MIN_GAP
+                    ));
                 }
                 true
             }
+            Ok(_) => true,
             // A name not one of them, or a curve not right: said so.
             Err(why) if value.is_object() => return Err(format!("\"{name}\" is not a falloff's curve: {why}")),
             Err(_) => false,
@@ -4386,6 +4395,14 @@ mod tests {
         let beyond = json!({ "custom": { "points": [[0, 0], [1, 1.5]] } });
         let why = now(&mut st, "feather_selection", json!({ "width": 4, "falloff": beyond })).unwrap_err();
         assert!(why.contains("within 0 to 1"), "{why}");
+        // Two points at one x, a hard edge as one would write it, would lose the second; a
+        // curve given as an array would go unchecked: both refused.
+        let step = json!({ "custom": { "points": [[0, 0], [0.5, 0], [0.5, 1], [1, 1]] } });
+        let why = now(&mut st, "feather_selection", json!({ "width": 4, "falloff": step })).unwrap_err();
+        assert!(why.contains("at least 0.001 across"), "{why}");
+        let array = json!({ "custom": [[[0, 0], [1, 1.5]]] });
+        let why = now(&mut st, "feather_selection", json!({ "width": 4, "falloff": array })).unwrap_err();
+        assert!(why.contains("must be {\"custom\": {\"points\""), "{why}");
         let why = now(&mut st, "feather_selection", json!({ "width": 4, "falloff": "steep" })).unwrap_err();
         assert!(why.contains("\"gaussian\" or \"linear\""), "{why}");
     }

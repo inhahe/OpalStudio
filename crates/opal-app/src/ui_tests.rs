@@ -3668,6 +3668,42 @@ fn a_feather_s_falloff_is_a_curve_drawn_in_its_dialog() {
     );
 }
 
+/// A curve editor given the most points its curve may have adds none past them: a drag on
+/// empty space then adds nothing (the Feather dialog's may have no more than a file or a call
+/// may give a falloff).
+#[test]
+fn a_curve_editor_adds_no_point_past_the_most_it_may_have() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::by;
+    use opal_core::curve::Curve;
+    let mut h = egui_kittest::Harness::new_ui_state(
+        |ui, curve: &mut Curve| {
+            let opts = crate::curve_editor::Options {
+                most_points: Some(3),
+                ..crate::curve_editor::Options::large("most", "Test curve")
+            };
+            crate::curve_editor::curve_editor(ui, curve, &opts);
+        },
+        Curve::identity(),
+    );
+    // (The app's fonts: a point's tooltip has an arrow.)
+    crate::theme::install_fonts(&h.ctx);
+    h.run();
+    let editor = h.get(by().label("Test curve").role(Role::Canvas)).rect().shrink(4.0);
+    let at = |x: f32, y: f32| egui::pos2(editor.left() + x * editor.width(), editor.bottom() - y * editor.height());
+    for (x, y) in [(0.3, 0.6), (0.7, 0.2)] {
+        h.drag_at(at(x, y));
+        h.run();
+        for dy in [0.02, 0.05] {
+            h.hover_at(at(x, y + dy));
+            h.run();
+        }
+        h.drop_at(at(x, y + 0.05));
+        h.run();
+    }
+    assert_eq!(h.state().points().len(), 3, "{:?}", h.state().points());
+}
+
 /// The toggle of the line saying what x and y measure, its stop for Tab, is read out as the
 /// line, and says whether it is open.
 #[test]

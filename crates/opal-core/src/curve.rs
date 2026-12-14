@@ -81,7 +81,9 @@ impl Curve {
             })
             .collect();
         pts.sort_by(|a, b| a[0].total_cmp(&b[0]));
-        pts.dedup_by(|b, a| b[0] - a[0] < MIN_GAP);
+        // (A little under the gap: a point dragged against its neighbor is MIN_GAP from it as
+        // rounded, which may be a hair less, and must not be lost when the curve is read again.)
+        pts.dedup_by(|b, a| b[0] - a[0] < MIN_GAP * 0.999);
         Curve { points: pts, interpolation, periodic }
     }
 
@@ -269,6 +271,19 @@ mod tests {
                 let x = f64::from(i) / 10.0;
                 assert!((c.eval(x) - x).abs() < 1e-12, "{interp:?} at {x}");
             }
+        }
+    }
+
+    #[test]
+    fn a_point_dragged_against_its_neighbor_is_kept_when_the_curve_is_read_again() {
+        // Wherever x + MIN_GAP rounds down (as just under 0.0156, or 0.5), the point dragged
+        // against the one at x lands a hair less than MIN_GAP from it.
+        for x in [0.0078125, 0.015_624_9, 0.124_999_9, 0.499_999_3, 0.3] {
+            let mut c = Curve::new(&[[0.0, 0.0], [x, 0.2], [x + 0.2, 0.9], [1.0, 1.0]], Interpolation::Linear, false);
+            c.move_point(2, 0.0, 1.0);
+            assert_eq!(c.points().len(), 4);
+            let read = Curve::new(c.points(), c.interpolation, false);
+            assert_eq!(read, c, "a point was lost after {x}");
         }
     }
 

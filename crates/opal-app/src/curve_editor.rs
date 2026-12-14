@@ -20,13 +20,15 @@ pub struct Options<'a> {
     pub x_gradient: Option<&'a dyn Fn(f64) -> Color32>,
     /// Whether to offer the interpolation choice below the graph.
     pub show_interpolation: bool,
+    /// The most points the curve may be given (a drag on empty space adds none past them).
+    pub most_points: Option<usize>,
 }
 
 impl<'a> Options<'a> {
     /// A compact editor, as in a settings row, of the curve read out as `label`.
     pub fn small(id_salt: &'a str, label: &'a str) -> Options<'a> {
         let size = egui::vec2(180.0, 120.0);
-        Options { id_salt, label, size, histogram: None, x_gradient: None, show_interpolation: true }
+        Options { id_salt, label, size, histogram: None, x_gradient: None, show_interpolation: true, most_points: None }
     }
 
     /// A roomy editor, as in a dialog, of the curve read out as `label`.
@@ -68,14 +70,16 @@ pub fn curve_editor(ui: &mut egui::Ui, curve: &mut Curve, opts: &Options<'_>) ->
         if response.drag_started()
             && let Some(pos) = response.interact_pointer_pos()
         {
-            dragging = Some(match nearest(pos, curve) {
-                Some(i) => i,
+            let full = opts.most_points.is_some_and(|most| curve.points().len() >= most);
+            dragging = match nearest(pos, curve) {
+                Some(i) => Some(i),
+                None if full => None,
                 None => {
                     let [x, y] = to_curve(pos);
                     changed = true;
-                    curve.insert(x, y)
+                    Some(curve.insert(x, y))
                 }
-            });
+            };
         }
         if response.dragged()
             && let (Some(i), Some(pos)) = (dragging, response.interact_pointer_pos())
@@ -168,7 +172,12 @@ pub fn curve_editor(ui: &mut egui::Ui, curve: &mut Curve, opts: &Options<'_>) ->
         let shown = hovered.or(dragging).and_then(|i| curve.points().get(i).copied());
         let response = match shown {
             Some([x, y]) => response.on_hover_text(format!("{x:.3} → {y:.3}")),
-            None => response.on_hover_text("Drag to add or move a point; right-click a point to remove it."),
+            None => match opts.most_points {
+                Some(most) if curve.points().len() >= most => response.on_hover_text(format!(
+                    "It has the {most} points it may have: drag one to move it; right-click one to remove it."
+                )),
+                _ => response.on_hover_text("Drag to add or move a point; right-click a point to remove it."),
+            },
         };
 
         if opts.show_interpolation {
@@ -188,8 +197,13 @@ pub fn curve_editor(ui: &mut egui::Ui, curve: &mut Curve, opts: &Options<'_>) ->
                         }
                     }
                 });
-            let named = format!("{}: how its points are joined", opts.label);
-            menu.response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, &named));
+            menu.response.widget_info(|| {
+                egui::WidgetInfo::labeled(
+                    egui::Role::ComboBox,
+                    true,
+                    format!("{}: how its points are joined", opts.label),
+                )
+            });
         }
         response
     });

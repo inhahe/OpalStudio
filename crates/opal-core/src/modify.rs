@@ -112,21 +112,15 @@ impl TryFrom<FalloffData> for Falloff {
 }
 
 impl Falloff {
-    /// The falloffs that have names, and their names: as the recipe and scripts name them.
-    pub const ALL: [Falloff; 2] = [Falloff::Gaussian, Falloff::Linear];
+    /// The names of the falloffs that have one, as the recipe and scripts name them.
     pub const NAMES: [&'static str; 2] = ["gaussian", "linear"];
-
-    /// The one named `name` (see [`NAMES`](Self::NAMES)).
-    pub fn named(name: &str) -> Option<Falloff> {
-        Falloff::NAMES.iter().position(|n| *n == name).map(|i| Falloff::ALL[i].clone())
-    }
 
     /// A curve of this falloff's shape: itself, if it is one; else through points along it,
     /// to start a curve of the user's own from.
     pub fn curve(&self) -> Curve {
         match self {
             Falloff::Custom(c) => c.clone(),
-            Falloff::Linear => Curve::new(&[[0.0, 0.0], [1.0, 1.0]], Interpolation::Smooth, false),
+            Falloff::Linear => Curve::identity(),
             Falloff::Gaussian => {
                 let points = [0.0, 0.2, 0.4, 0.6, 0.8, 1.0].map(|u| [u, gaussian(u)]);
                 Curve::new(&points, Interpolation::Smooth, false)
@@ -159,7 +153,7 @@ impl Prepared {
         match self {
             Prepared::Linear => u,
             Prepared::Gaussian => gaussian(u),
-            Prepared::Curve(s) => s.eval(u).clamp(0.0, 1.0),
+            Prepared::Curve(s) => s.eval(u),
         }
     }
 }
@@ -696,7 +690,7 @@ mod tests {
         let out = m.feathered(20.0, Side::Centered, &Falloff::Custom(half_out));
         assert!(near_half(out.level_at(5000, -5000)), "{}", out.level_at(5000, -5000));
         // Each named falloff starts a curve of its own shape.
-        for f in Falloff::ALL {
+        for f in [Falloff::Gaussian, Falloff::Linear] {
             let c = f.curve();
             for u in [0.0, 0.1, 0.3, 0.5, 0.7, 0.9, 1.0] {
                 assert!((c.eval(u) - f.prepared().at(u)).abs() < 0.03, "{f:?} at {u}: {}", c.eval(u));
@@ -729,19 +723,21 @@ mod tests {
 
     #[test]
     fn the_modifiers_ways_are_named_as_the_recipe_names_them() {
-        fn check<T: serde::Serialize + PartialEq + std::fmt::Debug + Clone>(
+        fn check<T: serde::Serialize + PartialEq + std::fmt::Debug + Copy>(
             all: &[T],
             names: &[&str],
             named: fn(&str) -> Option<T>,
         ) {
             for (v, n) in all.iter().zip(names) {
                 assert_eq!(serde_json::to_value(v).unwrap(), serde_json::json!(n));
-                assert_eq!(named(n), Some(v.clone()));
+                assert_eq!(named(n), Some(*v));
             }
         }
         check(&Reach::ALL, &Reach::NAMES, Reach::named);
         check(&Side::ALL, &Side::NAMES, Side::named);
-        check(&Falloff::ALL, &Falloff::NAMES, Falloff::named);
+        for (f, n) in [Falloff::Gaussian, Falloff::Linear].iter().zip(Falloff::NAMES) {
+            assert_eq!(serde_json::to_value(f).unwrap(), serde_json::json!(n));
+        }
     }
 
     #[test]

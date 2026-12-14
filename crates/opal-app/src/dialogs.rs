@@ -920,11 +920,13 @@ fn modifier_fields(
             });
             if let Falloff::Custom(curve) = falloff {
                 ui.add_space(4.0);
-                crate::curve_editor::curve_editor(
-                    ui,
-                    curve,
-                    &crate::curve_editor::Options::large("feather-curve", FALLOFF_CURVE),
-                );
+                // (No more points than a file or a call may give it.)
+                let most_points = Some(opal_core::modify::MOST_FALLOFF_POINTS);
+                let opts = crate::curve_editor::Options {
+                    most_points,
+                    ..crate::curve_editor::Options::large("feather-curve", FALLOFF_CURVE)
+                };
+                crate::curve_editor::curve_editor(ui, curve, &opts);
                 ui.label(
                     RichText::new(
                         "Across the falloff, from its outer edge (left) to its inner edge (right): how selected \

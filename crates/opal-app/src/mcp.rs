@@ -281,7 +281,12 @@ fn made_tools() -> Value {
                                     "minItems": 1,
                                     "maxItems": opal_core::modify::MOST_FALLOFF_POINTS,
                                 },
-                                "interpolation": { "type": "string", "enum": ["linear", "smooth", "spline"] },
+                                // (The selection query tells it capitalized.)
+                                "interpolation": {
+                                    "type": "string",
+                                    "enum": ["linear", "smooth", "spline", "Linear", "Smooth", "Spline"],
+                                },
+                                "periodic": { "const": false },
                             },
                             "required": ["points"],
                         });

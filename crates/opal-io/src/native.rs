@@ -1,4 +1,5 @@
-//! The native `.opal` format, version 1.
+//! The native `.opal` format, version 6 (see [`FORMAT_VERSION`]: each file is written as the
+//! lowest version what it holds needs).
 //!
 //! A zip archive holding:
 //!
@@ -23,6 +24,9 @@
 //! - `samplers` in `document.json`: the color samplers pinned on the image, each the pixel
 //!   it samples (document coordinates) and how it shows its colour (the application's
 //!   identifier). A file holding any is version 5.
+//! - A saved selection's feather step whose falloff is a curve of the user's own, written
+//!   `{"custom": {"points", "interpolation", "periodic"}}` (`Falloff::Custom`): a file holding
+//!   one is version 6, which the versions before refuse rather than misread.
 //!
 //! Version 0 had only pixel objects, called `raster`, without offsets, and a canvas
 //! without a position; it is still read.

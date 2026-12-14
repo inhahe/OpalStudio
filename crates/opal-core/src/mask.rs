@@ -4,8 +4,9 @@
 //! It is kept in tiles on the images' pixel grid ([`TILE_SIZE`]), so that a selection across a
 //! huge canvas costs its edges, not its area:
 //!
-//! - tiles of the mask's level *outside* (0, or 1 once inverted, so that a mask can select the
-//!   whole plane but for a hole) are not kept;
+//! - tiles of the mask's level *outside* (0 most often; 1 once inverted, so that a mask can
+//!   select the whole plane but for a hole; any level a feather's custom falloff gives its
+//!   outer end) are not kept;
 //! - tiles side by side all of one level are kept as one run along their row of tiles (within
 //!   a rectangle's edges, one run a row);
 //! - a tile whose levels change from column to column alone (or from row to row), as along a
