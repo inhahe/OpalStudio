@@ -72,7 +72,7 @@ of how the points are joined by the same.
 | GPU | wgpu. Free GPU memory is queried directly from the OS: DXGI `QueryVideoMemoryInfo` on Windows, `VK_EXT_memory_budget` on Vulkan (wgpu does not expose it). |
 | UI | egui, with egui_tiles for the dockable panel layout (egui_dock was planned, but it lags a version behind egui); restyled from egui's default look |
 | Windowing and input | winit. Its current release reports pen pressure on Windows only and without tilt or the eraser end, so Opal Studio handles Windows' `WM_POINTER` messages itself for those; macOS and Linux pen input come later. |
-| ML inference | ONNX Runtime, run locally |
+| ML inference | ONNX Runtime 1.28 through `ort`, run locally, linked into the program (DirectML on Windows): see *Models* |
 | Color management | lcms2 (ICC profiles) |
 | Text shaping and layout | **TBD** (a HarfBuzz-class shaper with bidi, line breaking and font fallback) |
 | Vector rendering | **TBD** (vello, tiny-skia, or our own) |
@@ -780,6 +780,44 @@ manager. Their terms bind whoever uses them, not only the project, so a model th
 commercial use stays the default for each task, and someone editing a client's photographs is
 never caught out. A preference (Preferences › AI models, *My use is non-commercial*) makes
 the better model the default wherever one is non-commercial.
+
+### Models
+
+The models, and what runs them, are the crate `opal-ai`, which knows nothing of images or
+documents: the app gives it pictures and takes back what a model found.
+
+- **The runtime** is ONNX Runtime 1.28 through `ort` 2.0.0-rc.13, linked into the program:
+  pyke's builds of it, downloaded as the crate is built (attested builds; see `ort`'s
+  *Prebuilt binaries*), which ask for a processor of x86-64-v3 (Intel's since 2013, any
+  Ryzen). On Windows its DirectML provider runs a model on the graphics card DirectML
+  prefers for speed (`PerformancePreference::HighPerformance`: on a computer with an
+  integrated GPU beside a card, the card, which DirectML's adapter 0 is not); `DirectML.dll`
+  goes beside the program (an import loaded only when first used, so the program starts
+  without it, and finds Windows' own copy, or runs the model on the processor). A model the
+  card cannot take runs on the processor, which is said (`runtime::load`). Measured in
+  December 2026, BiRefNet general (fp16, 1024²): 6 s on an RTX 4090 through DirectML, 8.5 s
+  on a Ryzen 9 9950X's sixteen cores; BiRefNet lite, 2.7 s and 4 s; loading one, 3 to 5 s,
+  so that a model loaded is kept loaded. (DirectML is slower than CUDA for models of this
+  kind; CUDA would ask the user to install NVIDIA's toolkit.)
+- **The catalog** (`catalog`): each model pinned to one file, its address at a fixed
+  commit, its size and its SHA-256, with what its license allows (its name, in a few words,
+  whether paid work may use it, where its text is) and where the model comes from. Each
+  task's default comes first. The exports are fp16 (half the download, faster on the card,
+  and the processor runs them as well).
+- **Fetching** (`fetch`): to the file's place with `.part` after its name, hashed as it
+  comes; stopped or cut off, what came is kept, and the next download asks for the rest
+  (`Range`), from the start again if the server gives the whole; put in place only once whole
+  and its hash right, a wrong size or hash throwing it away. With `ureq` and the operating
+  system's TLS (its certificates, and a proxy's that it trusts), as `OpalStudio/<version>`.
+- **The store** (`store`): the models folder, which the app chooses; a model is there once
+  its file is, and taking it away takes what a download of it left too.
+- **Select Subject** (`subject`): BiRefNet, given the picture (sRGB) scaled to 1024 × 1024
+  (a triangle filter), normalized by ImageNet's means and deviations; its one output is a
+  logit for each pixel, which the logistic function makes how likely the pixel is to be the
+  subject's. `Found::at` reads that between the pixels for any point of the picture.
+- **Tests** need no download: `tests/fixtures/subject-fixture.onnx` is a stand-in of 240
+  bytes with BiRefNet's input and output, which finds white (made by `make_fixture.py`, with
+  the onnx package); fetching is tested against a server on a local port.
 
 ### Extracting objects
 

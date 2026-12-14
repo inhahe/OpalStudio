@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/opal-color", "crates/opal-core", "crates/opal-io", "crates/opal-app"]
+members = ["crates/opal-color", "crates/opal-core", "crates/opal-io", "crates/opal-ai", "crates/opal-app"]
 
 [workspace.package]
 version = "0.32.2"
@@ -12,6 +12,7 @@ rust-version = "1.95"
 opal-color = { path = "crates/opal-color" }
 opal-core = { path = "crates/opal-core" }
 opal-io = { path = "crates/opal-io" }
+opal-ai = { path = "crates/opal-ai" }
 
 half = { version = "2.7", features = ["bytemuck"] }
 rayon = "1.12"

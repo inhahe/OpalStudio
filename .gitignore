@@ -1,9 +1,11 @@
 # Rust build output
 /target/
 
-# ML model weights are downloaded at run time, never committed
+# ML model weights are downloaded at run time, never committed (but for the tests' tiny
+# stand-ins, made by their script beside them)
 /models/
 *.onnx
+!/crates/opal-ai/tests/fixtures/*.onnx
 /opal-studio*.exe
 /opal-studio*.com
 
