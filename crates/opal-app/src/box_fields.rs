@@ -76,10 +76,7 @@ impl Base {
     pub fn rect(&self, doc: &Document) -> Option<FRect> {
         match self {
             Base::Canvas => Some(doc.canvas.rect().to_f()),
-            Base::Selection => match doc.selection.as_ref()?.mask().extent() {
-                opal_core::mask::Extent::Within(r) => Some(r.to_f()),
-                opal_core::mask::Extent::Unbounded | opal_core::mask::Extent::Nothing => None,
-            },
+            Base::Selection => crate::arrange::selection_box(doc).ok(),
             Base::Layer(id) => doc.layer(*id)?.bounds(),
         }
     }
@@ -148,21 +145,30 @@ fn called(doc: &Document, base: Base) -> String {
     }
 }
 
+/// What the user did with a menu of what to count from or align with.
+struct Menu {
+    /// Its list is open (in a layer of its own).
+    open: bool,
+    /// Something was picked from it, even what it showed already (the canvas, shown in place
+    /// of what cannot be counted from or aligned with, picked as the user's own choice).
+    picked: bool,
+}
+
 /// A menu of what `doc` has to count from or align with ([`bases`]; the selection, if
-/// `selection`), the one chosen `base`, read out as `label`. Returns whether its list is
-/// open (in a layer of its own).
-fn base_menu(ui: &mut egui::Ui, base: &mut Base, doc: &Document, selection: bool, salt: &str, label: &str) -> bool {
+/// `selection`), the one chosen `base`, read out as `label`.
+fn base_menu(ui: &mut egui::Ui, base: &mut Base, doc: &Document, selection: bool, salt: &str, label: &str) -> Menu {
+    let mut picked = false;
     let menu = egui::ComboBox::from_id_salt(("box-base", salt))
         .selected_text(base_name(doc, *base))
         .width(110.0)
         .show_ui(ui, |ui| {
             // Listed only while the menu is open: a walk of every layer's bounds.
             for (b, name) in bases(doc, selection) {
-                ui.selectable_value(base, b, name);
+                picked |= ui.selectable_value(base, b, name).clicked();
             }
         });
     menu.response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, label));
-    menu.inner.is_some()
+    Menu { open: menu.inner.is_some(), picked }
 }
 
 /// How a box's numbers are measured, which its fields can change: in what unit, by which of
@@ -174,6 +180,11 @@ pub struct Measure {
     pub reference: usize,
     pub origin: Origin,
     pub align_to: Base,
+    /// Whether what the position counts from, and what the Align grid aligns with, were
+    /// picked from their menus: to be kept even when the same as shown (as the canvas is
+    /// shown in place of what cannot be used), while one only shown in place of another is
+    /// not the user's choice.
+    pub picked: [bool; 2],
 }
 
 /// How a box's fields behave.
@@ -194,6 +205,9 @@ pub struct Fields<'a> {
     /// The box's corners in the document, as it is (turned, or sheared, as it may be): what
     /// the Align grid puts in place.
     pub corners: [[f64; 2]; 4],
+    /// The box's own point `POINTS[i]` in the document, as it is, where its name says (as a
+    /// placement reads it back): what the Align grid enters its numbers from.
+    pub point_of: &'a dyn Fn(usize) -> [f64; 2],
     /// Whether the box round what is selected can be counted from and aligned with: not for
     /// the box round the selection's own shape, which would move what it is aligned with.
     pub selection: bool,
@@ -208,11 +222,11 @@ pub struct Entered {
 }
 
 /// Fields for the box `p` (its position that of its point `POINTS[m.reference]`, from
-/// `m.origin`), in `m.unit` at `ppi`, saying under the position what it measures, and after
-/// them a menu of the units and a grid that aligns the box with the canvas or a layer of
-/// `doc` (`m.align_to`: the image as it was before the box opened), as a two-column grid;
-/// then, opened to change them, a grid of the box's points and what the position counts
-/// from (a point of the canvas or of a layer). Returns whether the user changed a number
+/// `m.origin`), in `m.unit` at `ppi`, and a menu of the units, as a two-column grid; then a
+/// line saying what the position measures, which opened shows a grid of the box's points and
+/// what the position counts from (a point of the canvas, of the box round what is selected,
+/// or of a layer of `doc`: the image as it was before the box opened); then a grid that
+/// aligns the box with one of those (`m.align_to`). Returns whether the user changed a number
 /// (choosing another unit, point or origin changes none: the caller shows the box measured
 /// so, in the pass this asks egui for at once); what was entered in the fields for the
 /// position, size and angle goes into `entered` (aligning enters the x and y it gives, from
@@ -321,13 +335,15 @@ pub fn fields(
             reference_grid(ui, &mut m.reference, Some(BOX_POINT), how.salt);
             ui.end_row();
             ui.label(MEASURED_FROM).on_hover_text(
-                "The point x and y count from: one of the canvas, or of what a layer holds (its bounds). \
+                "The point x and y count from: one of the canvas, of the box round what is selected, or of what \
+                 a layer holds (its bounds). \
                  Choosing another moves nothing: x and y then count from it.",
             );
             // The menu beside its label, the grid of its points in a row of its own below (in
             // one row, the grid would stand taller than the label's row).
-            measure_menu_open =
+            let menu =
                 base_menu(ui, &mut m.origin.base, doc, how.selection, &format!("{}-from", how.salt), MEASURED_FROM);
+            (measure_menu_open, m.picked[0]) = (menu.open, m.picked[0] || menu.picked);
             ui.end_row();
             ui.label("");
             reference_grid(ui, &mut m.origin.point, Some(MEASURED_FROM), &format!("{}-from", how.salt));
@@ -343,9 +359,11 @@ pub fn fields(
         ui,
         |ui| {
             ui.label(ALIGN_TO).on_hover_text(
-                "Moves the box against the canvas, or against what a layer holds: click where on it the box is to go.",
+                "Moves the box against the canvas, the box round what is selected, or what a layer holds: click \
+                 where on it the box is to go.",
             );
-            base_menu(ui, &mut m.align_to, doc, how.selection, &format!("{}-align", how.salt), ALIGN_TO);
+            let menu = base_menu(ui, &mut m.align_to, doc, how.selection, &format!("{}-align", how.salt), ALIGN_TO);
+            m.picked[1] |= menu.picked;
             ui.end_row();
             ui.label("");
             let picked = align_grid(ui, &holds, &called(doc, m.align_to), how.salt);
@@ -358,7 +376,8 @@ pub fn fields(
             if let Some(i) = picked.clicked.filter(|&i| !holds[i]) {
                 let [dx, dy] = moves[i];
                 (p.x, p.y) = (before.x + dx, before.y + dy);
-                entered.extend(align_entries(p, m, counted, i, &onto));
+                let [ox, oy] = (how.point_of)(i);
+                entered.extend(align_entries(p, [ox + dx, oy + dy], m, i, &onto));
                 // The numbers above, and the box, were shown where it was: shown at once where it is.
                 ui.ctx().request_discard("a box aligned");
             }
@@ -395,12 +414,11 @@ struct Picked {
 /// A 3 × 3 grid of buttons, each putting a box at its point of `onto` (as a sentence names
 /// it: "the canvas"): drawn as a frame with a small box in that place, those whose placing
 /// holds already (`holds`) drawn chosen, and read out as "Align: Top left". Like the grids of
-/// points, it is one stop for Tab (the button the arrows were last at, else one whose
-/// placing holds, else the center's), and the arrow keys move the focus within it; Enter
-/// or Space presses the button with the focus.
+/// points, it is one stop for Tab (a button whose placing holds, else the center's), and the
+/// arrow keys move the focus within it; Enter or Space presses the button with the focus.
 fn align_grid(ui: &mut egui::Ui, holds: &[bool; 9], onto: &str, salt: &str) -> Picked {
     let at_id = egui::Id::unique(("box-align-at", salt));
-    let mut at = ui.data(|d| d.get_temp::<usize>(at_id)).unwrap_or_else(|| holds.iter().position(|&h| h).unwrap_or(4));
+    let at = ui.data(|d| d.get_temp::<usize>(at_id)).unwrap_or_else(|| holds.iter().position(|&h| h).unwrap_or(4));
     let (mut ids, mut focused) = ([egui::Id::NULL; 9], None);
     let mut picked = Picked { clicked: None, shown: None };
     egui::Grid::new(("box-align", salt)).spacing([2.0, 2.0]).show(ui, |ui| {
@@ -443,17 +461,21 @@ fn align_grid(ui: &mut egui::Ui, holds: &[bool; 9], onto: &str, salt: &str) -> P
                 }
                 if r.clicked() {
                     picked.clicked = Some(i);
-                    at = i;
                 }
             }
             ui.end_row();
         }
     });
-    if let Some(f) = focused {
-        picked.shown = picked.shown.or(Some(f));
-        at = arrows_in_grid(ui, &ids, f);
+    // Kept only while the grid has the focus: once it leaves, the stop is again the button
+    // whose placing holds, else the center's.
+    match focused {
+        Some(f) => {
+            picked.shown = picked.shown.or(Some(f));
+            let at = arrows_in_grid(ui, &ids, f);
+            ui.data_mut(|d| d.insert_temp(at_id, at));
+        }
+        None => ui.data_mut(|d| d.remove::<usize>(at_id)),
     }
-    ui.data_mut(|d| d.insert_temp(at_id, at));
     picked
 }
 
@@ -477,7 +499,7 @@ fn align_tip(i: usize, onto: &str, holds: bool) -> String {
 /// on whole pixels along each axis it is a whole number of pixels across, rounding to the
 /// nearest (ties toward the top left, as a paste is centered), so that a picture of odd size
 /// centered stays sharp, turned a quarter or flipped as well, and a selection's edges whole.
-fn aligning(corners: &[[f64; 2]; 4], i: usize, onto: &FRect) -> [f64; 2] {
+pub(crate) fn aligning(corners: &[[f64; 2]; 4], i: usize, onto: &FRect) -> [f64; 2] {
     let lo = [0, 1].map(|k| corners.iter().map(|c| c[k]).fold(f64::INFINITY, f64::min));
     let hi = [0, 1].map(|k| corners.iter().map(|c| c[k]).fold(f64::NEG_INFINITY, f64::max));
     let side = [hi[0] - lo[0], hi[1] - lo[1]];
@@ -489,23 +511,24 @@ fn aligning(corners: &[[f64; 2]; 4], i: usize, onto: &FRect) -> [f64; 2] {
     let upright = corners.iter().all(|c| (0..2).all(|k| near(c[k], lo[k]) || near(c[k], hi[k])));
     for k in 0..2 {
         if upright && (side[k] - side[k].round()).abs() < 1e-6 {
-            let start = lo[k] + by[k];
-            by[k] += (start - 0.5).ceil() - start;
+            // From the whole side, not the bounds' difference, whose rounding (a quarter turn,
+            // far from the origin) would tip a tie one way or the other from frame to frame.
+            let start = t[k] - [u, v][k] * side[k].round();
+            by[k] = (start - 0.5).ceil() - lo[k];
         }
     }
     by
 }
 
 /// What the Align grid's point `i` enters for the box `p` it has put there (its numbers, as
-/// `m` measures them from `counted`), against `onto` (what `m.align_to` is): its x and y
-/// from that point of what it aligned with, where the box's own point `i` is there (an
-/// upright box, on whole pixels: as near as a pixel), so that a placement can keep it aligned
-/// with that; else as the fields measure them.
-fn align_entries(p: &Params, m: &Measure, counted: [f64; 2], i: usize, onto: &FRect) -> [Entered; 2] {
+/// `m` measures them; `own`, its own point `i`, in the document), against `onto` (what
+/// `m.align_to` is): its x and y from that point of what it aligned with, where the box's own
+/// point is there (an upright box, on whole pixels: as near as a pixel), so that a placement
+/// can keep it aligned with that; else as the fields measure them.
+fn align_entries(p: &Params, own: [f64; 2], m: &Measure, i: usize, onto: &FRect) -> [Entered; 2] {
     let typed = |v: f64| if v.abs() < 1e-9 { "0".to_owned() } else { format!("{v}px") };
-    let own = EditBox::from_numbers(p, counted, point_at(m.reference)).numbers([0.0, 0.0], point_at(i));
     let t = point_on(onto, i);
-    let off = [own.x - t[0], own.y - t[1]];
+    let off = [own[0] - t[0], own[1] - t[1]];
     let [x, y] = if off.iter().all(|o| o.abs() < 1.0) {
         let at = Some((i, Origin { base: m.align_to, point: i }));
         [(typed(off[0]), at), (typed(off[1]), at)]
@@ -820,10 +843,11 @@ pub fn transform(ui: &mut egui::Ui, st: &mut AppState, id: DocId, salt: &str) {
     let Some(s) = d.transform.as_ref() else { return };
     let (canvas, ppi) = (d.doc().canvas.rect(), d.doc().resolution);
     // Counted from as it was before the box opened: a layer the box moves, from where it was.
-    let (origin, [cx, cy]) = counted(d, true);
+    let own_selection = s.moves_the_selection();
+    let (origin, [cx, cy]) = counted(d, !own_selection);
     let before = d.history.doc();
-    let align_to = aligned_with(d.align_to, before, true);
-    let mut m = Measure { unit, reference, origin, align_to };
+    let align_to = aligned_with(d.align_to, before, !own_selection);
+    let mut m = Measure { unit, reference, origin, align_to, picked: [false; 2] };
     let p = s.params_at(at);
     let mut q = Params { x: p.x - cx, y: p.y - cy, ..p };
     let how = Fields {
@@ -834,7 +858,11 @@ pub fn transform(ui: &mut egui::Ui, st: &mut AppState, id: DocId, salt: &str) {
         salt,
         doc: id,
         corners: s.corners(),
-        selection: true,
+        point_of: &|i| {
+            let q = s.params_at(point_at(i));
+            [q.x, q.y]
+        },
+        selection: !s.moves_the_selection(),
     };
     let mut entered = Vec::new();
     let typed = fields(ui, &mut q, &mut m, before, ppi, &how, &mut entered);
@@ -853,10 +881,10 @@ pub fn transform(ui: &mut egui::Ui, st: &mut AppState, id: DocId, salt: &str) {
         }
     }
     // Kept only when chosen: one shown in its stead (a layer gone) is not the user's choice.
-    if m.origin != origin {
+    if m.origin != origin || m.picked[0] {
         d.origin = m.origin;
     }
-    if m.align_to != align_to {
+    if m.align_to != align_to || m.picked[1] {
         d.align_to = m.align_to;
     }
     let before = d.history.doc();
@@ -918,7 +946,7 @@ fn placed_by(ui: &mut egui::Ui, placement: &opal_core::document::Placement, doc:
 
 /// `base`, if it can be aligned with in `doc` (its layer there and holding something;
 /// something selected, and `selection` allowing it); else the canvas.
-fn aligned_with(base: Base, doc: &Document, selection: bool) -> Base {
+pub(crate) fn aligned_with(base: Base, doc: &Document, selection: bool) -> Base {
     let allowed = selection || base != Base::Selection;
     if allowed && base.rect(doc).is_some() { base } else { Base::Canvas }
 }
@@ -1031,7 +1059,7 @@ pub fn crop(ui: &mut egui::Ui, st: &mut AppState, id: DocId, salt: &str) {
     let (origin, from) = counted(d, true);
     let doc = d.history.doc();
     let align_to = aligned_with(d.align_to, doc, true);
-    let mut m = Measure { unit, reference, origin, align_to };
+    let mut m = Measure { unit, reference, origin, align_to, picked: [false; 2] };
     let mut p = b.numbers(from, at);
     let how = Fields {
         keep: crate::crop::aspect(&settings, f64::from(c.width) / f64::from(c.height)),
@@ -1041,15 +1069,19 @@ pub fn crop(ui: &mut egui::Ui, st: &mut AppState, id: DocId, salt: &str) {
         salt,
         doc: id,
         corners: b.corners(),
+        point_of: &|i| {
+            let q = b.numbers([0.0, 0.0], point_at(i));
+            [q.x, q.y]
+        },
         selection: true,
     };
     if fields(ui, &mut p, &mut m, doc, ppi, &how, &mut Vec::new()) {
         d.hold_crop(EditBox::from_numbers(&p, from, at));
     }
-    if m.origin != origin {
+    if m.origin != origin || m.picked[0] {
         d.origin = m.origin;
     }
-    if m.align_to != align_to {
+    if m.align_to != align_to || m.picked[1] {
         d.align_to = m.align_to;
     }
     set_reference(st, m.reference);
@@ -1071,7 +1103,7 @@ pub fn selection(ui: &mut egui::Ui, st: &mut AppState, id: DocId, salt: &str) {
     let (origin, from) = counted(d, false);
     let doc = d.history.doc();
     let align_to = aligned_with(d.align_to, doc, false);
-    let mut m = Measure { unit, reference, origin, align_to };
+    let mut m = Measure { unit, reference, origin, align_to, picked: [false; 2] };
     let shown = EditBox::of_shape(&shape);
     let mut p = shown.numbers(from, at);
     let how = Fields {
@@ -1082,6 +1114,10 @@ pub fn selection(ui: &mut egui::Ui, st: &mut AppState, id: DocId, salt: &str) {
         salt,
         doc: id,
         corners: shown.corners(),
+        point_of: &|i| {
+            let q = shown.numbers([0.0, 0.0], point_at(i));
+            [q.x, q.y]
+        },
         selection: false,
     };
     if fields(ui, &mut p, &mut m, doc, ppi, &how, &mut Vec::new()) {
@@ -1089,10 +1125,10 @@ pub fn selection(ui: &mut egui::Ui, st: &mut AppState, id: DocId, salt: &str) {
         let before = d.pixel_selection().expect("one with a shape").before_last();
         crate::select_tool::reshape(d, &before, shape, combine, "Edit selection");
     }
-    if m.origin != origin {
+    if m.origin != origin || m.picked[0] {
         d.origin = m.origin;
     }
-    if m.align_to != align_to {
+    if m.align_to != align_to || m.picked[1] {
         d.align_to = m.align_to;
     }
     set_reference(st, m.reference);
@@ -1201,5 +1237,21 @@ mod tests {
         assert_eq!(aligning(&diamond, 0, &canvas), [-5.5, -7.5]);
         // A side not a whole number of pixels: exactly centered along it.
         assert_eq!(aligning(&upright(0.0, 0.0, 50.5, 41.0), 4, &canvas), [174.75, 129.0]);
+        // Against what is not on whole pixels (a layer's bounds, a transformed image's):
+        // centered to the nearest whole pixel.
+        let fractional = FRect { x0: 100.3, y0: 50.8, x1: 200.3, y1: 150.8 };
+        assert_eq!(aligning(&upright(0.0, 0.0, 51.0, 41.0), 4, &fractional), [125.0, 80.0]);
+        // Turned a quarter, its corners as a turn works them out (not quite whole, at this
+        // place enough to tip a tie worked out from their bounds' difference): its bounds land
+        // on whole pixels all the same, ties toward the top left.
+        let turn = opal_core::geom::Affine::rotate(std::f64::consts::FRAC_PI_2).about(1024.5, 27.5);
+        let far = upright(999.0, 7.0, 51.0, 41.0).map(|p| turn.apply(p));
+        let [dx, dy] = aligning(&far, 4, &canvas);
+        let lo = [0, 1].map(|k| far.iter().map(|c| c[k]).fold(f64::INFINITY, f64::min));
+        assert!(
+            (lo[0] + dx - 179.0).abs() < 1e-6 && (lo[1] + dy - 124.0).abs() < 1e-6,
+            "{:?}",
+            [lo[0] + dx, lo[1] + dy]
+        );
     }
 }

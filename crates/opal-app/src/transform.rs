@@ -230,6 +230,12 @@ impl Session {
         self.kind.label()
     }
 
+    /// Whether the box is the selection's own (Transform Selection): it neither aligns with
+    /// nor counts from the box round what is selected, which it moves.
+    pub fn moves_the_selection(&self) -> bool {
+        self.kind == Kind::Selection
+    }
+
     /// What the box has done since the session began: the map carrying where things were
     /// then to where they are now.
     pub fn delta(&self) -> Affine {

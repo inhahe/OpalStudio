@@ -49,6 +49,9 @@ pub enum To {
     Selection,
     /// The active layer, which stays where it is; distributing, as `Layers`.
     Key,
+    /// With the transform box open, what the box's own Align to says (the Move tool's setting
+    /// is not shown then). Not named by scripts.
+    Own,
 }
 
 impl To {
@@ -64,8 +67,12 @@ impl To {
             .map(|(t, _)| t)
     }
 
-    /// The Move tool's *Align to* setting.
+    /// What the user has chosen to align to: the Move tool's *Align to* setting; with the
+    /// transform box open, the box's own ([`To::Own`]).
     pub fn chosen(st: &AppState) -> To {
+        if st.active().is_some_and(|d| d.transform.is_some()) {
+            return To::Own;
+        }
         To::named(&st.tool_settings(crate::tools::ToolId::Move).choice("move.align_to")).unwrap_or(To::Layers)
     }
 }
@@ -184,9 +191,26 @@ fn distributed(spans: &[(f64, f64)], gaps: bool, across: Option<(f64, f64)>) -> 
 /// to.
 const NOTHING_SELECTED: &str = "Nothing is selected to align to: select an area first.";
 
-/// The box round what is selected on `d`, or why there is none to align to.
-fn selection_box(d: &DocState) -> Result<FRect, String> {
-    match d.pixel_selection().ok_or(NOTHING_SELECTED)?.mask().extent() {
+/// The box round what `doc` selects, or why there is none to align to. Worked out once for
+/// each selection (a selection is never changed in place), as walking its mask can take a
+/// while, and the boxes' fields and marks ask for it many times a frame.
+pub(crate) fn selection_box(doc: &opal_core::document::Document) -> Result<FRect, String> {
+    use opal_core::selection::Selection;
+    use std::sync::{Arc, Weak};
+    thread_local! {
+        /// The last selection walked (by a weak reference: it keeps no mask alive), and its extent.
+        static LAST: std::cell::RefCell<Option<(Weak<Selection>, Extent)>> = const { std::cell::RefCell::new(None) };
+    }
+    let selection = doc.selection.as_ref().ok_or(NOTHING_SELECTED)?;
+    let known = LAST.with_borrow(|last| {
+        last.as_ref().filter(|(w, _)| w.upgrade().is_some_and(|s| Arc::ptr_eq(&s, selection))).map(|(_, e)| *e)
+    });
+    let extent = known.unwrap_or_else(|| {
+        let e = selection.mask().extent();
+        LAST.with_borrow_mut(|last| *last = Some((Arc::downgrade(selection), e)));
+        e
+    });
+    match extent {
         Extent::Within(r) => Ok(r.to_f()),
         Extent::Unbounded => {
             Err("The selection reaches past every edge: there is no box round it to align to.".to_owned())
@@ -227,7 +251,8 @@ fn plan(d: &DocState, how: Arrange, to: To) -> Result<Vec<(LayerId, [i64; 2])>, 
                     .reduce(|a, b| a.union(&b))
                     .ok_or("The selected layers show nothing to align.")?,
                 To::Canvas => canvas,
-                To::Selection => selection_box(d)?,
+                To::Selection => selection_box(doc)?,
+                To::Own => unreachable!("only with the transform box open, which aligns the box"),
                 To::Key => {
                     let key = d.active_layer().filter(|&k| items.iter().any(|i| i.0 == k)).ok_or(
                         "The active layer, which the others line up to, must be one of those selected, and show something.",
@@ -247,9 +272,9 @@ fn plan(d: &DocState, how: Arrange, to: To) -> Result<Vec<(LayerId, [i64; 2])>, 
         }
         Arrange::Distribute(spread) => {
             let across = match to {
-                To::Layers | To::Key => None,
+                To::Layers | To::Key | To::Own => None,
                 To::Canvas => Some(span(&canvas, horizontal)),
-                To::Selection => Some(span(&selection_box(d)?, horizontal)),
+                To::Selection => Some(span(&selection_box(doc)?, horizontal)),
             };
             let least = if across.is_some() { 2 } else { 3 };
             if items.len() < least {
@@ -285,6 +310,9 @@ fn unavailable(d: &DocState, how: Arrange, to: To) -> Result<(), String> {
             Arrange::Distribute(_) => Err("Apply or cancel the box first.".to_owned()),
             Arrange::Align(_) => Ok(()),
         };
+    }
+    if to == To::Own {
+        return Err("There is no box open to align.".to_owned());
     }
     if d.selected_layers().is_empty() {
         return Err("Select the layers to arrange in the Layers panel first.".to_owned());
@@ -326,18 +354,39 @@ const ALREADY: &str = "Nothing moved: they are lined up so already.";
 
 impl AppState {
     /// Aligns or distributes, as `how` says, the selected layers of the active image to `to`,
-    /// as one history state; with the transform box open, aligns the box instead (to the
-    /// selection, or else the canvas), exactly, as it is drawn anew anyway. Refused as
-    /// [`refused`] says. When nothing would move, the status bar says so.
+    /// as one history state. With the transform box open, aligns the box instead, along the
+    /// one axis, as its own Align grid does (`box_fields::aligning`: by the bounds round it,
+    /// on whole pixels where they are whole), with what its own Align to says, or the canvas
+    /// or the selection if `to` names one (as a script's call may). Refused as [`refused`]
+    /// says. When nothing would move, the status bar says so.
     pub(crate) fn arrange(&mut self, how: Arrange, to: To) -> Result<(), String> {
+        use crate::box_fields::Base;
         let d = self.active_mut().ok_or("Open or create an image first.")?;
         unavailable(d, how, to)?;
         if let (Some(s), Arrange::Align(edge)) = (&d.transform, how) {
-            let target = if to == To::Selection { selection_box(d)? } else { d.doc().canvas.rect().to_f() };
-            let around = FRect::bounding(&s.frame.corners().map(|p| s.current.apply(p)));
+            // Positions and bounds as the box's fields have them: the image before it opened.
+            let before = d.history.doc();
+            let chosen = match to {
+                To::Canvas => Base::Canvas,
+                To::Selection => Base::Selection,
+                To::Own | To::Layers | To::Key => d.align_to,
+            };
+            let onto = crate::box_fields::aligned_with(chosen, before, !s.moves_the_selection());
+            if to == To::Selection && onto != Base::Selection {
+                return Err(NOTHING_SELECTED.to_owned());
+            }
+            let rect = onto.rect(before).expect("aligned_with gives one there");
+            // Its point of the Align grid: the left side's middle, say, for the left edges.
+            let i = match edge {
+                Edge::Left => 3,
+                Edge::HorizontalCenter | Edge::VerticalCenter => 4,
+                Edge::Right => 5,
+                Edge::Top => 1,
+                Edge::Bottom => 7,
+            };
+            let [dx, dy] = crate::box_fields::aligning(&s.corners(), i, &rect);
             let horizontal = how.horizontal();
-            let m = point_at(span(&target, horizontal), edge.fraction())
-                - point_at(span(&around, horizontal), edge.fraction());
+            let m = if horizontal { dx } else { dy };
             if m.abs() < 1e-9 {
                 self.notify(ALREADY);
             } else {
@@ -525,6 +574,36 @@ mod tests {
         st.arrange(Arrange::Align(Edge::Right), To::Layers).unwrap();
         assert_eq!(sides(&st).1, 400.0);
         assert!(refused(&st, Arrange::Distribute(Spread::HorizontalGaps), To::Canvas).unwrap_err().contains("box"));
+    }
+
+    /// With the box open, Align's commands go by the box's own Align to (what the user chose
+    /// goes to it), as its Align grid does: on whole pixels, a box of odd size centered.
+    #[test]
+    fn with_the_box_open_align_goes_by_the_box_s_own_align_to_on_whole_pixels() {
+        use crate::box_fields::Base;
+        // 41 × 21 at (10, 10), transformed; another layer, (150, 120)-(260, 260), not.
+        let (mut st, ids) = image_with(&[IRect::new(10, 10, 51, 31), IRect::new(150, 120, 260, 260)]);
+        let d = st.active_mut().unwrap();
+        d.select_only(ids[0]);
+        assert!(d.begin_transform(opal_core::resample::Sampling::default()));
+        assert_eq!(To::chosen(&st), To::Own, "the Move tool's Align to chosen with the box open");
+        let bounds = |st: &AppState| {
+            let s = st.active().unwrap().transform.as_ref().unwrap();
+            let c = s.corners();
+            let lo = [0, 1].map(|k| c.iter().map(|p| p[k]).fold(f64::MAX, f64::min));
+            let hi = [0, 1].map(|k| c.iter().map(|p| p[k]).fold(f64::MIN, f64::max));
+            [lo[0], lo[1], hi[0], hi[1]]
+        };
+        // Centered across the canvas: 179.5 rounded toward the left.
+        st.arrange(Arrange::Align(Edge::HorizontalCenter), To::Own).unwrap();
+        assert_eq!(bounds(&st)[0], 179.0, "not on whole pixels");
+        // Its own Align to the other layer: its top edge on that layer's.
+        st.active_mut().unwrap().align_to = Base::Layer(ids[1]);
+        st.arrange(Arrange::Align(Edge::Top), To::Own).unwrap();
+        assert_eq!(bounds(&st)[1], 120.0, "not by the box's own Align to");
+        // Named by a script, the canvas all the same.
+        st.arrange(Arrange::Align(Edge::Bottom), To::Canvas).unwrap();
+        assert_eq!(bounds(&st)[3], 300.0, "not to the canvas a script named");
     }
 
     #[test]

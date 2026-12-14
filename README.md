@@ -85,12 +85,13 @@ cargo test --workspace                     # all tests, interface tests included
   the canvas and other layers; Enter places it. A pasted image keeps its own pixels, so it
   can be resized again later without losing quality. The numbers button by the box (and
   the tool settings) gives its exact position, size and angle, in any unit. *Align to*
-  moves the box with one click: into a corner of the canvas (or of another layer), against
-  a side, or centered; the outline of where it would go shows as you point at a button.
+  moves the box with one click: into a corner of the canvas (or of the selection, or of
+  another layer), against a side, or centered, by the box round it however it is turned;
+  the outline of where it would go shows as you point at a button.
   The position is that of the box's top-left corner from the canvas's, as the line after
   the numbers says ("x, y: box's top left, from canvas's top left"); opened, it makes it
   any of nine points of the box (*Box point*)
-  from any of nine points of the canvas or of another layer (*Measured from*), marked on
+  from any of nine points of the canvas, the selection or another layer (*Measured from*), marked on
   the canvas while you use them. The numbers also fit the box inside, or make it fill, a
   rectangle you type, keeping its proportions. Place (File)
   puts an image file in the box the same way, at its print size (scaled by its resolution
@@ -110,8 +111,8 @@ cargo test --workspace                     # all tests, interface tests included
   (Ctrl+Shift+Alt+T) to copies, a press at a time, a row or a ring of them. Layer › Align (and the Move
   tool's settings) lines the selected layers up by their edges or centers, and spaces their
   centers or the gaps between them evenly: to each other, the canvas, the selection, or the
-  active layer (Align to); with the transform box open, it aligns the box (a paste, centered
-  on the canvas).
+  active layer (Align to); with the transform box open, it aligns the box instead, with what
+  the box's own *Align to* says.
 - **The image.** The Crop tool (drag across the image to choose what to keep, then Enter),
   with aspect ratios, guides and straightening, and its box's exact numbers by it as for
   the transform box; Crop to
