@@ -243,7 +243,7 @@ pub fn canvas_crop(
     let palette = st.palette;
     let sampling = crate::prefs::sampling(&st.prefs, "transform");
     let mut numbers = st.box_numbers;
-    let reference = crate::box_fields::reference(st);
+    let (reference, unit) = (crate::box_fields::reference(st), st.unit());
     let Some(d) = st.doc_mut(id) else { return };
     let c = d.doc().canvas;
     let (b, untouched) = d.crop_box();
@@ -343,7 +343,7 @@ pub fn canvas_crop(
     }
     crate::edit_box::draw_handles(&painter, &screen, palette.accent);
     let p = b.numbers([0.0, 0.0], crate::box_fields::point_at(reference));
-    crate::box_fields::mark(&painter, d, [p.x, p.y], palette.accent, true);
+    crate::box_fields::mark(&painter, d, [p.x, p.y], palette.accent, true, unit);
     if let Some(p) = response.hover_pos()
         && interactive
     {
@@ -406,9 +406,10 @@ pub fn canvas_crop(
         let panel = egui::Id::unique(("crop-numbers", id.0));
         // Beside the box and its toolbar, covering neither.
         let around = [corners.as_slice(), &[bar.response.rect.min, bar.response.rect.max]].concat();
-        crate::box_fields::panel_by(&ctx, panel, rect, &around, |ui| {
+        let asked = crate::box_fields::panel_by(&ctx, panel, rect, &around, "Crop box", |ui| {
             crate::box_fields::crop(ui, st, id, "crop-by-box");
         });
+        crate::box_fields::answer(st, asked);
     }
 }
 

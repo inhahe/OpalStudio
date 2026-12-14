@@ -95,8 +95,10 @@ cargo test --workspace                     # all tests, interface tests included
   the numbers says ("x, y: box's top left, from canvas's top left"); opened, it makes it
   any of nine points of the box (*Box point*)
   from any of nine points of the canvas, the selection or another layer (*Measured from*), marked on
-  the canvas while you use them. The numbers also fit the box inside, or make it fill, a
-  rectangle you type, keeping its proportions. Place (File)
+  the canvas while you use them, with the distances named. Choosing these never moves the
+  box: only what x and y measure changes. The **?** buttons open the help page *A box's
+  numbers*, and **×** closes the numbers, keeping the box as it is. The numbers also fit
+  the box inside, or make it fill, a rectangle you type, keeping its proportions. Place (File)
   puts an image file in the box the same way, at its print size (scaled by its resolution
   against the image's) unless a preference says pixel for pixel; a button on the box
   switches between the two. Open as Layers (File) brings in several image files at once,

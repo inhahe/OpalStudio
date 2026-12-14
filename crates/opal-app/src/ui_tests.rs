@@ -576,10 +576,11 @@ fn a_grid_of_points_is_one_tab_stop_and_the_arrows_move_in_it() {
     };
     let chosen = |h: &Harness<'static, OpalApp>| h.state().state().prefs.choice("transform.reference");
     open_measuring(&mut h, true);
-    let header = || on_side(by().label_contains(MEASURE_TITLE), true);
-    // From the header of how the position is measured, Tab reaches the point chosen, then the
-    // next menu.
-    h.get(header()).focus();
+    // From the help button on the line saying how the position is measured (the last of the
+    // help buttons by the box: the panel's own is atop it), Tab reaches the point chosen, then
+    // the next menu.
+    let help = || on_side(by().label(crate::box_fields::HELP_LABEL), true);
+    h.query_all(help()).last().unwrap().focus();
     h.run();
     h.key_press(egui::Key::Tab);
     h.run();
@@ -3464,6 +3465,44 @@ fn a_number_typed_shows_the_box_it_will_make_and_says_enter_applies_it() {
     h.key_press(egui::Key::Enter);
     h.run();
     assert_eq!(selected(&h), Some(Extent::Within(IRect::new(100, 50, 160, 200))), "Enter did not apply it");
+}
+
+/// The numbers by a box say what they are, and have a help button (as has the line saying
+/// what x and y measure, which opened says that choosing its points moves nothing), and a
+/// close button that keeps the box as it is.
+#[test]
+fn the_numbers_by_a_box_have_help_and_a_close_that_keeps_the_box() {
+    use egui_kittest::kittest::by;
+    use opal_core::geom::IRect;
+    use opal_core::mask::Extent;
+    let _gpu = gpu_lock();
+    let mut h = harness();
+    image_of(&mut h, 400, 300);
+    let none = egui::Modifiers::NONE;
+    select_drag(&mut h, [100.0, 50.0], [160.0, 80.0], none, none);
+    h.state_mut().state_mut().box_numbers = true;
+    h.run();
+    assert!(h.query(by().label("Selection's box")).is_some(), "the numbers do not say whose they are");
+    // The help, from the panel's own button and from the line's.
+    let helps = || by().label(crate::box_fields::HELP_LABEL);
+    assert_eq!(h.query_all(helps()).count(), 2);
+    for which in [0, 1] {
+        h.state_mut().state_mut().help = None;
+        h.run();
+        h.query_all(helps()).nth(which).unwrap().click();
+        h.run();
+        assert_eq!(h.state().state().help, Some(crate::state::HelpTopic::BoxNumbers), "help button {which}");
+    }
+    h.state_mut().state_mut().help = None;
+    h.run();
+    // Opened, the line says that choosing points moves nothing.
+    open_measuring(&mut h, true);
+    assert!(h.query(by().label_contains("never moves it")).is_some(), "no word that choosing moves nothing");
+    // Closed, the box stays as it is.
+    h.get(by().label(crate::box_fields::CLOSE_LABEL)).click();
+    h.run();
+    assert!(!h.state().state().box_numbers, "the numbers did not close");
+    assert_eq!(selected(&h), Some(Extent::Within(IRect::new(100, 50, 160, 80))), "closing changed the selection");
 }
 
 #[test]

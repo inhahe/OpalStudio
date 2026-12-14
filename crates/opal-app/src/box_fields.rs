@@ -231,9 +231,10 @@ pub struct Entered {
 /// or of a layer of `doc`: the image as it was before the box opened); then a grid that
 /// aligns the box with one of those (`m.align_to`). Returns whether the user changed a number
 /// (choosing another unit, point or origin changes none: the caller shows the box measured
-/// so, in the pass this asks egui for at once); what was entered in the fields for the
-/// position, size and angle goes into `entered` (aligning enters the x and y it gives, from
-/// what it aligned with where it can: see [`align_entries`]).
+/// so, in the pass this asks egui for at once), and whether they asked for the help on it all;
+/// what was entered in the fields for the position, size and angle goes into `entered`
+/// (aligning enters the x and y it gives, from what it aligned with where it can: see
+/// [`align_entries`]).
 ///
 /// While the pointer is on a point of the Align grid, the canvas shows where it would put
 /// the box; while the pointer or the focus is on the position, or on how it is measured, it
@@ -246,8 +247,9 @@ pub fn fields(
     ppi: f64,
     how: &Fields,
     entered: &mut Vec<Entered>,
-) -> bool {
+) -> Done {
     let before = *p;
+    let mut help = false;
     // What is typed is worked out with positions from where `p`'s are (before another origin
     // is chosen), and the box as it is.
     let counted = m.origin.locate(doc).unwrap_or([0.0, 0.0]);
@@ -339,7 +341,37 @@ pub fn fields(
     // What the position measures, in words (a line of its own in the tool settings), opened to
     // choose otherwise.
     let says = format!("x, y: box's {point}, from {from}");
-    let section = egui::CollapsingHeader::new(says).id_salt(("box-measure", how.salt)).show(ui, |ui| {
+    // Its toggle, the line (which toggles it too), and a button to the help on it all.
+    let mut section = egui::collapsing_header::CollapsingState::load_with_default_open(
+        ui.ctx(),
+        ui.make_persistent_id(("box-measure", how.salt)),
+        false,
+    );
+    let header = ui.horizontal(|ui| {
+        section.show_toggle_button(ui, egui::collapsing_header::paint_default_icon);
+        // (Not a stop for Tab of its own: the toggle beside it is.)
+        let line = ui.add(egui::Label::new(says).sense(egui::Sense::CLICK)).on_hover_text(
+            "What x and y measure. Click to choose another point of the box, or another point to measure from \
+             (which moves nothing: x and y change to match).",
+        );
+        if line.clicked() {
+            section.toggle(ui);
+        }
+        help |= help_button(ui, "What x and y measure, and the rest of a box's numbers");
+    });
+    let body = section.show_body_indented(&header.response, ui, |ui| {
+        let weak = ui.visuals().weak_text_color();
+        ui.add(
+            egui::Label::new(
+                egui::RichText::new(
+                    "These choose what x and y measure, not where the box is: choosing them never moves it, and \
+                     x and y change to match. On the canvas, x and y run from the amber cross to the ring.",
+                )
+                .small()
+                .color(weak),
+            )
+            .wrap(),
+        );
         egui::Grid::new(("box-measure-grid", how.salt)).num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
             ui.label(BOX_POINT).on_hover_text(
                 "The point of the box that x and y give the place of; a size or angle typed scales and turns the \
@@ -363,11 +395,8 @@ pub fn fields(
             ui.end_row();
         });
     });
-    let header = section
-        .header_response
-        .on_hover_text("Click to measure x and y at another point of the box, or from another point.");
-    measuring.push(header.rect);
-    measuring.extend(section.body_response.map(|r| r.rect));
+    measuring.push(header.response.rect);
+    measuring.extend(body.map(|r| r.response.rect));
     egui::Grid::new(("box-align-to", how.salt)).num_columns(2).spacing([8.0, 6.0]).min_col_width(LABELS).show(
         ui,
         |ui| {
@@ -412,8 +441,27 @@ pub fn fields(
     if measure_menu_open || measuring.into_iter().any(|r| engaged(ui, r)) {
         note_measuring(ui.ctx(), how.doc);
     }
-    *p != before
+    Done { typed: *p != before, help }
 }
+
+/// What the user did with a box's fields ([`fields`]).
+pub struct Done {
+    /// A number was changed.
+    pub typed: bool,
+    /// The help on a box's numbers was asked for.
+    pub help: bool,
+}
+
+/// A small button for the help on a box's numbers, saying `tip` on hover. Returns whether it
+/// was pressed.
+fn help_button(ui: &mut egui::Ui, tip: &str) -> bool {
+    let r = ui.add(egui::Button::new("?").small()).on_hover_text(tip);
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, HELP_LABEL));
+    r.clicked()
+}
+
+/// What the help buttons by a box's numbers are read out as.
+pub const HELP_LABEL: &str = "Help on a box's numbers";
 
 /// The corners (in the document) of the box `p` (its numbers, of its point `at`, from
 /// `counted`) as `typing` (a number of it, and what is typed for it) or `scale` (a scale typed,
@@ -675,6 +723,9 @@ struct Mark {
     from: [f64; 2],
     point: [f64; 2],
     accent: egui::Color32,
+    /// What x and y are told in on the lines between them, as the fields tell them.
+    unit: Unit,
+    ppi: f64,
 }
 
 impl Mark {
@@ -697,13 +748,14 @@ pub fn counted(d: &crate::doc::DocState, selection: bool) -> (Origin, [f64; 2]) 
 /// Queues, for [`paint_marks`], the box on document `d`'s canvas, painted by `painter` (whose
 /// clip is the canvas's area): `point` is the box's point its position gives (in the
 /// document), counted from what its fields count from (the selection's box too, if
-/// `selection`: see [`counted`]).
+/// `selection`: see [`counted`]), told in `unit`.
 pub fn mark(
     painter: &egui::Painter,
     d: &crate::doc::DocState,
     point: [f64; 2],
     accent: egui::Color32,
     selection: bool,
+    unit: Unit,
 ) {
     let (_, from) = counted(d, selection);
     let m = Mark {
@@ -715,6 +767,8 @@ pub fn mark(
         from,
         point,
         accent,
+        unit,
+        ppi: d.doc().resolution,
     };
     painter.ctx().data_mut(|data| data.get_temp_mut_or_default::<Vec<Mark>>(marks_id()).push(m));
 }
@@ -751,7 +805,12 @@ pub fn paint_marks(ctx: &egui::Context) {
         // Only what is in view is drawn: a box far off at a close zoom is millions of points away.
         let view = m.clip.expand(8.0);
         let line = Stroke::new(1.5, MEASURE_COLOR);
-        let legs = [("x", a, corner), ("y", corner, b)].map(|(name, p, q)| (name, clipped(p, q, view)));
+        // Each leg named with what it measures, as the fields tell it: a measure, not a
+        // change to come.
+        let told = |v: f64| crate::lengths::show(v, m.unit, m.ppi);
+        let names = [format!("x = {}", told(m.point[0] - m.from[0])), format!("y = {}", told(m.point[1] - m.from[1]))];
+        let [x_name, y_name] = names;
+        let legs = [(x_name, a, corner), (y_name, corner, b)].map(|(name, p, q)| (name, clipped(p, q, view)));
         for (_, leg) in &legs {
             for stroke in [halo(3.5), line] {
                 if let Some((from, to)) = *leg {
@@ -764,7 +823,7 @@ pub fn paint_marks(ctx: &egui::Context) {
         for (name, leg) in legs {
             if let Some((p, q)) = leg.filter(|(p, q)| p.distance(*q) > 24.0) {
                 let mid = p.lerp(q, 0.5);
-                let label = painter.layout_no_wrap(name.to_owned(), FontId::proportional(13.0), Color32::BLACK);
+                let label = painter.layout_no_wrap(name, FontId::proportional(13.0), Color32::BLACK);
                 let at = Align2::CENTER_CENTER.anchor_size(mid + egui::vec2(9.0, -9.0), label.size());
                 painter.rect_filled(at.expand(2.0), 3.0, MEASURE_COLOR);
                 painter.galley(at.min, label, Color32::BLACK);
@@ -947,8 +1006,8 @@ pub fn transform(ui: &mut egui::Ui, st: &mut AppState, id: DocId, salt: &str) {
         places: true,
     };
     let mut entered = Vec::new();
-    let typed = fields(ui, &mut q, &mut m, before, ppi, &how, &mut entered);
-    if typed {
+    let done = fields(ui, &mut q, &mut m, before, ppi, &how, &mut entered);
+    if done.typed {
         let moved = s.edited(&p, &Params { x: q.x + cx, y: q.y + cy, ..q }, at);
         d.set_box(moved, None);
     }
@@ -996,6 +1055,9 @@ pub fn transform(ui: &mut egui::Ui, st: &mut AppState, id: DocId, salt: &str) {
     set_reference(st, m.reference);
     if m.unit != st.unit() {
         st.set_unit(m.unit);
+    }
+    if done.help {
+        st.help = Some(crate::state::HelpTopic::BoxNumbers);
     }
 }
 
@@ -1166,7 +1228,8 @@ pub fn crop(ui: &mut egui::Ui, st: &mut AppState, id: DocId, salt: &str) {
         selection: true,
         places: false,
     };
-    if fields(ui, &mut p, &mut m, doc, ppi, &how, &mut Vec::new()) {
+    let done = fields(ui, &mut p, &mut m, doc, ppi, &how, &mut Vec::new());
+    if done.typed {
         d.hold_crop(EditBox::from_numbers(&p, from, at));
     }
     if m.origin != origin || m.picked[0] {
@@ -1178,6 +1241,9 @@ pub fn crop(ui: &mut egui::Ui, st: &mut AppState, id: DocId, salt: &str) {
     set_reference(st, m.reference);
     if m.unit != st.unit() {
         st.set_unit(m.unit);
+    }
+    if done.help {
+        st.help = Some(crate::state::HelpTopic::BoxNumbers);
     }
 }
 
@@ -1212,7 +1278,8 @@ pub fn selection(ui: &mut egui::Ui, st: &mut AppState, id: DocId, salt: &str) {
         selection: false,
         places: false,
     };
-    if fields(ui, &mut p, &mut m, doc, ppi, &how, &mut Vec::new()) {
+    let done = fields(ui, &mut p, &mut m, doc, ppi, &how, &mut Vec::new());
+    if done.typed {
         let shape = EditBox::from_numbers(&p, from, at).shape(&shape);
         let before = d.pixel_selection().expect("one with a shape").before_last();
         crate::select_tool::reshape(d, &before, shape, combine, "Edit selection");
@@ -1227,13 +1294,16 @@ pub fn selection(ui: &mut egui::Ui, st: &mut AppState, id: DocId, salt: &str) {
     if m.unit != st.unit() {
         st.set_unit(m.unit);
     }
+    if done.help {
+        st.help = Some(crate::state::HelpTopic::BoxNumbers);
+    }
 }
 
 /// The numbers button by a box, which opens and closes its fields beside it (`open`, as
 /// [`AppState::box_numbers`] holds it).
 pub fn toggle(ui: &mut egui::Ui, open: &mut bool) {
     let tip = if *open {
-        "Hide the exact position, size and angle"
+        "Hide the numbers. The box stays as it is."
     } else {
         "Type the box's exact position, size and angle, in any unit"
     };
@@ -1243,16 +1313,27 @@ pub fn toggle(ui: &mut egui::Ui, open: &mut bool) {
     }
 }
 
+/// What was asked of the panel of a box's numbers ([`panel_by`]).
+pub struct PanelAsked {
+    /// To close it, the box kept as it is.
+    pub close: bool,
+    /// For the help on a box's numbers.
+    pub help: bool,
+}
+
 /// Shows `show` in a panel beside what lies within `corners` on screen (a box, and its
 /// toolbar), inside `view`: to its right if there is room, else to its left, else (a box
-/// filling the view) in the view's top-right corner; never out of the view.
+/// filling the view) in the view's top-right corner; never out of the view. Atop it, `title`
+/// (what the box is), and buttons for the help and to close it, which say that the box is
+/// kept as it is (as the numbers button under the box, which opened it, closes it too).
 pub fn panel_by(
     ctx: &egui::Context,
     id: egui::Id,
     view: egui::Rect,
     corners: &[egui::Pos2],
+    title: &str,
     show: impl FnOnce(&mut egui::Ui),
-) {
+) -> PanelAsked {
     // About how wide the fields are, to choose a side before they are laid out.
     const WIDE: f32 = 290.0;
     const GAP: f32 = 16.0;
@@ -1265,9 +1346,38 @@ pub fn panel_by(
     } else {
         (egui::pos2(view.right() - 4.0, view.top() + 4.0), egui::Align2::RIGHT_TOP)
     };
+    let mut asked = PanelAsked { close: false, help: false };
     egui::Area::new(id).order(egui::Order::Foreground).fixed_pos(pos).pivot(pivot).constrain_to(view).show(ctx, |ui| {
-        egui::Frame::popup(ui.style()).show(ui, show);
+        egui::Frame::popup(ui.style()).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new(title).strong());
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let close = ui.add(egui::Button::new(crate::theme::icon(crate::icons::CLOSE, 14.0)).small());
+                    let close = close.on_hover_text("Close the numbers. The box stays as it is.");
+                    close.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, CLOSE_LABEL));
+                    asked.close = close.clicked();
+                    asked.help = help_button(ui, "What a box's numbers do, and how");
+                });
+            });
+            ui.separator();
+            show(ui);
+        });
     });
+    asked
+}
+
+/// What the button closing the numbers by a box is read out as.
+pub const CLOSE_LABEL: &str = "Close the numbers";
+
+/// Does what was asked of the panel of a box's numbers: closes it (the box kept), or opens
+/// the help on them.
+pub fn answer(st: &mut AppState, asked: PanelAsked) {
+    if asked.close {
+        st.box_numbers = false;
+    }
+    if asked.help {
+        st.help = Some(crate::state::HelpTopic::BoxNumbers);
+    }
 }
 
 #[cfg(test)]

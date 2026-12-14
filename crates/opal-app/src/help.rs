@@ -25,6 +25,34 @@ History panel, and you can go back to any step on any branch.
 • Every setting that affects a result can be changed. Basic settings are shown; the rest are \
 under Advanced. A changed setting is marked with a dot and can be reset.";
 
+const BOX_NUMBERS: &str = "\
+A box (a paste, a transform, the crop box, or the box round a selection) has exact numbers. \
+The numbers button under the box opens them beside it; the Tool settings panel shows them too.
+
+• Position (x, y) says where the box is: how far across and down its top-left corner lies \
+from the canvas's top-left corner, unless other points are chosen (see below).
+• Size is its width and height; Angle its turn, clockwise.
+• A number you type takes effect when you press Enter or Tab, or click elsewhere. Until then \
+the field says so, and the box as it will be is outlined on the canvas. Esc leaves the number \
+as it was. Fields take arithmetic and names too: canvas.width / 2, Logo.right + 5mm.
+• Units: what the numbers are in.
+• Align to: click one of the nine pictures to put the box there, in a corner, against a \
+side, or centered, on the canvas, the selection, or a layer. Pointing at one outlines where \
+the box would go. Aligned with a layer, a paste remembers it: Re-apply Placement puts it back \
+there after the layer has moved.
+• The line \"x, y: box's top left, from canvas's top left\" says what x and y measure. \
+Click it to choose otherwise:
+   – Box point: which point of the box x and y give the place of (and what a size or an \
+angle you type scales and turns the box about).
+   – Measured from: which point x and y count from: of the canvas, of the box round the \
+selection, or of what a layer holds.
+   Choosing these never moves the box. They change only what x and y measure, and the \
+numbers change to match. While you use them, the canvas shows it in amber: a cross at the \
+point measured from, a ring round the box's point, and between them the distances x \
+(across) and y (down).
+• To close the numbers and keep the box as it is, click × on them, or the numbers button \
+again.";
+
 /// Shows the help window if it is open.
 pub fn help_window(ctx: &egui::Context, st: &mut AppState) {
     let Some(mut topic) = st.help.clone() else { return };
@@ -43,6 +71,7 @@ pub fn help_window(ctx: &egui::Context, st: &mut AppState) {
                         ui.selectable_value(&mut topic, HelpTopic::Start, "Getting started");
                         ui.selectable_value(&mut topic, HelpTopic::Tools, "Tools");
                         ui.selectable_value(&mut topic, HelpTopic::Shortcuts, "Keyboard shortcuts");
+                        ui.selectable_value(&mut topic, HelpTopic::BoxNumbers, "A box's numbers");
                         for (ti, tab) in RIBBON.iter().enumerate() {
                             ui.add_space(4.0);
                             ui.label(RichText::new(tab.name).strong());
@@ -67,6 +96,10 @@ fn page(ui: &mut egui::Ui, st: &AppState, topic: &HelpTopic) {
         HelpTopic::Start => {
             ui.heading("Getting started");
             ui.label(START);
+        }
+        HelpTopic::BoxNumbers => {
+            ui.heading("A box's numbers");
+            ui.label(BOX_NUMBERS);
         }
         HelpTopic::Tools => {
             ui.heading("Tools");

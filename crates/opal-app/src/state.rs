@@ -113,6 +113,8 @@ pub enum HelpTopic {
     Group(usize, usize),
     Tools,
     Shortcuts,
+    /// A box's exact numbers: its position and size, what x and y measure, and Align.
+    BoxNumbers,
 }
 
 #[derive(Clone, Debug, Default)]

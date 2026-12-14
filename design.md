@@ -1489,7 +1489,18 @@ the selection itself (see *Transform Selection*).
   the Align grid. So the tool settings, which have half the right column in the starting
   layout, show a paste's numbers without scrolling (the crop box's come after the crop
   tool's own settings, and show so in a window maximized on a full-HD screen at 125%: the
-  line saying what the position measures goes after the numbers for that reason).
+  line saying what the position measures goes after the numbers for that reason). The
+  panel by the box has a header naming the box ("Paste", "Crop box", "Selection's box"),
+  a help button and a close button (×, "Close the numbers. The box stays as it is.":
+  testers took the numbers button pressed again to be the only way out, and feared it
+  would undo the box); the numbers button's own tooltip says the same while they are
+  open. The fields report what they were asked (`box_fields::Done`, `PanelAsked`) rather
+  than reach into the app's state, and the caller answers (`box_fields::answer`).
+- **Help:** the line saying what the position measures has a help button of its own, and
+  its opened body starts by saying that its choices move nothing, only what x and y
+  measure (testers chose a point, saw the box stay, and took the marks for where it should
+  have gone). Both open the help page *A box's numbers* (`HelpTopic::BoxNumbers`), which
+  says what every number, the grids and the marks do.
 - **Align:** a 3 × 3 grid of buttons, each drawn as a frame with a small box in its place,
   and a menu of what to align with (**Align to**: the canvas; the box round what is
   selected, but not for the selection's own box (the Select tool's, or Transform
@@ -1546,8 +1557,9 @@ the selection itself (see *Transform Selection*).
   fields), or on the line saying what it measures (opened or not), the canvas marks it,
   in a colour of its own so as not to be taken for the box or the selection: a cross at
   the point measured from, a ring round the box's point (round, not over, the handle
-  there), and between them a line along the image's x and then its y, each named, drawn
-  only where in view.
+  there), and between them a line along the image's x and then its y, each named with its
+  value in the fields' unit ("x = 200 px"), so the marks read as a measurement and not as
+  where the box ought to go; drawn only where in view.
 - **What the fields show on the canvas** is painted after the panels: the canvas is drawn
   before the tool settings, so it queues its box (`box_fields::mark`), and the app paints
   over it (`box_fields::paint_marks`) what the fields have said, in the same pass, they

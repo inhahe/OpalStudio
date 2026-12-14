@@ -336,7 +336,7 @@ pub fn draw_box(
     painter.add(egui::Shape::closed_line(corners.to_vec(), Stroke::new(1.0, accent.gamma_multiply(0.6))));
     crate::edit_box::draw_handles(&painter, &screen, accent);
     let p = edit_box.numbers([0.0, 0.0], crate::box_fields::point_at(crate::box_fields::reference(st)));
-    crate::box_fields::mark(&painter, d, [p.x, p.y], accent, false);
+    crate::box_fields::mark(&painter, d, [p.x, p.y], accent, false, st.unit());
     let dragging = match &d.drag {
         Some(Drag::Shape(s)) => Some(s.drag.part),
         _ => None,
@@ -358,9 +358,10 @@ pub fn draw_box(
     if numbers {
         let panel = egui::Id::unique(("select-numbers", id.0));
         let around = [corners.as_slice(), &[bar.response.rect.min, bar.response.rect.max]].concat();
-        crate::box_fields::panel_by(&ctx, panel, rect, &around, |ui| {
+        let asked = crate::box_fields::panel_by(&ctx, panel, rect, &around, "Selection's box", |ui| {
             crate::box_fields::selection(ui, st, id, "select-by-box");
         });
+        crate::box_fields::answer(st, asked);
     }
 }
 

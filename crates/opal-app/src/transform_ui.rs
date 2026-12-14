@@ -87,7 +87,7 @@ pub fn canvas_box(ui: &mut egui::Ui, st: &mut AppState, id: DocId, response: &Re
     let rotate_step = st.prefs.f64("transform.rotate_step").to_radians();
     let draft = st.prefs.bool("transform.draft");
     let palette = st.palette;
-    let reference = crate::box_fields::reference(st);
+    let (reference, unit) = (crate::box_fields::reference(st), st.unit());
     let Some(d) = st.doc_mut(id) else { return };
     let Some(s) = d.transform.as_ref() else { return };
     let view = d.view;
@@ -179,7 +179,7 @@ pub fn canvas_box(ui: &mut egui::Ui, st: &mut AppState, id: DocId, response: &Re
     }
     painter.circle(screen.rotate, 5.0, Color32::WHITE, Stroke::new(1.0, accent));
     let p = s.params_at(crate::box_fields::point_at(reference));
-    crate::box_fields::mark(&painter, d, [p.x, p.y], accent, !s.moves_the_selection());
+    crate::box_fields::mark(&painter, d, [p.x, p.y], accent, !s.moves_the_selection(), unit);
 
     // What the pointer would do.
     if let Some(p) = response.hover_pos()
@@ -225,7 +225,7 @@ enum Action {
 fn toolbar(ctx: &egui::Context, st: &mut AppState, id: DocId, rect: Rect, screen: &OnScreen) {
     let Some(d) = st.doc(id) else { return };
     let Some(s) = d.transform.as_ref() else { return };
-    let paste = s.paste.clone();
+    let (paste, title) = (s.paste.clone(), s.label());
     let aspect = st.prefs.bool("transform.aspect_locked");
     let snapping = st.prefs.bool("transform.snapping");
     // As wide as it was drawn last (its buttons vary).
@@ -313,9 +313,10 @@ fn toolbar(ctx: &egui::Context, st: &mut AppState, id: DocId, rect: Rect, screen
         // Beside the box, its rotating handle and its toolbar, covering none.
         let around =
             [screen.corners.as_slice(), &[screen.rotate, bar.response.rect.min, bar.response.rect.max]].concat();
-        crate::box_fields::panel_by(ctx, panel, rect, &around, |ui| {
+        let asked = crate::box_fields::panel_by(ctx, panel, rect, &around, title, |ui| {
             crate::box_fields::transform(ui, st, id, "transform-by-box");
         });
+        crate::box_fields::answer(st, asked);
     }
     let Some(action) = action else { return };
     match action {
