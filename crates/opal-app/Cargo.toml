@@ -58,3 +58,4 @@ windows = { version = "0.62", features = [
 [dev-dependencies]
 egui_kittest = { version = "0.37", features = ["wgpu", "eframe"] }
 image = { workspace = true }
+tempfile = "3.27"

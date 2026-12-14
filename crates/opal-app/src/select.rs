@@ -1685,14 +1685,8 @@ mod tests {
         assert_eq!(st.doc(first).unwrap().pending_label(), Some("Grow selection"));
         // Saved meanwhile (the quit confirmation's Save all), the preview, which changes nothing
         // saved, stays a preview. (The file goes however the test ends.)
-        struct Gone(std::path::PathBuf);
-        impl Drop for Gone {
-            fn drop(&mut self) {
-                let _ = std::fs::remove_file(&self.0);
-            }
-        }
-        let path = std::env::temp_dir().join(format!("opal-modify-{}.opal", std::process::id()));
-        let _gone = Gone(path.clone());
+        let dir = tempfile::Builder::new().prefix("opal-modify-").tempdir().unwrap();
+        let path = dir.path().join("modified.opal");
         st.save_to(first, path.clone(), crate::writer::Then::Nothing, &ctx);
         assert_eq!(st.doc(first).unwrap().pending_label(), Some("Grow selection"), "the save committed it");
         st.end_modifying(false);

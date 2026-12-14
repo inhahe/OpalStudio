@@ -4717,8 +4717,7 @@ mod tests {
         now(&mut st, "new", json!({ "width": 30, "height": 20 })).unwrap();
         let (a, b) = (st.docs[0].id, st.docs[1].id);
         st.show_doc(a);
-        let dir = Scratch::new("place-back");
-        let missing = dir.file("missing.png");
+        let missing = missing_file();
         let placed = call(&mut st, "place", json!({ "document": b.0, "path": missing }));
         assert!(placed.is_err(), "{placed:?}");
         assert_eq!(st.active_doc, Some(a), "left on the image the call named");
@@ -4727,8 +4726,8 @@ mod tests {
     #[test]
     fn files_open_as_layers_of_the_image_or_of_a_new_one() {
         let mut st = AppState::new();
-        let dir = Scratch::new("layers");
-        let file = |name: &str| dir.file(name);
+        let dir = scratch();
+        let file = |name: &str| dir.path().join(name);
         let (a, b, missing) =
             (png_at(file("layers-a.png"), 40, 20), png_at(file("layers-b.png"), 10, 10), file("layers-none.png"));
         let bounds = |st: &AppState, id: u64| st.active().unwrap().doc().layer(LayerId(id)).unwrap().bounds().unwrap();
@@ -4815,8 +4814,8 @@ mod tests {
             Ok::<(), String>(())
         })
         .unwrap();
-        let dir = Scratch::new("metadata-notes");
-        let out = dir.file("big.jpg");
+        let dir = scratch();
+        let out = dir.path().join("big.jpg");
         let answer = call(&mut st, "export", json!({ "path": out.display().to_string(), "metadata": "all" })).unwrap();
         assert!(answer["notes"].to_string().contains("EXIF was left out"), "{answer}");
         // A description given as it is, of XMP another program wrote in its own form: no state.
@@ -4836,8 +4835,8 @@ mod tests {
 
     #[test]
     fn a_photographs_metadata_is_kept_edited_saved_and_exported_as_chosen() {
-        let dir = Scratch::new("metadata");
-        let file = |name: &str| dir.file(name);
+        let dir = scratch();
+        let file = |name: &str| dir.path().join(name);
         // A photograph as a camera leaves it: taken at a place, by a camera with a serial
         // number; turned a quarter by its orientation.
         let photo = file("photo.jpg");
@@ -5311,7 +5310,7 @@ mod tests {
     #[test]
     fn a_file_handed_over_to_open_is_told_of_here_and_brings_the_window_up() {
         let mut st = AppState::new();
-        let missing = std::env::temp_dir().join("opal-api-no-such-file.png");
+        let missing = missing_file();
         let given = args(json!({ "path": missing.display().to_string() }));
         // A notification: no one hears its answer, so the user is told, as by a dialog.
         st.call_from(&[], false, "open", &given, &egui::Context::default());
@@ -5384,8 +5383,8 @@ mod tests {
         let mut st = AppState::new();
         let ctx = egui::Context::default();
         now(&mut st, "new", json!({ "width": 40, "height": 20 })).unwrap();
-        let scratch = Scratch::new("files");
-        let dir = scratch.0.as_path();
+        let folder = scratch();
+        let dir = folder.path();
         // A file of another kind, there already: saving "as" it adds .opal, as the dialog does.
         let photo = dir.join("photo.jpg");
         std::fs::write(&photo, b"not to be lost").unwrap();
@@ -5490,7 +5489,7 @@ mod tests {
     #[test]
     fn what_a_dialog_would_have_said_comes_back_with_the_call() {
         let mut st = AppState::new();
-        let missing = std::env::temp_dir().join("opal-no-such-file.png");
+        let missing = missing_file();
         let err = call(&mut st, "open", json!({ "path": missing.display().to_string() })).unwrap_err();
         assert!(err.contains("Could not open"), "{err}");
         assert!(st.messages.is_empty(), "the error was left to a dialog too");
@@ -5502,7 +5501,8 @@ mod tests {
         let mut st = AppState::new();
         let ctx = egui::Context::default();
         now(&mut st, "new", json!({ "width": 8, "height": 8 })).unwrap();
-        let path = std::env::temp_dir().join(format!("opal-api-{}.opal", std::process::id()));
+        let dir = scratch();
+        let path = dir.path().join("saved.opal");
         let Reply::Later(n) = st.call("save_as", &args(json!({ "path": path.display().to_string() })), &ctx) else {
             panic!("answered at once")
         };
@@ -5515,7 +5515,6 @@ mod tests {
             }
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        std::fs::remove_file(&path).ok();
         assert_eq!(answers.len(), 1);
         assert_eq!(answers[0].0, n);
         assert!(answers[0].1.is_ok(), "{:?}", answers[0].1);
@@ -5549,44 +5548,30 @@ mod tests {
         assert!(far.contains("100 yd, which is 360000 pixels at 100 pixels per inch"), "{far}");
     }
 
-    /// A folder of a test's own in the temporary folder, removed with what is in it when
-    /// dropped: when the test ends, failed too. No two tests share one (the process's id and
-    /// a count are in its name), so that one removing its own takes no other's files with it.
-    struct Scratch(std::path::PathBuf);
-
-    impl Scratch {
-        /// A new folder, named after `what`.
-        fn new(what: &str) -> Scratch {
-            static MADE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-            let n = MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let dir = std::env::temp_dir().join(format!("opal-api-{what}-{}-{n}", std::process::id()));
-            std::fs::create_dir_all(&dir).unwrap();
-            Scratch(dir)
-        }
-
-        /// Where a file called `name` in it is, or would be.
-        fn file(&self, name: &str) -> std::path::PathBuf {
-            self.0.join(name)
-        }
-
-        /// A `w × h` PNG of one color, written in it as `name`; its path.
-        fn png(&self, name: &str, w: u32, h: u32) -> String {
-            png_at(self.file(name), w, h).display().to_string()
-        }
-
-        /// A white JPEG `w × h` pixels at `ppi` pixels per inch across and down (none
-        /// recorded if `None`), written in it as `name`; its path.
-        fn jpeg(&self, name: &str, w: u32, h: u32, ppi: Option<[u16; 2]>) -> String {
-            let path = self.file(name);
-            crate::paste::testing::white_jpeg(&path, w, h, ppi);
-            path.display().to_string()
-        }
+    /// A folder of a test's own in the temporary folder (under a name no other has), removed
+    /// with its files when dropped: as the test ends, or unwinds. To be bound to a name for
+    /// the whole test (`let dir = scratch();`): a temporary is dropped at the end of its
+    /// statement, its files with it.
+    fn scratch() -> tempfile::TempDir {
+        tempfile::Builder::new().prefix("opal-api-").tempdir().unwrap()
     }
 
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            std::fs::remove_dir_all(&self.0).ok();
-        }
+    /// A file that is not there.
+    fn missing_file() -> std::path::PathBuf {
+        std::env::temp_dir().join("opal-api-no-such-file.png")
+    }
+
+    /// A `w × h` PNG of one color, written in `dir` as `name`; its path, as a call names it.
+    fn png_in(dir: &tempfile::TempDir, name: &str, w: u32, h: u32) -> String {
+        png_at(dir.path().join(name), w, h).display().to_string()
+    }
+
+    /// A white JPEG `w × h` pixels at `ppi` pixels per inch across and down (none recorded
+    /// if `None`), written in `dir` as `name`; its path, as a call names it.
+    fn jpeg_in(dir: &tempfile::TempDir, name: &str, w: u32, h: u32, ppi: Option<[u16; 2]>) -> String {
+        let path = dir.path().join(name);
+        crate::paste::testing::white_jpeg(&path, w, h, ppi);
+        path.display().to_string()
     }
 
     /// A `w × h` PNG of one color, written at `path`; the path.
@@ -5600,8 +5585,8 @@ mod tests {
         let _turn = crate::background::testing::turn();
         let mut st = AppState::new();
         now(&mut st, "new", json!({ "width": 200, "height": 100, "resolution": 100 })).unwrap();
-        let dir = Scratch::new("place");
-        let path = dir.png("strip.png", 40, 20);
+        let dir = scratch();
+        let path = png_in(&dir, "strip.png", 40, 20);
         // Fitted inside a 1-inch square, centered on it: plain numbers in the call's unit,
         // the others in their own.
         let given =
@@ -5688,14 +5673,14 @@ mod tests {
         let mut st = AppState::new();
         // A file that does not say has the preference's.
         now(&mut st, "set_preference", json!({ "key": "ui.default_resolution", "value": 96 })).unwrap();
-        let plain = std::env::temp_dir().join(format!("opal-api-no-ppi-{}.png", std::process::id()));
+        let dir = scratch();
+        let plain = dir.path().join("no-ppi.png");
         image::RgbaImage::new(4, 4).save(&plain).unwrap();
         call(&mut st, "open", json!({ "path": plain.display().to_string() })).unwrap();
-        std::fs::remove_file(&plain).ok();
         assert_eq!(st.active().unwrap().doc().resolution, 96.0);
         now(&mut st, "close", json!({ "discard": true })).unwrap();
         now(&mut st, "new", json!({ "width": 30, "height": 20, "resolution": 240 })).unwrap();
-        let path = std::env::temp_dir().join(format!("opal-api-ppi-{}.png", std::process::id()));
+        let path = dir.path().join("ppi.png");
         let doc = st.active().unwrap().doc().clone();
         opal_io::image_files::export(
             &doc,
@@ -5705,19 +5690,17 @@ mod tests {
         )
         .unwrap();
         call(&mut st, "open", json!({ "path": path.display().to_string() })).unwrap();
-        std::fs::remove_file(&path).ok();
         let docs = now(&mut st, "documents", json!({})).unwrap();
         assert_eq!(docs[1]["resolution"], json!(240.0), "{docs}");
         // Pixels that are not square: the resolution across, and a note that says so.
         use image::codecs::jpeg::{JpegEncoder, PixelDensity, PixelDensityUnit};
-        let tall = std::env::temp_dir().join(format!("opal-api-tall-{}.jpg", std::process::id()));
+        let tall = dir.path().join("tall.jpg");
         let mut jpeg = Vec::new();
         let mut encoder = JpegEncoder::new_with_quality(&mut jpeg, 90);
         encoder.set_pixel_density(PixelDensity { density: (100, 200), unit: PixelDensityUnit::Inches });
         image::DynamicImage::ImageRgb8(image::RgbImage::new(8, 8)).write_with_encoder(encoder).unwrap();
         std::fs::write(&tall, jpeg).unwrap();
         let opened = call(&mut st, "open", json!({ "path": tall.display().to_string() })).unwrap();
-        std::fs::remove_file(&tall).ok();
         assert!(opened["notes"][0].as_str().is_some_and(|n| n.contains("not square")), "{opened}");
         assert_eq!(now(&mut st, "documents", json!({})).unwrap()[2]["resolution"], json!(100.0));
     }
@@ -5729,8 +5712,8 @@ mod tests {
         let ctx = egui::Context::default();
         let mut st = AppState::new();
         now(&mut st, "new", json!({ "width": 100, "height": 100 })).unwrap();
-        let dir = Scratch::new("place");
-        let path = dir.png("run.png", 10, 10);
+        let dir = scratch();
+        let path = png_in(&dir, "run.png", 10, 10);
         let states = st.active().unwrap().history.nodes().count();
         // Each call made in the run's group, as the server makes a script's.
         let call = |st: &mut AppState, name: &str, given: Value| st.call_from(&[7], true, name, &args(given), &ctx);
@@ -5928,10 +5911,10 @@ mod tests {
     fn a_file_is_placed_at_its_print_size_unless_asked_otherwise() {
         let _turn = crate::background::testing::turn();
         let mut st = AppState::new();
-        let dir = Scratch::new("place");
+        let dir = scratch();
         now(&mut st, "new", json!({ "width": 400, "height": 300, "resolution": 100 })).unwrap();
         // 90 pixels at 300 ppi are 0.3 in: 30 pixels at 100 ppi.
-        let logo = dir.jpeg("logo.jpg", 90, 60, Some([300, 300]));
+        let logo = jpeg_in(&dir, "logo.jpg", 90, 60, Some([300, 300]));
         let width = |v: Value| box_of(&v)[2];
         assert_eq!(width(call(&mut st, "place", json!({ "path": logo })).unwrap()), 30.0);
         assert_eq!(width(call(&mut st, "place", json!({ "path": logo, "print_size": false })).unwrap()), 90.0);
@@ -5939,11 +5922,11 @@ mod tests {
         now(&mut st, "set_preference", json!({ "key": "transform.place_print_size", "value": false })).unwrap();
         assert_eq!(width(call(&mut st, "place", json!({ "path": logo })).unwrap()), 90.0);
         // A file that does not say its resolution: pixel for pixel either way.
-        let shot = dir.jpeg("shot.jpg", 90, 60, None);
+        let shot = jpeg_in(&dir, "shot.jpg", 90, 60, None);
         assert_eq!(width(call(&mut st, "place", json!({ "path": shot, "print_size": true })).unwrap()), 90.0);
         // Pixels that are not square: 200 × 100 at 200 ppi across and 100 down is an inch
         // each way, so 100 pixels each way here.
-        let fax = dir.jpeg("fax.jpg", 200, 100, Some([200, 100]));
+        let fax = jpeg_in(&dir, "fax.jpg", 200, 100, Some([200, 100]));
         let b = box_of(&call(&mut st, "place", json!({ "path": fax, "print_size": true })).unwrap());
         assert_eq!(b, [150.0, 100.0, 100.0, 100.0]);
         // The box switches between the two, about its center, and back.
@@ -5961,7 +5944,7 @@ mod tests {
         assert_eq!(center(d).1, 30.0);
         d.cancel_transform();
         // A file at the image's own resolution has nothing to switch.
-        let same = dir.jpeg("same.jpg", 90, 60, Some([100, 100]));
+        let same = jpeg_in(&dir, "same.jpg", 90, 60, Some([100, 100]));
         st.place_file(std::path::Path::new(&same), None, true).unwrap();
         let d = st.active_mut().unwrap();
         assert!(d.toggle_print_size().is_err() && d.transform.as_ref().unwrap().params().width == 90.0);
@@ -5972,14 +5955,14 @@ mod tests {
     fn a_placed_file_s_switch_gives_what_placing_it_so_gives() {
         let _turn = crate::background::testing::turn();
         let mut st = AppState::new();
-        let dir = Scratch::new("place");
+        let dir = scratch();
         now(&mut st, "new", json!({ "width": 400, "height": 300, "resolution": 200 })).unwrap();
         let place = |st: &mut AppState, path: &str, on: bool| {
             box_of(&call(st, "place", json!({ "path": path, "print_size": on })).unwrap())
         };
         // The canvas's pixels at half its resolution print twice its size, and are fitted
         // back to exactly the canvas.
-        let half = dir.jpeg("half.jpg", 400, 300, Some([100, 100]));
+        let half = jpeg_in(&dir, "half.jpg", 400, 300, Some([100, 100]));
         assert_eq!(place(&mut st, &half, true), [0.0, 0.0, 400.0, 300.0]);
         // Larger than the canvas at its print size only: fitted to it there, its own size
         // pixel for pixel, and the switch gives each, either way. (The call commits its
@@ -5989,7 +5972,7 @@ mod tests {
         };
         let cancel = |st: &mut AppState| st.active_mut().unwrap().cancel_transform();
         now(&mut st, "resize_image", json!({ "resolution": 100 })).unwrap();
-        let wide = dir.jpeg("wide.jpg", 300, 200, Some([50, 50]));
+        let wide = jpeg_in(&dir, "wide.jpg", 300, 200, Some([50, 50]));
         let width = |st: &AppState| st.active().unwrap().transform.as_ref().unwrap().params().width;
         for on in [true, false] {
             let [w0, w1] = if on { [400.0, 300.0] } else { [300.0, 400.0] };
@@ -6003,7 +5986,7 @@ mod tests {
         }
         // Switched to its own pixels, upright, it is on whole pixels, as placing it so is:
         // 91 × 61 pixels at 300 ppi are 30.33 × 20.33 here, centered at (200, 150).
-        let odd = dir.jpeg("odd.jpg", 91, 61, Some([300, 300]));
+        let odd = jpeg_in(&dir, "odd.jpg", 91, 61, Some([300, 300]));
         open(&mut st, &odd, true);
         let d = st.active_mut().unwrap();
         d.toggle_print_size().unwrap();
@@ -6014,7 +5997,7 @@ mod tests {
         cancel(&mut st);
         // A resolution too far from the image's to scale by: pixel for pixel, and said.
         now(&mut st, "resize_image", json!({ "resolution": 0.01 })).unwrap();
-        let fine = dir.jpeg("fine.jpg", 10, 10, Some([65000, 65000]));
+        let fine = jpeg_in(&dir, "fine.jpg", 10, 10, Some([65000, 65000]));
         let v = call(&mut st, "place", json!({ "path": fine, "print_size": true })).unwrap();
         assert_eq!(box_of(&v)[2], 10.0);
         assert!(v["notes"].to_string().contains("too far from the image's"), "{v}");
@@ -6032,8 +6015,8 @@ mod tests {
         now(&mut st, "new", json!({ "width": "2in", "height": "1in", "resolution": "72 * 2" })).unwrap();
         let c = st.active().unwrap().doc().canvas;
         assert_eq!((c.width, c.height, st.active().unwrap().doc().resolution), (288, 144, 144.0));
-        let dir = Scratch::new("place");
-        let path = dir.png("logo.png", 40, 20);
+        let dir = scratch();
+        let path = png_in(&dir, "logo.png", 40, 20);
         let logo = call(&mut st, "place", json!({ "path": path, "name": "Logo", "x": 10, "y": 20 })).unwrap();
         let logo = logo["layer"].clone();
         let bounds = |st: &AppState, layer: &Value| {
@@ -6085,8 +6068,8 @@ mod tests {
         let _turn = crate::background::testing::turn();
         let mut st = AppState::new();
         now(&mut st, "new", json!({ "width": 200, "height": 100, "resolution": 100 })).unwrap();
-        let dir = Scratch::new("place");
-        let path = dir.png("counted.png", 10, 10);
+        let dir = scratch();
+        let path = png_in(&dir, "counted.png", 10, 10);
         let id = |v: &Value| LayerId(v["layer"].as_u64().unwrap());
         let logo = id(&call(&mut st, "place", json!({ "path": path, "name": "Logo", "x": 20, "y": 30 })).unwrap());
         let placed = |st: &AppState, l: LayerId| st.active().unwrap().doc().layer(l).unwrap().placed.clone();
@@ -6132,8 +6115,8 @@ mod tests {
         let _turn = crate::background::testing::turn();
         let mut st = AppState::new();
         now(&mut st, "new", json!({ "width": 200, "height": 100, "resolution": 100 })).unwrap();
-        let dir = Scratch::new("place");
-        let path = dir.png("piece.png", 10, 10);
+        let dir = scratch();
+        let path = png_in(&dir, "piece.png", 10, 10);
         let id = |v: &Value| LayerId(v["layer"].as_u64().unwrap());
         let logo = id(&call(&mut st, "place", json!({ "path": path, "name": "Logo", "x": 20, "y": 30 })).unwrap());
         let placed = |st: &AppState, l: LayerId| st.active().unwrap().doc().layer(l).unwrap().placed.clone();
@@ -6172,7 +6155,7 @@ mod tests {
         let shown = Expr::parse(&p.numbers[0].expr).unwrap().text(&|l| doc.layer(l).map(|l| l.name.clone()));
         assert_eq!(shown, "layer(\"Brand mark\").right + 5");
         // Saved and opened again, it is kept.
-        let file = dir.file("placed.opal");
+        let file = dir.path().join("placed.opal");
         call(&mut st, "save_as", json!({ "path": file.display().to_string() })).unwrap();
         call(&mut st, "close", json!({})).unwrap();
         call(&mut st, "open", json!({ "path": file.display().to_string() })).unwrap();
@@ -6210,8 +6193,8 @@ mod tests {
         let _turn = crate::background::testing::turn();
         let mut st = AppState::new();
         now(&mut st, "new", json!({ "width": 200, "height": 100, "resolution": 100 })).unwrap();
-        let dir = Scratch::new("place");
-        let path = dir.png("piece.png", 10, 10);
+        let dir = scratch();
+        let path = png_in(&dir, "piece.png", 10, 10);
         let id = |v: &Value| LayerId(v["layer"].as_u64().unwrap());
         let logo = id(&call(&mut st, "place", json!({ "path": path, "name": "Logo", "x": 20, "y": 30 })).unwrap());
         let placed = |st: &AppState, l: LayerId| st.active().unwrap().doc().layer(l).unwrap().placed.clone();
@@ -6285,8 +6268,8 @@ mod tests {
         let _turn = crate::background::testing::turn();
         let mut st = AppState::new();
         now(&mut st, "new", json!({ "width": 400, "height": 100, "resolution": 100 })).unwrap();
-        let dir = Scratch::new("place");
-        let path = dir.png("piece.png", 10, 10);
+        let dir = scratch();
+        let path = png_in(&dir, "piece.png", 10, 10);
         let id = |v: &Value| LayerId(v["layer"].as_u64().unwrap());
         let place = |st: &mut AppState, name: &str, x: &str| {
             id(&call(st, "place", json!({ "path": path, "name": name, "x": x })).unwrap())
@@ -6363,8 +6346,8 @@ mod tests {
         let _turn = crate::background::testing::turn();
         let mut st = AppState::new();
         now(&mut st, "new", json!({ "width": 200, "height": 100, "resolution": 100 })).unwrap();
-        let dir = Scratch::new("place");
-        let path = dir.png("mark.png", 10, 10);
+        let dir = scratch();
+        let path = png_in(&dir, "mark.png", 10, 10);
         let mark = call(&mut st, "place", json!({ "path": path, "x": 50, "y": 20 })).unwrap()["layer"].clone();
         let bounds = |st: &AppState, layer: &Value| {
             let id = LayerId(layer.as_u64().unwrap());
@@ -6427,8 +6410,7 @@ mod tests {
         st.show_doc(a);
         // Held by a dialog while the user goes to another image.
         st.rotate_by = Some(crate::image_ops::RotateBy { degrees: 30.0, grow: true });
-        let dir = Scratch::new("place-moved-on");
-        let missing = dir.file("missing.png");
+        let missing = missing_file();
         let reply = st.call("place", &args(json!({ "document": b.0, "path": missing })), &egui::Context::default());
         st.show_doc(c);
         st.rotate_by = None;
@@ -6441,8 +6423,8 @@ mod tests {
         let mut st = AppState::new();
         let ctx = egui::Context::default();
         now(&mut st, "new", json!({ "width": 40, "height": 20 })).unwrap();
-        let dir = Scratch::new("notified");
-        let file = |name: &str| dir.file(name);
+        let dir = scratch();
+        let file = |name: &str| dir.path().join(name);
         let (good, missing) = (png_at(file("good.png"), 10, 10), file("missing.png"));
         let params = args(json!({ "paths": [good, missing] }));
         let reply = st.call_from(&[], false, "open_as_layers", &params, &ctx);
@@ -6472,8 +6454,7 @@ mod tests {
         let lower = st.docs[1].doc().layers[0].id;
         st.show_doc(a);
         st.rotate_by = Some(crate::image_ops::RotateBy { degrees: 30.0, grow: true });
-        let dir = Scratch::new("place-layers");
-        let missing = dir.file("missing.png");
+        let missing = missing_file();
         let reply = st.call("place", &args(json!({ "document": b.0, "path": missing })), &egui::Context::default());
         // The user, still on b, chooses its lower layer while the file is read.
         st.doc_mut(b).unwrap().select_only(lower);
@@ -6656,8 +6637,8 @@ mod tests {
         // one; opened again, they are there.
         call(&mut st, "clear_color_samplers", json!({})).unwrap();
         now(&mut st, "add_color_sampler", json!({ "x": 7, "y": 8, "shown_as": "oklch" })).unwrap();
-        let dir = Scratch::new("samplers");
-        let path = dir.file("pinned.opal");
+        let dir = scratch();
+        let path = dir.path().join("pinned.opal");
         call(&mut st, "save_as", json!({ "path": path.display().to_string() })).unwrap();
         assert!(!st.active().unwrap().is_dirty(), "unsaved after saving");
         now(&mut st, "move_color_sampler", json!({ "number": 1, "x": 9 })).unwrap();

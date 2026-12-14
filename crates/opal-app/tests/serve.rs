@@ -1,18 +1,9 @@
 //! A script run as `python script.py` with no editor running: the `opal` package starts one
 //! with no window (`opal-studio --serve`), which ends with the script, its files written.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
-
-/// A folder of the test's own, removed when it goes (whether the test passed or not).
-struct Scratch(PathBuf);
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
 
 /// Runs `code` in Python with the package, no editor to find, and this build's program to
 /// start; its exit status and what it printed. Fails if it has not ended within a minute.
@@ -79,8 +70,8 @@ fn a_script_with_no_editor_running_starts_one_that_ends_with_it() {
         eprintln!("No Python found (set OPAL_PYTHON): a script with no editor was not tried.");
         return;
     }
-    let scratch = Scratch(std::env::temp_dir().join(format!("opal-serve-test-{}", std::process::id())));
-    std::fs::create_dir_all(&scratch.0).unwrap();
+    // A folder of the test's own, removed when dropped (whether the test passed or not).
+    let scratch = tempfile::Builder::new().prefix("opal-serve-test-").tempdir().unwrap();
     // Disconnected: the editor has ended, its files written, when that returns.
     let (code, out, err) = run(
         &python,
@@ -90,13 +81,13 @@ fn a_script_with_no_editor_running_starts_one_that_ends_with_it() {
          \x20   editor.new(width='1in', height=10, resolution=40)\n\
          \x20   editor.export(path='one.png')\n\
          print(pid, editor._process)\n",
-        &scratch.0,
+        scratch.path(),
     );
     assert_eq!(code, Some(0), "{err}");
     let mut said = out.split_whitespace();
     let pid: u32 = said.next().unwrap().parse().unwrap();
     assert_eq!(said.next(), Some("None"), "the process was kept after disconnecting");
-    let header = std::fs::read(scratch.0.join("one.png")).unwrap_or_else(|_| panic!("not written: {err}"));
+    let header = std::fs::read(scratch.path().join("one.png")).unwrap_or_else(|_| panic!("not written: {err}"));
     assert_eq!(u32::from_be_bytes(header[16..20].try_into().unwrap()), 40);
     assert!(ended(pid), "the editor went on after the script disconnected");
     // Never disconnected, the script ending at once: the editor ends all the same.
@@ -107,13 +98,13 @@ fn a_script_with_no_editor_running_starts_one_that_ends_with_it() {
          editor.new(width=8, height=8)\n\
          print(editor._process.pid, os.getpid(), flush=True)\n\
          os._exit(0)\n",
-        &scratch.0,
+        scratch.path(),
     );
     assert_eq!(code, Some(0), "{err}");
     let pids: Vec<u32> = out.split_whitespace().map(|p| p.parse().unwrap()).collect();
     assert!(ended(pids[0]), "the editor went on after the script had ended");
     // Told to use only a running editor: none is, so it says so.
-    let (code, _, err) = run(&python, "import opal\nopal.connect(windowless=False)\n", &scratch.0);
+    let (code, _, err) = run(&python, "import opal\nopal.connect(windowless=False)\n", scratch.path());
     assert_ne!(code, Some(0));
     assert!(err.contains("not running"), "{err}");
     // No connection file of the editor it started is left behind (named after the script).

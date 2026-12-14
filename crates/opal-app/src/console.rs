@@ -559,27 +559,16 @@ mod tests {
 
     use super::test_python as python;
 
-    /// A folder of a test's own for its scripts, removed when it goes.
-    struct Scratch(PathBuf);
-
-    impl Scratch {
-        fn new(test: &str) -> Scratch {
-            let dir = std::env::temp_dir().join(format!("opal-console-{}-{test}", std::process::id()));
-            std::fs::create_dir_all(&dir).unwrap();
-            Scratch(dir)
-        }
-
-        fn script(&self, name: &str, text: &str) -> PathBuf {
-            let path = self.0.join(name);
-            std::fs::write(&path, text).unwrap();
-            path
-        }
+    /// A folder of a test's own for its scripts, removed with them when dropped.
+    fn scratch() -> tempfile::TempDir {
+        tempfile::Builder::new().prefix("opal-console-").tempdir().unwrap()
     }
 
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
+    /// A script `text` written in `dir` as `name`; its path.
+    fn script(dir: &tempfile::TempDir, name: &str, text: &str) -> PathBuf {
+        let path = dir.path().join(name);
+        std::fs::write(&path, text).unwrap();
+        path
     }
 
     #[test]
@@ -620,8 +609,9 @@ mod tests {
     #[test]
     fn what_a_script_prints_is_shown_and_how_it_ended() {
         let Some(python) = python() else { return eprintln!("No Python found (set OPAL_PYTHON).") };
-        let scratch = Scratch::new("speak");
-        let path = scratch.script(
+        let scratch = scratch();
+        let path = script(
+            &scratch,
             "speak.py",
             "import os, sys\nprint('hello', os.path.basename(os.getcwd()))\n\
              print('oops', file=sys.stderr)\nprint('é')\nsys.exit(3)\n",
@@ -643,8 +633,8 @@ mod tests {
     #[test]
     fn a_script_can_be_stopped() {
         let Some(python) = python() else { return eprintln!("No Python found (set OPAL_PYTHON).") };
-        let scratch = Scratch::new("forever");
-        let path = scratch.script("forever.py", "import time\nprint('started', flush=True)\ntime.sleep(60)\n");
+        let scratch = scratch();
+        let path = script(&scratch, "forever.py", "import time\nprint('started', flush=True)\ntime.sleep(60)\n");
         let mut console = Console::default();
         console.run(&path, &python, Path::new("unused.json"), &egui::Context::default()).unwrap();
         let started = Instant::now();
@@ -664,8 +654,9 @@ mod tests {
         st.prefs.set("scripting.python", crate::settings::Value::Text(python));
         assert!(crate::commands::availability(&st, Cmd::RunScript).is_err(), "available without a server");
         st.scripts_file = Some(file);
-        let scratch = Scratch::new("draw");
-        let path = scratch.script(
+        let scratch = scratch();
+        let path = script(
+            &scratch,
             "draw.py",
             "import opal\nwith opal.connect() as e:\n    e.new(width=8, height=8)\n    \
              e.new_layer(name='A')\n    e.new_layer(name='B')\nprint('done')\n",
@@ -691,14 +682,16 @@ mod tests {
     #[test]
     fn stopping_a_script_ends_what_it_started_too() {
         let Some(python) = python() else { return eprintln!("No Python found (set OPAL_PYTHON).") };
-        let scratch = Scratch::new("tree");
-        let beat = scratch.0.join("beat.txt");
-        scratch.script(
+        let scratch = scratch();
+        let beat = scratch.path().join("beat.txt");
+        script(
+            &scratch,
             "worker.py",
             "import os, sys, time\nopen(sys.argv[2], 'w').write(str(os.getpid()))\n\
              while True:\n    open(sys.argv[1], 'a').write('.')\n    time.sleep(0.05)\n",
         );
-        let path = scratch.script(
+        let path = script(
+            &scratch,
             "starts.py",
             "import pathlib, subprocess, sys, time\nhere = pathlib.Path(__file__).parent\n\
              subprocess.Popen([sys.executable, str(here / 'worker.py'), str(here / 'beat.txt'), str(here / 'pid.txt')])\n\
@@ -721,7 +714,7 @@ mod tests {
         let alive = size() != before;
         if alive {
             // Not left running whatever the test finds.
-            let pid = std::fs::read_to_string(scratch.0.join("pid.txt")).unwrap_or_default();
+            let pid = std::fs::read_to_string(scratch.path().join("pid.txt")).unwrap_or_default();
             let _ = Command::new("taskkill").args(["/F", "/PID", pid.trim()]).output();
         }
         assert!(!alive, "what the script started went on after Stop");
@@ -742,9 +735,9 @@ mod tests {
 
     #[test]
     fn whether_the_recent_scripts_are_there_is_looked_at_off_this_thread() {
-        let scratch = Scratch::new("seen");
-        let here = scratch.script("here.py", "");
-        let gone = scratch.0.join("gone.py");
+        let scratch = scratch();
+        let here = script(&scratch, "here.py", "");
+        let gone = scratch.path().join("gone.py");
         let mut console = Console::default();
         console.remember(&gone);
         console.remember(&here);
@@ -760,8 +753,8 @@ mod tests {
     #[test]
     fn a_python_that_is_not_there_is_said_so() {
         let mut console = Console::default();
-        let scratch = Scratch::new("any");
-        let path = scratch.script("any.py", "");
+        let scratch = scratch();
+        let path = script(&scratch, "any.py", "");
         let err = console
             .run(&path, "no-such-python-anywhere", Path::new("unused.json"), &egui::Context::default())
             .unwrap_err();

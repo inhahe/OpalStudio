@@ -2,17 +2,7 @@
 //! files it asks for written before the run ends with the script's exit code; directly, and
 //! through the console launcher a command prompt finds (`opal-studio.com`), which waits.
 
-use std::path::PathBuf;
 use std::process::Command;
-
-/// A folder of the test's own, removed when it goes (whether the test passed or not).
-struct Scratch(PathBuf);
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
 
 #[test]
 fn a_script_runs_headless_and_its_files_are_written_before_it_ends() {
@@ -21,9 +11,9 @@ fn a_script_runs_headless_and_its_files_are_written_before_it_ends() {
         eprintln!("No Python found (set OPAL_PYTHON): headless mode was not tried.");
         return;
     }
-    let scratch = Scratch(std::env::temp_dir().join(format!("opal-headless-test-{}", std::process::id())));
-    std::fs::create_dir_all(&scratch.0).unwrap();
-    let script = scratch.0.join("make.py");
+    // A folder of the test's own, removed when dropped (whether the test passed or not).
+    let scratch = tempfile::Builder::new().prefix("opal-headless-test-").tempdir().unwrap();
+    let script = scratch.path().join("make.py");
     std::fs::write(
         &script,
         "import sys, opal\n\
@@ -35,8 +25,8 @@ fn a_script_runs_headless_and_its_files_are_written_before_it_ends() {
     )
     .unwrap();
     for (program, png) in [
-        (env!("CARGO_BIN_EXE_opal-studio"), scratch.0.join("out.png")),
-        (env!("CARGO_BIN_EXE_opal-studio-console"), scratch.0.join("through-the-launcher.png")),
+        (env!("CARGO_BIN_EXE_opal-studio"), scratch.path().join("out.png")),
+        (env!("CARGO_BIN_EXE_opal-studio-console"), scratch.path().join("through-the-launcher.png")),
     ] {
         let out = Command::new(program)
             .arg("--headless")
@@ -59,7 +49,7 @@ fn a_script_runs_headless_and_its_files_are_written_before_it_ends() {
     // A worker the script started, connected and still calling when the script ends: the
     // run waits for it.
     std::fs::write(
-        scratch.0.join("worker.py"),
+        scratch.path().join("worker.py"),
         "import sys, time, opal\n\
          editor = opal.connect(script=None)\n\
          editor.new(width=8, height=8)\n\
@@ -68,7 +58,7 @@ fn a_script_runs_headless_and_its_files_are_written_before_it_ends() {
          editor.export(path=sys.argv[1])\n",
     )
     .unwrap();
-    let starts = scratch.0.join("starts.py");
+    let starts = scratch.path().join("starts.py");
     std::fs::write(
         &starts,
         "import pathlib, subprocess, sys\n\
@@ -77,7 +67,7 @@ fn a_script_runs_headless_and_its_files_are_written_before_it_ends() {
          assert w.stdout.readline().strip() == 'connected'\n",
     )
     .unwrap();
-    let png = scratch.0.join("by-the-worker.png");
+    let png = scratch.path().join("by-the-worker.png");
     let out = Command::new(env!("CARGO_BIN_EXE_opal-studio"))
         .args(["--headless", "--python", &python])
         .arg(&starts)
@@ -96,9 +86,8 @@ fn a_script_gives_expressions_built_in_python_and_the_editor_works_them_out() {
         eprintln!("No Python found (set OPAL_PYTHON): expressions from Python were not tried.");
         return;
     }
-    let scratch = Scratch(std::env::temp_dir().join(format!("opal-headless-expr-{}", std::process::id())));
-    std::fs::create_dir_all(&scratch.0).unwrap();
-    let script = scratch.0.join("expr.py");
+    let scratch = tempfile::Builder::new().prefix("opal-headless-expr-").tempdir().unwrap();
+    let script = scratch.path().join("expr.py");
     std::fs::write(&script, EXPR_SCRIPT).unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_opal-studio"))
         .args(["--headless", "--python", &python])
