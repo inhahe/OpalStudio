@@ -846,8 +846,10 @@ documents: the app gives it pictures and takes back what a model found.
   asked for with the user's token (`Authorization: Bearer`): kept across a redirection within
   the host, dropped for one to another (`RedirectAuthHeaders::SameHost`; Hugging Face's
   content servers take signed addresses), so that it goes to Hugging Face alone. A refusal
-  (401: no token, or one not accepted; 403: not let in) is `NotAllowed`, which the app turns
-  into what to do. With `ureq` and the operating system's TLS (its certificates, and a
+  (401: no token, or one not accepted; 403: not let in) is `NotAllowed`, read rather than
+  taken as an error: its status, what the server said of why (Hugging Face's
+  `X-Error-Message`), and whether the host asked refused, or one a redirection led to (a
+  content server or a proxy, sent no token); the app turns it into what to do. With `ureq` and the operating system's TLS (its certificates, and a
   proxy's that it trusts), as `OpalStudio/<version>`.
 - **The store** (`store`): the models folder, which the app chooses; a model is there once
   its files are (how much a download left, `begun`, counts nothing then), and taking it away
@@ -960,10 +962,14 @@ keeps what is in both).
   takes it away. It is read when such a download begins and sent to Hugging Face alone (see
   *Models*, *Fetching*), read once for a download (what is read is what is sent). Without
   one, the download is refused, saying what to do (accept the terms, make a token of the Read
-  type, keep it). Refused by Hugging Face: a token not accepted (401) is forgotten, so that
-  another can be kept, and the user told to make one; a 403 is the account not let in yet, or
-  a fine-grained token not allowed to read gated repositories (Hugging Face does not say
-  which), and both are said. Only what begins `hf_` is kept: another service's key, pasted by
+  type, keep it). Refused by Hugging Face itself, its own words are shown: a token not
+  accepted (401) is forgotten, if it is still the one kept (another may have been kept while
+  the download was out), so that another can be kept, and the user is told so whoever asked
+  for the download (a script's too); a 403 is the account not let in yet, or a fine-grained
+  token not allowed to read gated repositories, and both are said. Refused by another host,
+  nothing is done to the token. A token typed but not kept is wiped from memory once its
+  dialog closes, as are the token a download sent once it ends and what is read to learn
+  whether one is kept (`zeroize`). Only what begins `hf_` is kept: another service's key, pasted by
   mistake, is refused at once. Whether one is kept is looked at again, while shown, once two
   seconds have passed (`Ai::token_kept`), since it may be kept or forgotten elsewhere (in
   Credential Manager itself, or by another editor); a token that cannot be read says why.
@@ -2999,7 +3005,10 @@ numbers (*Paste and transform*): a length such as `8.5in` is the simplest expres
     and the box; a dialog's the image it is about; one with no image, units alone.
   - Keys pressed while a field has the keyboard are the field's: Esc there leaves the
     field, not the box the field is about (egui lets go of the focus on Esc before the
-    frame's keys are read, so the app remembers who had them last frame).
+    frame's keys are read, so the app remembers who had them last frame). Likewise Enter
+    on a button or link that has the keyboard is a click on it, not a dialog's OK
+    (`ok_cancel`): Enter is OK only while nothing has the keyboard, as once a one-line
+    field, Enter pressed in it, has let it go.
   - A placement remembers the expressions it came from (`Layer::placed`, a `Placement`).
     The box's session keeps each of its numbers given as an expression, typed into its
     fields or given by a script, with how it was measured (`transform::Given`: the unit, the

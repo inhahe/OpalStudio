@@ -470,7 +470,9 @@ pub(crate) fn ok_cancel_unless(ui: &mut egui::Ui, ok: &str, typing_lines: bool) 
     let mut done = None;
     ui.add_space(8.0);
     ui.horizontal(|ui| {
-        if ui.button(ok).clicked() || (!typing_lines && ui.input(|i| i.key_pressed(egui::Key::Enter))) {
+        // (Enter on a button or link that has the keyboard is that one's: a click on it.)
+        let free = ui.memory(|m| m.focused().is_none());
+        if ui.button(ok).clicked() || (!typing_lines && free && ui.input(|i| i.key_pressed(egui::Key::Enter))) {
             done = Some(true);
         }
         if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
@@ -1064,15 +1066,14 @@ fn model_offer(ctx: &egui::Context, st: &mut AppState) {
         }
         answer = ok_cancel(ui, "Download");
     });
-    match answer {
-        // (The token pasted kept first: refused, the offer stays, saying why.)
-        Some(true) if !token_kept && !keep_token(st) => {}
-        Some(true) => {
-            st.ai.offer = None;
-            st.download_model(m, offer.then);
-        }
-        Some(false) => st.ai.offer = None,
-        None => {}
+    // (Download keeps the token pasted first: refused, the offer stays, saying why.)
+    let begin = answer == Some(true) && (token_kept || keep_token(st));
+    if begin || answer == Some(false) {
+        forget_typed(st);
+        st.ai.offer = None;
+    }
+    if begin {
+        st.download_model(m, offer.then);
     }
 }
 
@@ -1160,12 +1161,18 @@ fn gated_ui(ui: &mut egui::Ui, page: &str) {
     });
 }
 
+/// Wipes the Hugging Face token typed but not kept, and why it was refused: once the dialog
+/// it was typed in is closed, it is not kept even in memory.
+fn forget_typed(st: &mut AppState) {
+    zeroize::Zeroize::zeroize(&mut st.ai.token_typed);
+    st.ai.token_refused = None;
+}
+
 /// Keeps the Hugging Face token pasted; whether it is kept (if not, why is shown by the field).
 fn keep_token(st: &mut AppState) -> bool {
     match crate::secret::keep(&st.ai.token_typed) {
         Ok(()) => {
-            st.ai.token_typed.clear();
-            st.ai.token_refused = None;
+            forget_typed(st);
             st.ai.token_now(true);
             true
         }
@@ -1280,6 +1287,9 @@ fn preferences(ctx: &egui::Context, st: &mut AppState) {
             });
         });
     st.prefs_open = open;
+    if !open {
+        forget_typed(st);
+    }
     if changed {
         st.apply_prefs(ctx);
         st.settings_touched();

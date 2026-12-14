@@ -58,3 +58,25 @@ its socket file behind, for one running (a socket file would; the abstract names
 not leave one). Waits on a non-Windows build. **Fix:** build and test it there; consider a
 socket file in the user's runtime folder (mode 0600) instead, connected to (not merely
 found) to tell whether an editor is there.
+
+## RMBG-2.0 has not been run: its memory figures are estimates, its export unchecked
+
+`crates/opal-ai/src/catalog.rs` (the `rmbg-2.0` entry). Downloading it needs a Hugging Face
+account let in to it, which the session that added it did not have: its memory figures are
+BiRefNet's (the same network) with its weights' doubling added, not measured, and
+`run_needs` admits a run by them; that ONNX Runtime 1.28 loads `onnx/model.onnx` (fp32), on
+the processor and through DirectML, and that its output `alphas` is a likelihood from 0 to 1
+(`Output::Likelihood`), rest on BRIA's documentation and its repository's discussions; and
+the download itself (the pointer id and size, checked against the repository's listing) has
+not been made. **Fix, once an account is at hand:** keep its token, download RMBG-2.0, run
+`cargo run --release -p opal-ai --example measure_subject -- <rmbg-2.0.onnx> <cpu|gpu>` and put
+the figures in the catalog (a tenth added), and run Select Subject with it on a few pictures
+to see its masks are right.
+
+## Off Windows, the Hugging Face token is kept only while the editor runs
+
+`crates/opal-app/src/secret.rs`. Only Windows' Credential Manager is used
+(`windows-native-keyring-store`); elsewhere the token is held in memory, and pasted again
+each time the editor starts. Waits on a non-Windows build. **Fix:** the keyring stores for
+macOS (`apple-native-keyring-store`) and Linux (the Secret Service, through
+`dbus-secret-service-keyring-store`), chosen by target, as the Windows one is.

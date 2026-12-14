@@ -65,6 +65,9 @@ pub struct Download {
     thens: Vec<Then>,
     /// Whether the user asked for it (rather than a script alone): then how it ends is told.
     users: bool,
+    /// The token it was asked for with (a gated model's), to tell whether a token refused is
+    /// the one kept still; wiped once it has ended.
+    sent: Option<String>,
 }
 
 impl Download {
@@ -158,8 +161,7 @@ pub(crate) fn run_kept<R>(
 }
 
 /// How long whether a token is kept, once looked at, is taken as known (see [`Ai::token_kept`]).
-const TOKEN_LOOKED: std::time::Duration =
-    std::time::Duration::from_millis(if cfg!(test) { 200 } else { 2000 });
+const TOKEN_LOOKED: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// How long a model loaded is kept once it has run, unless it runs again: loading one takes
 /// seconds, but it holds memory (on the graphics card, DirectML's buffers are charged to the
@@ -228,7 +230,7 @@ impl Ai {
         {
             return kept.clone();
         }
-        let kept = crate::secret::token().map(|t| t.is_some());
+        let kept = crate::secret::is_kept();
         self.token_looked = Some((kept.clone(), std::time::Instant::now()));
         kept
     }
@@ -236,6 +238,12 @@ impl Ai {
     /// Says a token is kept now, or not: as just kept, read or forgotten.
     pub(crate) fn token_now(&mut self, kept: bool) {
         self.token_looked = Some((Ok(kept), std::time::Instant::now()));
+    }
+
+    /// In tests, as if whether a token is kept (`kept`) had been looked at `at`.
+    #[cfg(test)]
+    pub(crate) fn token_looked_at(&mut self, kept: bool, at: std::time::Instant) {
+        self.token_looked = Some((Ok(kept), at));
     }
 
     /// Lets go of the model loaded, unless `keep` says to keep it; but not while a run is
@@ -441,7 +449,9 @@ impl AppState {
         let (done, stop, (tell, ended)) =
             (Arc::new(AtomicU64::new(0)), Arc::new(AtomicBool::new(false)), mpsc::channel());
         let (came, stopping, repaint) = (done.clone(), stop.clone(), self.repaint.clone());
+        let sent = token.clone();
         let started = std::thread::Builder::new().name("download".into()).spawn(move || {
+            let mut token = token;
             let mut told = std::time::Instant::now();
             // (The files before the one coming, done.)
             let mut before = 0;
@@ -466,6 +476,7 @@ impl AppState {
                 }
                 before += bytes;
             }
+            zeroize::Zeroize::zeroize(&mut token);
             let _ = tell.send(result);
             repaint.request_repaint();
         });
@@ -473,7 +484,8 @@ impl AppState {
             return self.message(MessageKind::Error, "Download", format!("It could not be begun: {why}."));
         }
         let users = !matches!(then, Some(Then::Answer(_)));
-        self.ai.download = Some(Download { model, done, stop, ended, thens: then.into_iter().collect(), users });
+        let thens = then.into_iter().collect();
+        self.ai.download = Some(Download { model, done, stop, ended, thens, users, sent });
     }
 
     /// The token `model` is downloaded with: none, unless it is gated; then the user's Hugging
@@ -534,8 +546,8 @@ impl AppState {
                 }
             };
             if let Some(result) = ended {
-                let Download { model, thens, users, .. } = self.ai.download.take().expect("looked at");
-                self.downloaded(model, thens, users, result);
+                let Download { model, thens, users, sent, .. } = self.ai.download.take().expect("looked at");
+                self.downloaded(model, thens, users, result, sent);
             }
         }
         if !pointer_held {
@@ -543,18 +555,38 @@ impl AppState {
         }
     }
 
-    /// What is done once `model`'s download has ended with `result`: `thens`, and the user told
-    /// if they asked for it (`users`, rather than a script alone).
-    fn downloaded(&mut self, model: &'static Model, thens: Vec<Then>, users: bool, result: Result<(), FetchError>) {
-        // A token Hugging Face does not accept is of no use: forgotten, so that another can be
-        // kept in its place.
-        let forgot = (model.gated.is_some() && matches!(result, Err(FetchError::NotAllowed(401)))).then(|| {
-            let forgot = crate::secret::forget();
-            if forgot.is_ok() {
-                self.ai.token_now(false);
+    /// What is done once `model`'s download, asked for with the token `sent` (if any), has
+    /// ended with `result`: `thens`, and the user told if they asked for it (`users`, rather
+    /// than a script alone).
+    fn downloaded(
+        &mut self,
+        model: &'static Model,
+        thens: Vec<Then>,
+        users: bool,
+        result: Result<(), FetchError>,
+        mut sent: Option<String>,
+    ) {
+        // A token Hugging Face itself does not accept is of no use: forgotten, if it is the one
+        // kept still (another may have been kept meanwhile), so that another can be kept; and
+        // the user told so, whoever asked.
+        let refused = matches!(result, Err(FetchError::NotAllowed { status: 401, by_host_asked: true, .. }));
+        let forgot = (model.gated.is_some() && refused)
+            .then(|| {
+                let mut kept = crate::secret::token();
+                let same = matches!((&kept, &sent), (Ok(Some(k)), Some(s)) if k == s);
+                if let Ok(Some(k)) = kept.as_mut() {
+                    zeroize::Zeroize::zeroize(k);
+                }
+                same.then(crate::secret::forget)
+            })
+            .flatten();
+        zeroize::Zeroize::zeroize(&mut sent);
+        if forgot.as_ref().is_some_and(Result::is_ok) {
+            self.ai.token_now(false);
+            if !users {
+                self.notify("Hugging Face did not accept your token, so it is forgotten (Preferences › AI models).");
             }
-            forgot
-        });
+        }
         let said = result.as_ref().err().map(|why| download_failed(model, why, forgot.as_ref()));
         for then in thens.iter().copied() {
             match (then, &said) {
@@ -625,29 +657,35 @@ impl AppState {
 /// Where the user makes a Hugging Face token.
 pub(crate) const TOKENS_PAGE: &str = "https://huggingface.co/settings/tokens";
 
-/// What the user is told of why `model`'s download ended as `why`: for a gated model refused,
-/// what to do about it; the token not accepted, whether it was `forgot`ten (or why not).
+/// What the user is told of why `model`'s download ended as `why`: for a gated model refused
+/// by Hugging Face, what to do about it (in its own words too, if it gave any); the token not
+/// accepted, whether it was `forgot`ten, or why not (`None`: it was not the one kept still).
 fn download_failed(model: &Model, why: &FetchError, forgot: Option<&Result<(), String>>) -> String {
-    match (model.gated, why) {
-        (Some(_), FetchError::NotAllowed(401)) => match forgot {
-            Some(Err(e)) => format!(
-                "Hugging Face did not accept your token, and it could not be forgotten ({e}): forget it in \
-                 Preferences › AI models, then make another of the Read type at {TOKENS_PAGE} and keep it there."
-            ),
-            _ => format!(
-                "Hugging Face did not accept your token, so it is forgotten: make another of the Read type at \
-                 {TOKENS_PAGE} and keep it in Preferences › AI models."
-            ),
-        },
-        // (Hugging Face says 403 to an account not let in, and to a fine-grained token not
-        // allowed to read gated repositories: which, it does not say.)
-        (Some(page), FetchError::NotAllowed(_)) => format!(
-            "Hugging Face would not give {} to your account: accept its terms at {page}, signed in as the \
-             account your token is of. A fine-grained token needs read access to the public gated \
+    let FetchError::NotAllowed { status, said, by_host_asked: true } = why else { return why.to_string() };
+    let Some(page) = model.gated else { return why.to_string() };
+    let words = said.as_ref().map_or(String::new(), |s| format!(" (Hugging Face says: {s})"));
+    match (status, forgot) {
+        (401, Some(Ok(()))) => format!(
+            "Hugging Face did not accept your token{words}, so it is forgotten: make another of the Read type \
+             at {TOKENS_PAGE} and keep it in Preferences › AI models."
+        ),
+        (401, Some(Err(e))) => format!(
+            "Hugging Face did not accept your token{words}, and it could not be forgotten ({e}): forget it in \
+             Preferences › AI models, then make another of the Read type at {TOKENS_PAGE} and keep it there."
+        ),
+        (401, None) => format!(
+            "Hugging Face did not accept the token {} was asked for with{words}; another is kept now: \
+             download it again.",
+            model.name
+        ),
+        // (A 403 is an account not let in, or a fine-grained token not allowed to read gated
+        // repositories: Hugging Face's words, if any, say which.)
+        _ => format!(
+            "Hugging Face would not give {} to your account{words}: accept its terms at {page}, signed in as \
+             the account your token is of. A fine-grained token needs read access to the public gated \
              repositories you can access, too (its permissions, at {TOKENS_PAGE}). Then download it again.",
             model.name
         ),
-        _ => why.to_string(),
     }
 }
 
@@ -869,7 +907,7 @@ pub(crate) mod tests {
                 }
                 let mut out = &stream;
                 let status = match token.as_deref() {
-                    None | Some("hf_revoked") => "401 Unauthorized",
+                    None | Some("hf_revoked") => "401 Unauthorized\r\nX-Error-Message: Invalid credentials",
                     Some("hf_let_in") => {
                         let _ = write!(out, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
                         let _ = out.write_all(&body);
@@ -987,9 +1025,9 @@ pub(crate) mod tests {
         let second = st.active().unwrap().id;
         // The first's download ends while the first is busy; the second's after.
         let go = busy(&mut st, first);
-        st.downloaded(model, vec![Then::SelectSubject(st.target_now(Some(first)))], true, Ok(()));
+        st.downloaded(model, vec![Then::SelectSubject(st.target_now(Some(first)))], true, Ok(()), None);
         st.poll_models(false);
-        st.downloaded(model, vec![Then::SelectSubject(st.target_now(Some(second)))], true, Ok(()));
+        st.downloaded(model, vec![Then::SelectSubject(st.target_now(Some(second)))], true, Ok(()), None);
         st.poll_models(false);
         finish(&mut st, second);
         assert_eq!(label(&st, second), Some("Select subject"));
@@ -1135,14 +1173,29 @@ pub(crate) mod tests {
         st.download_model(rmbg, None);
         until_downloaded(&mut st);
         let told = st.messages.pop_back().expect("told").body;
-        assert!(told.contains("did not accept your token, so it is forgotten"), "{told}");
+        assert!(told.contains("did not accept your token (Hugging Face says: Invalid credentials), so it is forgotten"), "{told}");
         assert_eq!(crate::secret::token(), Ok(None));
         assert_eq!(st.ai.token_kept(), Ok(false));
-        // Kept elsewhere meanwhile: known here once a while has passed.
-        st.ai.token_now(false);
+        // Another kept while the download asked with one not accepted: that one stays.
+        crate::secret::pretend(Some("hf_revoked"));
+        st.download_model(rmbg, None);
+        crate::secret::pretend(Some("hf_another"));
+        until_downloaded(&mut st);
+        let told = st.messages.pop_back().expect("told").body;
+        assert!(told.contains("another is kept now"), "{told}");
+        assert_eq!(crate::secret::token(), Ok(Some("hf_another".into())));
+        // A script's download: the user told the token is forgotten all the same.
+        crate::secret::pretend(Some("hf_revoked"));
+        let Reply::Later(_) = st.call("download_model", &args, &ctx) else { panic!("not answered later") };
+        until_downloaded(&mut st);
+        assert!(st.notice.as_ref().is_some_and(|(n, _)| n.contains("forgotten")), "{:?}", st.notice);
+        assert_eq!(crate::secret::token(), Ok(None));
+        // Kept elsewhere meanwhile: known here once a while has passed since it was looked at.
         crate::secret::pretend(Some("hf_let_in"));
+        st.ai.token_looked_at(false, std::time::Instant::now() + std::time::Duration::from_secs(3600));
         assert_eq!(st.ai.token_kept(), Ok(false), "looked at again at once");
-        std::thread::sleep(TOKEN_LOOKED * 2);
+        let long_ago = std::time::Instant::now().checked_sub(TOKEN_LOOKED * 2).expect("the computer has run a while");
+        st.ai.token_looked_at(false, long_ago);
         assert_eq!(st.ai.token_kept(), Ok(true), "not looked at again");
         // Let in: downloaded, checked by its pointer.
         crate::secret::pretend(Some("hf_let_in"));

@@ -2686,7 +2686,7 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
 name = "opal-ai"
-version = "0.37.1"
+version = "0.37.2"
 dependencies = [
  "image",
  "ort",
@@ -2698,7 +2698,7 @@ dependencies = [
 
 [[package]]
 name = "opal-app"
-version = "0.37.1"
+version = "0.37.2"
 dependencies = [
  "arboard",
  "bytemuck",
@@ -2726,18 +2726,19 @@ dependencies = [
  "windows",
  "windows-native-keyring-store",
  "winit",
+ "zeroize",
 ]
 
 [[package]]
 name = "opal-color"
-version = "0.37.1"
+version = "0.37.2"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "opal-core"
-version = "0.37.1"
+version = "0.37.2"
 dependencies = [
  "bytemuck",
  "half",
@@ -2751,7 +2752,7 @@ dependencies = [
 
 [[package]]
 name = "opal-io"
-version = "0.37.1"
+version = "0.37.2"
 dependencies = [
  "bytemuck",
  "crc32fast",

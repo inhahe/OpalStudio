@@ -14,6 +14,15 @@ pub fn token() -> Result<Option<String>, String> {
     kept::get(KEPT)
 }
 
+/// Whether a token is kept, or why that could not be read (what was read wiped at once).
+pub fn is_kept() -> Result<bool, String> {
+    use zeroize::Zeroize;
+    let mut token = token()?;
+    let kept = token.is_some();
+    token.zeroize();
+    Ok(kept)
+}
+
 /// Keeps `token` (as pasted: the spaces around it taken away), in place of any kept before; or
 /// says why not (nothing pasted, or not a token, or Credential Manager refused).
 pub fn keep(token: &str) -> Result<(), String> {

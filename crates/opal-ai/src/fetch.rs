@@ -16,9 +16,12 @@ pub enum FetchError {
     Stopped,
     /// The connection or the server failed, as it says. What came is kept.
     Network(String),
-    /// The server would not give it, as it answered: 401, the user not known (no token, or
-    /// one not accepted); 403, not let in. Nothing came.
-    NotAllowed(u16),
+    /// The server would not give it (nothing came): its `status` (401, the user not known: no
+    /// token, or one not accepted; 403, not let in), what it `said` of why (Hugging Face's
+    /// `X-Error-Message`), and whether the host asked is the one that refused
+    /// (`by_host_asked`), rather than one a redirection led to (a content server, or a proxy),
+    /// which was sent no token.
+    NotAllowed { status: u16, said: Option<String>, by_host_asked: bool },
     /// What came is not the file expected (another size, or another hash), as it says: thrown
     /// away.
     NotTheFile(String),
@@ -31,7 +34,10 @@ impl std::fmt::Display for FetchError {
         match self {
             FetchError::Stopped => write!(f, "The download was stopped."),
             FetchError::Network(why) => write!(f, "The download failed: {why}."),
-            FetchError::NotAllowed(status) => write!(f, "The server would not give it (it answered {status})."),
+            FetchError::NotAllowed { status, said: Some(said), .. } => {
+                write!(f, "The server would not give it (it answered {status}: {said}).")
+            }
+            FetchError::NotAllowed { status, .. } => write!(f, "The server would not give it (it answered {status})."),
             FetchError::NotTheFile(why) => {
                 write!(f, "What was downloaded is not the file expected ({why}), and was thrown away.")
             }
@@ -119,6 +125,8 @@ fn fetch_within(
             // (A token kept for a redirection within the host, which Hugging Face may make;
             // dropped for one elsewhere: its content servers' addresses are signed.)
             .redirect_auth_headers(ureq::config::RedirectAuthHeaders::SameHost)
+            // (A refusal read, for who refused and why.)
+            .http_status_as_error(false)
             .build()
             .into();
         let mut request = agent.get(url);
@@ -128,10 +136,7 @@ fn fetch_within(
         if let Some(token) = token {
             request = request.header("Authorization", &format!("Bearer {token}"));
         }
-        let response = request.call().map_err(|e| match e {
-            ureq::Error::StatusCode(status @ (401 | 403)) => FetchError::NotAllowed(status),
-            e => FetchError::Network(e.to_string()),
-        })?;
+        let response = request.call().map_err(|e| FetchError::Network(e.to_string()))?;
         // What it gives is the rest asked for, or the whole (from the start again), as it says,
         // or not used: a page a proxy answers with in its place must not take the place of
         // what came before.
@@ -143,6 +148,15 @@ fn fetch_within(
                 _ => return Err(FetchError::Network("the server gave another part of the file than asked".into())),
             },
             200 => 0,
+            status @ (401 | 403) => {
+                use ureq::ResponseExt;
+                let asked = url.parse::<ureq::http::Uri>().ok();
+                let by_host_asked = asked.as_ref().and_then(|u| u.host()) == response.get_uri().host();
+                // (Shown to the user: a line, not a page.)
+                let said = header("x-error-message").map(|s| s.trim().chars().take(300).collect::<String>());
+                let said = said.filter(|s| !s.is_empty());
+                return Err(FetchError::NotAllowed { status, said, by_host_asked });
+            }
             status => return Err(FetchError::Network(format!("the server answered {status}"))),
         };
         if length.is_some_and(|l| l != bytes - from) || (from == 0 && have > 0 && length.is_none()) {
@@ -308,7 +322,9 @@ mod tests {
                     _ => None,
                 };
                 if let Some(status) = refused {
-                    let _ = stream.write_all(format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes());
+                    let said = "X-Error-Message: Access to model is restricted.\r\n";
+                    let head = format!("HTTP/1.1 {status}\r\n{said}Content-Length: 0\r\nConnection: close\r\n\r\n");
+                    let _ = stream.write_all(head.as_bytes());
                     continue;
                 }
                 if let Answer::Elsewhere(to) = answer {
@@ -451,11 +467,14 @@ mod tests {
         let Hash::Sha256(sha256) = sha(&body) else { unreachable!() };
         let pointer = Hash::LfsPointer(Box::leak(lfs_pointer_id(sha256, bytes).into_boxed_str()));
         let (url, asked) = server(body.clone(), vec![Answer::Gated]);
-        // No token, or one not let in: refused, nothing kept.
+        // No token, or one not let in: refused, saying why, nothing kept.
         let refused = fetch(&url, None, &to, bytes, pointer, &mut |_, _| {}, &go);
-        assert!(matches!(refused, Err(FetchError::NotAllowed(401))), "{refused:?}");
+        assert!(matches!(refused, Err(FetchError::NotAllowed { status: 401, by_host_asked: true, .. })), "{refused:?}");
         let refused = fetch(&url, Some("not-let-in"), &to, bytes, pointer, &mut |_, _| {}, &go);
-        assert!(matches!(refused, Err(FetchError::NotAllowed(403))), "{refused:?}");
+        let Err(FetchError::NotAllowed { status: 403, said: Some(said), by_host_asked: true }) = refused else {
+            panic!("{refused:?}")
+        };
+        assert_eq!(said, "Access to model is restricted.");
         assert!(!part_of(&to).exists() && !to.exists());
         // Let in: the file, checked by the pointer that names it.
         fetch(&url, Some("let-in"), &to, bytes, pointer, &mut |_, _| {}, &go).unwrap();
@@ -478,6 +497,12 @@ mod tests {
         let (here, _) = server(body.clone(), vec![Answer::Elsewhere(Box::leak(there.into_boxed_str()))]);
         fetch(&here, Some("let-in"), &to, bytes, pointer, &mut |_, _| {}, &go).unwrap();
         assert_eq!(asked_there.lock().unwrap()[0].authorization.as_deref(), Some("Bearer let-in"));
+        // Refused by the host sent to, not the one asked (a content server, a proxy): said so.
+        std::fs::remove_file(&to).unwrap();
+        let (there, _) = server_at("localhost", body.clone(), vec![Answer::Gated]);
+        let (here, _) = server(body.clone(), vec![Answer::Elsewhere(Box::leak(there.into_boxed_str()))]);
+        let refused = fetch(&here, Some("let-in"), &to, bytes, pointer, &mut |_, _| {}, &go);
+        assert!(matches!(refused, Err(FetchError::NotAllowed { status: 401, by_host_asked: false, .. })), "{refused:?}");
     }
 
     #[test]

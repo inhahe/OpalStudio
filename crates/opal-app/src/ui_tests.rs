@@ -3773,6 +3773,23 @@ fn a_hugging_face_token_is_kept_and_forgotten_and_a_gated_model_waits_for_one() 
     assert!(h.query(by().label_contains("allows non-commercial use only")).is_some(), "its license not said");
     assert!(h.query(by().label("its page")).is_some(), "where it is let in not said");
     render(&mut h, "model-offer-gated");
+    // Enter on its page's link, which has the keyboard, is the link's, not Download's (a token
+    // kept, Download would begin: from nowhere, here).
+    crate::secret::pretend(Some("hf_kept"));
+    let st = h.state_mut().state_mut();
+    st.ai.token_now(true);
+    let nowhere = opal_ai::catalog::Hash::Sha256("0");
+    st.ai.source = Some(vec![("http://127.0.0.1:9/model.onnx".into(), 1, nowhere)]);
+    h.run();
+    h.get_by_label("its page").focus();
+    h.run();
+    h.key_press(egui::Key::Enter);
+    h.run();
+    let st = h.state().state();
+    assert!(st.ai.offer.is_some() && st.ai.download.is_none(), "Enter on a link answered the offer");
+    crate::secret::pretend(None);
+    h.state_mut().state_mut().ai.token_now(false);
+    h.run();
     h.get_by_label("Token").focus();
     h.run();
     h.get(focused()).type_text("not a token");
@@ -3783,7 +3800,9 @@ fn a_hugging_face_token_is_kept_and_forgotten_and_a_gated_model_waits_for_one() 
     assert!(h.query(by().label_contains("not a Hugging Face token")).is_some(), "not said why");
     h.get_by_label("Cancel").click();
     h.run();
-    assert!(h.state().state().ai.offer.is_none());
+    let ai = &h.state().state().ai;
+    assert!(ai.offer.is_none());
+    assert!(ai.token_typed.is_empty() && ai.token_refused.is_none(), "what was typed outlived its dialog");
     crate::secret::pretend(None);
 }
 
