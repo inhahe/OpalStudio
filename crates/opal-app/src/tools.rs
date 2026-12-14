@@ -382,9 +382,11 @@ static CROP: ToolInfo = ToolInfo {
     name: "Crop",
     icon: icons::CROP,
     key: Key::C,
-    description: "Drag the box to choose what to keep; drag outside a corner to straighten. Enter crops.",
-    help: "A box covers the canvas: drag its corners or edges to resize it, inside it to move it, \
-           or elsewhere to draw a new one. Dragging just outside a corner turns it, to \
+    description: "Drag across the image to choose what to keep, or drag the box's edges; drag outside a \
+                  corner to straighten. Enter crops.",
+    help: "A box covers the canvas: drag across the image to draw the box to keep, or drag its corners \
+           or edges to resize it. Once it is smaller, drag inside it to move it, or outside it to draw \
+           a new one. Dragging just outside a corner turns it, to \
            straighten a tilted photo: the image is turned to match when you crop. Enter, the \
            Crop button or a double-click inside the box crops; Esc puts the box back. Cropping \
            only moves the canvas, so nothing is lost unless Delete cropped pixels is set; a box \

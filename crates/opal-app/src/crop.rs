@@ -196,6 +196,16 @@ fn clip(poly: Vec<Pos2>, a: Pos2, b: Pos2, toward: Pos2, same: bool) -> Vec<Pos2
     out
 }
 
+/// What a drag from `p` (on screen) does to the crop box `b` (`screen` on screen) on canvas
+/// `c`: what the box's part there does, except inside a box that would crop nothing (the
+/// whole canvas, upright, as it starts), where it draws a new box, as a drag across the image
+/// does in other editors' crop tools. Moving that box would only push the canvas off the image.
+fn part_at(screen: &OnScreen, p: Pos2, b: &EditBox, c: &Canvas) -> Part {
+    let part = screen.part_at(p);
+    let crops_nothing = b.canvas() == *c && b.angle.abs() <= 1e-9;
+    if part == Part::Move && crops_nothing { Part::New } else { part }
+}
+
 /// The Crop tool on document `id`'s canvas: the box, its handles, the shade outside it, the
 /// guides, and the Crop and Reset buttons. The box takes drags when `interactive` (not
 /// while Space scrolls the view).
@@ -230,7 +240,8 @@ pub fn canvas_crop(
         && response.drag_started_by(egui::PointerButton::Primary)
         && let Some(origin) = ctx.input(|i| i.pointer.press_origin())
     {
-        d.drag = Some(Drag::Crop(BoxDrag { part: screen.part_at(origin), from: to_doc(origin), start: b }));
+        let part = part_at(&screen, origin, &b, &c);
+        d.drag = Some(Drag::Crop(BoxDrag { part, from: to_doc(origin), start: b }));
     }
     if let Some(&Drag::Crop(drag)) = d.drag.as_ref()
         && interactive
@@ -302,7 +313,7 @@ pub fn canvas_crop(
     {
         let part = match &d.drag {
             Some(Drag::Crop(g)) => g.part,
-            _ => screen.part_at(p),
+            _ => part_at(&screen, p, &b, &c),
         };
         ctx.set_cursor_icon(crate::edit_box::cursor(part));
     }

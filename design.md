@@ -1598,7 +1598,10 @@ the selection itself (see *Transform Selection*).
 ## Image size, crop and rotation
 
 - **Crop tool** (C): a box over the canvas with handles, starting as the whole canvas;
-  dragging outside it draws a new one. Aspect ratio free, the original, or a preset (1:1,
+  dragging outside it draws a new one, and so does dragging inside it while it would crop
+  nothing (the whole canvas, upright), as other editors' crop tools draw one across the
+  image (moving that box would only push the canvas off the image); inside a box of its
+  own, a drag moves it. Aspect ratio free, the original, or a preset (1:1,
   4:3, 3:2, 16:9, 5:4) or custom one, either way round; guides (rule of thirds, grid, or
   none); what is cropped away is darkened (adjustable). **Straighten:** dragging outside
   the box's corners rotates it; the content is turned to match when committed. Enter

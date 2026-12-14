@@ -110,8 +110,9 @@ cargo test --workspace                     # all tests, interface tests included
   centers or the gaps between them evenly: to each other, the canvas, the selection, or the
   active layer (Align to); with the transform box open, it aligns the box (a paste, centered
   on the canvas).
-- **The image.** The Crop tool, with aspect ratios, guides and straightening, and its box's
-  exact numbers by it as for the transform box; Crop to
+- **The image.** The Crop tool (drag across the image to choose what to keep, then Enter),
+  with aspect ratios, guides and straightening, and its box's exact numbers by it as for
+  the transform box; Crop to
   Content; Trim, by transparency or a corner's colour within a tolerance (a scan's white
   margin), from the sides you choose; Reveal All, which grows the canvas to show everything
   the layers hold; Resize Image and Resize Canvas; quarter turns, flips and rotation by any

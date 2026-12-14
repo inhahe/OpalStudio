@@ -1807,6 +1807,50 @@ fn the_crop_tool_crops_to_its_box_on_enter() {
     assert_eq!((c.x, c.y, c.width, c.height), (20, 30, 60, 40));
 }
 
+/// Drags on the active image's canvas from `from` to `to` (document pixels), with whatever
+/// tool is chosen.
+fn drag_on_canvas(h: &mut Harness<'static, OpalApp>, from: [f32; 2], to: [f32; 2]) {
+    let v = h.state().state().active().unwrap().view;
+    let ppp = h.ctx.pixels_per_point();
+    let at = |[x, y]: [f32; 2]| v.screen_rect.min + v.to_screen(egui::vec2(x, y)) / ppp;
+    h.hover_at(at(from));
+    h.run();
+    h.drag_at(at(from));
+    h.run();
+    for k in [0.25, 0.5, 0.75, 1.0] {
+        h.hover_at(at([from[0] + (to[0] - from[0]) * k, from[1] + (to[1] - from[1]) * k]));
+        h.run();
+    }
+    h.drop_at(at(to));
+    h.run();
+}
+
+/// As the Crop tool is first chosen, its box is the whole canvas: a drag across the image
+/// draws the box to crop to (as other editors' crop tools do), rather than moving the whole
+/// canvas's box; once there is a box of its own, a drag inside it moves it.
+#[test]
+fn a_drag_across_the_image_draws_the_crop_box_and_enter_crops_to_it() {
+    let _gpu = gpu_lock();
+    let mut h = harness();
+    image_of(&mut h, 400, 300);
+    h.key_press(egui::Key::C);
+    h.run();
+    drag_on_canvas(&mut h, [100.0, 80.0], [300.0, 220.0]);
+    let b = h.state().state().active().unwrap().crop.expect("a box");
+    assert_eq!(b.canvas().rect(), opal_core::geom::IRect::new(100, 80, 300, 220), "not the box dragged: {b:?}");
+    // Inside its own box, a drag moves it.
+    drag_on_canvas(&mut h, [200.0, 150.0], [210.0, 160.0]);
+    let b = h.state().state().active().unwrap().crop.expect("a box");
+    assert_eq!(b.canvas().rect(), opal_core::geom::IRect::new(110, 90, 310, 230), "not moved: {b:?}");
+    h.key_press(egui::Key::Enter);
+    h.run();
+    h.state_mut().state_mut().finish_edits();
+    h.run();
+    let d = h.state().state().active().unwrap();
+    assert_eq!(d.doc().canvas.rect(), opal_core::geom::IRect::new(110, 90, 310, 230), "not cropped to the box");
+    assert_eq!(d.history.undo_label(), Some("Crop"));
+}
+
 #[test]
 fn space_keeps_the_crop_box_while_it_scrolls_the_view() {
     let _gpu = gpu_lock();
