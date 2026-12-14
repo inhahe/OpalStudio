@@ -672,35 +672,36 @@ mod tests {
     fn a_client_trickling_its_request_or_repeating_a_header_is_cut_off() {
         let server = HttpServer::start(0, TOKEN.to_owned(), || Box::new(Echo)).unwrap();
         let port = server.port();
-        // A header line now and then, never ending the request, until the server ends the
-        // connection. That is seen by reading (its end, or a reset), when it happens: a write
-        // fails only once the system has had word of it, which may be seconds later under load.
+        // A header line every 200 ms (the read's timeout), never ending the request, until the
+        // server ends the connection: seen by reading (its end, or a reset), not by a write
+        // failing, as TCP lets a client go on sending after the server's close, and a write
+        // fails only once a reset has come back, if one ever does.
+        use std::io::ErrorKind;
         let mut conn = TcpStream::connect(("127.0.0.1", port)).unwrap();
         conn.write_all(format!("POST /mcp HTTP/1.1\r\nHost: localhost:{port}\r\n").as_bytes()).unwrap();
+        conn.set_read_timeout(Some(Duration::from_millis(200))).unwrap();
         let started = Instant::now();
-        let mut reader = conn.try_clone().unwrap();
-        let ended = Arc::new(AtomicBool::new(false));
-        let trickling = {
-            let ended = ended.clone();
-            std::thread::spawn(move || {
-                while !ended.load(Ordering::Relaxed) && started.elapsed() < Duration::from_secs(4) {
-                    std::thread::sleep(Duration::from_millis(200));
-                    if conn.write_all(b"X-A: b\r\n").is_err() {
-                        break;
+        let mut answered = Vec::new();
+        let cut = loop {
+            let mut buf = [0; 256];
+            match conn.read(&mut buf) {
+                Ok(0) => break true,
+                Ok(n) => answered.extend_from_slice(&buf[..n]),
+                Err(e) if matches!(e.kind(), ErrorKind::ConnectionReset | ErrorKind::ConnectionAborted) => break true,
+                Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+                    if started.elapsed() > IDLE * 6 {
+                        break false;
                     }
+                    let _ = conn.write_all(b"X-A: b\r\n");
                 }
-            })
-        };
-        reader.set_read_timeout(Some(Duration::from_secs(4))).unwrap();
-        let cut = match reader.read_to_end(&mut Vec::new()) {
-            Ok(_) => true,
-            Err(e) => matches!(e.kind(), std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::ConnectionAborted),
+                Err(e) => panic!("reading: {e}"),
+            }
         };
         let held = started.elapsed();
-        ended.store(true, Ordering::Relaxed);
-        trickling.join().unwrap();
-        // (Cut after IDLE, a second in tests; the rest is room for a loaded machine.)
-        assert!(cut && held < Duration::from_secs(3), "held for {held:?} (cut: {cut})");
+        // Cut, and by the deadline for the whole request (not answered, nor closed at once for
+        // another reason), with room to spare for a loaded machine.
+        assert!(cut && answered.is_empty(), "not cut ({cut}), or answered: {:?}", String::from_utf8_lossy(&answered));
+        assert!(held >= IDLE.mul_f64(0.9) && held < IDLE * 4, "held for {held:?}");
         // The same header line over and over counts as many lines.
         let many = format!("POST /mcp HTTP/1.1\r\nHost: localhost:{port}\r\n{}\r\n", "X-A: b\r\n".repeat(HEADERS + 1));
         assert_eq!(exchange(port, &many).0, 431);
