@@ -96,6 +96,10 @@ pub enum Cmd {
     StraightenLayers,
     ClearMeasurement,
     ClearColorSamplers,
+    ResetColors,
+    SwapColors,
+    FillPrimary,
+    FillSecondary,
     FlipHorizontal,
     FlipVertical,
     FileInfo,
@@ -162,8 +166,12 @@ const fn plain(key: Key) -> KeyboardShortcut {
     KeyboardShortcut::new(Modifiers::NONE, key)
 }
 
+const fn alt(key: Key) -> KeyboardShortcut {
+    KeyboardShortcut::new(Modifiers::ALT, key)
+}
+
 impl Cmd {
-    pub const ALL: [Cmd; 118] = [
+    pub const ALL: [Cmd; 122] = [
         Cmd::New,
         Cmd::Open,
         Cmd::Save,
@@ -250,6 +258,10 @@ impl Cmd {
         Cmd::StraightenLayers,
         Cmd::ClearMeasurement,
         Cmd::ClearColorSamplers,
+        Cmd::ResetColors,
+        Cmd::SwapColors,
+        Cmd::FillPrimary,
+        Cmd::FillSecondary,
         Cmd::FlipHorizontal,
         Cmd::FlipVertical,
         Cmd::FileInfo,
@@ -988,6 +1000,37 @@ impl Cmd {
                  canvas as it is, as one history state. The line turns with them.",
                 &[],
             ),
+            Cmd::ResetColors => i(
+                "Reset Colors",
+                icons::RESET_COLORS,
+                "Make the primary color black and the secondary white.",
+                "The painting tools paint with the primary color; the swatches in the Tools group show \
+                 both, and a click on one changes it.",
+                const { &[plain(Key::D)] },
+            ),
+            Cmd::SwapColors => i(
+                "Swap Colors",
+                icons::SWAP,
+                "Swap the primary and secondary colors.",
+                "The painting tools paint with the primary color.",
+                const { &[plain(Key::X)] },
+            ),
+            Cmd::FillPrimary => i(
+                "Fill with Primary Color",
+                icons::FILL_PRIMARY,
+                "Fill what is selected on the active layer with the primary color.",
+                "With nothing selected, the whole canvas; as much of each pixel as it is selected, as \
+                 one history state. The Fill tool (G) fills what is like the pixel clicked instead.",
+                const { &[alt(Key::Backspace)] },
+            ),
+            Cmd::FillSecondary => i(
+                "Fill with Secondary Color",
+                icons::FILL_SECONDARY,
+                "Fill what is selected on the active layer with the secondary color.",
+                "With nothing selected, the whole canvas; as much of each pixel as it is selected, as \
+                 one history state.",
+                const { &[ctrl(Key::Backspace)] },
+            ),
             Cmd::ClearColorSamplers => i(
                 "Clear Color Samplers",
                 icons::CLEAR_SAMPLERS,
@@ -1460,7 +1503,15 @@ pub static RIBBON: &[Tab] = &[
                 description: "Acting on what is selected, as much of each pixel as it is selected.",
                 large: 1,
                 icons: false,
-                cmds: &[Cmd::Clear, Cmd::Cut, Cmd::CropToSelection, Cmd::LayerViaCopy, Cmd::LayerViaCut],
+                cmds: &[
+                    Cmd::Clear,
+                    Cmd::FillPrimary,
+                    Cmd::FillSecondary,
+                    Cmd::Cut,
+                    Cmd::CropToSelection,
+                    Cmd::LayerViaCopy,
+                    Cmd::LayerViaCut,
+                ],
             },
         ],
     },
@@ -1868,6 +1919,12 @@ pub fn availability(st: &AppState, cmd: Cmd) -> Result<(), String> {
         // refused while one is locked, by `resize_image`, through `locked_layer`.)
         ResizeImage => needs_doc(),
         FileInfo => needs_doc(),
+        ResetColors | SwapColors => Ok(()),
+        FillPrimary | FillSecondary => {
+            let d = st.active().ok_or("Open or create an image first.")?;
+            let layer = d.active_layer().ok_or("Choose a layer to fill on.")?;
+            crate::paint_tool::target(d.doc(), layer, || opal_core::document::ObjectId(0)).map(|_| ())
+        }
         ClearColorSamplers => {
             let d = st.active().ok_or("Open or create an image first.")?;
             if d.samplers.is_empty() {

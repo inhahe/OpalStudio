@@ -681,6 +681,15 @@ pub fn tool_settings_panel(ui: &mut egui::Ui, st: &mut AppState) {
     if tool == crate::tools::ToolId::Object {
         crate::object_tool::panel(ui, st);
     }
+    if matches!(tool, crate::tools::ToolId::Brush | crate::tools::ToolId::Fill) {
+        ui.separator();
+        ui.horizontal(|ui| {
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(40.0, 40.0), egui::Sense::hover());
+            crate::color_picker::swatches(ui, st, rect);
+            let hint = "Alt+click on the image picks a color. D: black and white; X: swap them.";
+            ui.add(egui::Label::new(RichText::new(hint).small().color(st.palette.weak_text)).wrap());
+        });
+    }
     if tool == crate::tools::ToolId::ColorSampler {
         ui.separator();
         command_buttons(ui, st, &[Cmd::ClearColorSamplers]);

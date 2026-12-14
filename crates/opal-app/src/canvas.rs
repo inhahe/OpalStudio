@@ -109,6 +109,8 @@ pub fn canvas_ui(ui: &mut egui::Ui, st: &mut AppState, id: DocId) {
     let new_sampler = crate::color_sampler::shown_by(st.tool_settings(ToolId::ColorSampler), "sampler.model");
     let object_combine =
         opal_core::mask::Combine::named(&st.tool_settings(ToolId::Object).choice("object.combine")).unwrap_or_default();
+    let paint_opts = crate::paint_tool::Options::of(st, st.tool());
+    let mut asked = None;
     let ms = st.tool_settings(ToolId::Move).clone();
     let select = crate::select_tool::Options::of(st.tool_settings(ToolId::Select));
     let outlining = crate::outline_tool::Options::of(st.tool_settings(ToolId::Outline));
@@ -377,6 +379,15 @@ pub fn canvas_ui(ui: &mut egui::Ui, st: &mut AppState, id: DocId) {
     } else if matches!(d.drag, Some(Drag::Sampler(_))) {
         d.give_up_drag();
     }
+    // The painting tools: a stroke painted, a color picked, a fill.
+    let painting = matches!(tool, ToolId::Brush | ToolId::Eraser | ToolId::Fill);
+    if painting && !boxed {
+        let v = d.view;
+        asked = crate::paint_tool::canvas(&ctx, d, &response, &|p| to_doc(p, &v), tool, paint_opts, &mut notice);
+    } else if matches!(d.drag, Some(Drag::Paint(_))) {
+        // The tool changed (Space made it the hand, a box opened) mid-stroke: the stroke is given up.
+        d.give_up_drag();
+    }
     // The AI Object tool: an object pointed at, by clicks and a box.
     let object_frame = if tool == ToolId::Object && !boxed {
         let v = d.view;
@@ -394,9 +405,15 @@ pub fn canvas_ui(ui: &mut egui::Ui, st: &mut AppState, id: DocId) {
         ToolId::Zoom if ctx.input(|i| i.modifiers.alt) => CursorIcon::ZoomOut,
         ToolId::Zoom => CursorIcon::ZoomIn,
         ToolId::Move => CursorIcon::Move,
-        ToolId::Select | ToolId::Outline | ToolId::Object | ToolId::Crop | ToolId::Measure | ToolId::ColorSampler => {
-            CursorIcon::Crosshair
-        }
+        ToolId::Select
+        | ToolId::Outline
+        | ToolId::Object
+        | ToolId::Crop
+        | ToolId::Measure
+        | ToolId::ColorSampler
+        | ToolId::Brush
+        | ToolId::Eraser
+        | ToolId::Fill => CursorIcon::Crosshair,
     };
     // The boxes set their own cursors, by the handle under the pointer.
     // The crop box belongs to the chosen tool, so it stays while Space scrolls the view.
@@ -603,6 +620,12 @@ pub fn canvas_ui(ui: &mut egui::Ui, st: &mut AppState, id: DocId) {
     if tool == ToolId::Object && !boxed {
         crate::object_tool::draw(ui, d, object_frame, palette.accent, rect, &to_screen);
     }
+    // The brush's outline round the pointer.
+    if let (Some(o), true, Some(p)) =
+        (paint_opts.filter(|_| tool != ToolId::Fill), painting && !boxed, response.hover_pos())
+    {
+        crate::paint_tool::draw_tip(ui, p, to_doc(p, &view), o.brush.size, rect, &to_screen);
+    }
     // The color samplers, whatever the tool.
     if !d.samplers.is_empty() {
         crate::color_sampler::draw(ui, d, palette.accent, rect, &to_screen);
@@ -641,6 +664,11 @@ pub fn canvas_ui(ui: &mut egui::Ui, st: &mut AppState, id: DocId) {
         crate::crop::canvas_crop(ui, st, id, &response, rect, !space && !held_turn);
     } else if tool == ToolId::Select {
         crate::select_tool::draw_box(ui, st, id, &response, rect, &to_screen);
+    }
+    match asked {
+        Some(crate::paint_tool::Asked::Pick(at)) => st.pick_color(id, at),
+        Some(crate::paint_tool::Asked::Fill(at)) => st.bucket_fill(id, at, None),
+        None => {}
     }
     if let Some(n) = notice {
         st.notify(n);

@@ -2457,6 +2457,55 @@ versions, Upright, the Browse panel). Decided so far; the rest is settled when P
 
 ## Painting and retouching tools
 
+### Built so far
+
+Milestone 3 is under way. What paints now:
+
+- **The engine** (`opal_core::paint`): a stroke (`Stroke`) lays dabs of a round tip along its
+  path, as far apart as its spacing (a share of its size; the path's leftover carried to the
+  next move, so dabs are evenly spaced however the pointer moves). Each dab adds to how much
+  of every pixel the stroke covers: `c ← c + a(1 − c)`, `a` the tip's coverage there times
+  the flow, so paint builds up as the stroke passes again. What the stroke paints is that
+  coverage at its opacity, as much as the selection lets it, over the bitmap as the stroke
+  found it: passing again never covers more than the opacity. The tip's hardness is how much
+  of it, from its middle, is wholly paint, the rest falling off smoothly (smoothstep); its
+  edge is smoothed over a pixel, or not (the Pencil: each pixel by its middle, a pixel at
+  least). It paints a color (laid over in linear light, premultiplied) or erases (to
+  transparency). Only the tiles a dab touches are made anew, in parallel; the rest stay shared.
+  `lay` puts paint over what a fill covers; `flood` finds what a fill from a pixel reaches
+  (every channel, opacity too, within a tolerance of the seed's, 8-bit sRGB; joined to it by
+  a side, scanline by scanline, or anywhere).
+- **Where it paints:** the active layer's topmost pixel object (`paint_tool::target`); a layer
+  with no objects gets one, at the document's corner, made by its first stroke. Refused, the
+  status bar saying why: a locked layer, a hidden one, a group, or a layer whose topmost object
+  is an image kept whole (placed or transformed: rasterize it first).
+- **The Brush** (B; variants Paint and Pencil) and **the Eraser** (E): size, hardness,
+  opacity, flow, spacing (advanced). A drag is a stroke: an edit pending (`Drag::Paint`),
+  carried on each frame and committed when the button is let go, one history state (*Brush
+  stroke*, *Erase*); Esc, or the tool changing under it (Space, a box), gives it up.
+  Shift+click strokes a straight line from where the last ended (`DocState::painted_to`).
+  [ and ] make the tip smaller and larger (by a quarter). The tip's outline follows the pointer.
+- **The Fill tool** (G): a click fills what is like the pixel clicked (tolerance, contiguous
+  or anywhere, by the active layer's own pixels or the image as it shows) with the primary
+  color at its opacity, on the active layer, on the canvas and within the selection: an edit
+  off the interface thread, one history state.
+- **Edit › Fill with Primary Color** (Alt+Backspace) and **with Secondary Color**
+  (Ctrl+Backspace): what is selected on the active layer (the canvas, if nothing is), as much
+  of each pixel as it is selected.
+- **Colors:** the primary and secondary (`AppState::colors`, linear, not premultiplied; black
+  and white to begin with), shown as two swatches after the tools in the Tools group and in
+  the Brush's and Fill tool's settings. D resets them, X swaps them; Alt+click with a painting
+  tool picks the color the image shows there, opaque, as the primary. A click on a swatch
+  opens the picker, version 1 (`color_picker`): a square of saturation and value for the hue,
+  a hue strip, an opacity slider, and the sRGB values as numbers and hex, all in sRGB-encoded
+  HSV; it changes the color as it goes, and keeps the hue through greys.
+- **Scripts:** `paint` (points, erase, and the tip's size, hardness, opacity, flow, pencil;
+  else the tool's settings), `bucket_fill` (x, y, tolerance, contiguous, sample, opacity),
+  `fill_primary`, `fill_secondary`, `reset_colors`, `swap_colors`, `set_colors` and the
+  `colors` query.
+- To come of milestone 3: pen pressure and dynamics, smoothing, blend modes, patterns and
+  gradients, Quick Mask, symmetry, the rest of the brush settings and tools.
+
 ### One engine; tools are presets of it
 
 Every painting and retouching tool is a preset of one brush engine, so every brush setting

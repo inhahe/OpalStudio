@@ -84,6 +84,7 @@ impl Paint {
 /// A stroke being painted on a bitmap (a pixel object's, its pixel `(0, 0)` at `offset` in the
 /// document): what the bitmap was as it began, how much of each pixel the stroke covers so
 /// far, and the bitmap as it leaves it.
+#[derive(Clone)]
 pub struct Stroke {
     pub brush: Brush,
     pub paint: Paint,

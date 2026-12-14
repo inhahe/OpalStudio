@@ -187,6 +187,13 @@ pub struct AppState {
     pub show_console: bool,
     /// Whether the Info panel should come to the front (the Color Sampler tool chosen).
     pub show_info: bool,
+    /// The colors the painting tools paint with, primary and secondary (linear, not
+    /// premultiplied); see `paint_tool`.
+    pub colors: [opal_core::tile::PixelF32; 2],
+    /// Which of them the color picker is open on, if it is, and the hue, saturation and value
+    /// it shows (the hue kept through greys); see `color_picker`.
+    pub picking: Option<usize>,
+    pub picker_hsv: [f32; 3],
     /// Whether scripts shut out should be let in again (the user started one).
     pub let_scripts_in: bool,
     /// Whether Connect an Assistant is open.
@@ -429,6 +436,9 @@ impl AppState {
             scripts_file: None,
             show_console: false,
             show_info: false,
+            colors: crate::paint_tool::DEFAULT_COLORS,
+            picking: None,
+            picker_hsv: [0.0, 0.0, 0.0],
             scripts_unserved: None,
             let_scripts_in: false,
             assistant_open: false,
@@ -824,6 +834,10 @@ impl AppState {
                 d.samplers.clear();
                 d.samplers_changed();
             }
+            Cmd::ResetColors => self.colors = crate::paint_tool::DEFAULT_COLORS,
+            Cmd::SwapColors => self.colors.swap(0, 1),
+            Cmd::FillPrimary => self.fill_selected(false),
+            Cmd::FillSecondary => self.fill_selected(true),
             Cmd::Trim => self.trim = Some(self.last_trim.clone()),
             Cmd::RevealAll => self.reveal_all(),
             Cmd::Defringe => self.defringe = Some(self.last_defringe),

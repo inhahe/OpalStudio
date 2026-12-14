@@ -851,6 +851,30 @@ Remove every color sampler from the image.
 |---|---|---|
 | `document` | document | The image, by id. Default: the active image. |
 
+### `reset_colors`
+
+Make the primary color black and the secondary white.
+
+### `swap_colors`
+
+Swap the primary and secondary colors.
+
+### `fill_primary`
+
+Fill what is selected on the active layer with the primary color.
+
+| Parameter | Kind | |
+|---|---|---|
+| `document` | document | The image, by id. Default: the active image. |
+
+### `fill_secondary`
+
+Fill what is selected on the active layer with the secondary color.
+
+| Parameter | Kind | |
+|---|---|---|
+| `document` | document | The image, by id. Default: the active image. |
+
 ### `flip_horizontal`
 
 Mirror the whole image left to right.
@@ -1086,6 +1110,44 @@ Puts pixels into an image, at a place on its canvas: as a new layer above the ac
 | `data` | text | The pixels in base64, if not in shared memory (a request is at most 1 MB). Default: none: they are in shm. |
 | `name` | text | The new layer's name. Default: a numbered one. |
 
+### `set_colors`
+
+Sets the colors the painting tools paint with, and answers with them as the colors query does.
+
+| Parameter | Kind | |
+|---|---|---|
+| `primary` | any | [red, green, blue] or [red, green, blue, alpha], sRGB, 0 to 255. Default: as it is. |
+| `secondary` | any | As primary. Default: as it is. |
+
+### `paint`
+
+Paints a stroke through points on the active layer with the primary color, as the Brush does (or erases, as the Eraser does): within the selection, if anything is selected; one history state. The tip as the tool's settings say, unless given.
+
+| Parameter | Kind | |
+|---|---|---|
+| `document` | document | The image, by id. Default: the active image. |
+| `points` (required) | points | The stroke's path, each [x, y] in pixels from the canvas's top-left corner: dabs of the tip along it, a single one for one point. |
+| `erase` | bool | Erase to transparency, as the Eraser does, rather than paint. Default: false. |
+| `size` | number | The tip's diameter, in pixels. From 1.0 to 5000.0. Default: the tool's. |
+| `hardness` | number | How much of the tip, from its middle, is wholly paint, in percent. From 0.0 to 100.0. Default: the tool's. |
+| `opacity` | number | The most the stroke covers, in percent. From 1.0 to 100.0. Default: the tool's. |
+| `flow` | number | How much each dab adds, in percent. From 1.0 to 100.0. Default: the tool's. |
+| `pencil` | bool | Each pixel painted or not, the edge hard (the Brush's Pencil variant). Default: the Brush's variant. |
+
+### `bucket_fill`
+
+Fills what is like the pixel at x, y with the primary color, on the active layer, as the Fill tool does: the pixels within the tolerance of its color, joined to it or anywhere, on the canvas and within the selection. One history state.
+
+| Parameter | Kind | |
+|---|---|---|
+| `document` | document | The image, by id. Default: the active image. |
+| `x` (required) | number | The pixel's column, from the canvas's left edge. From -1.7976931348623157e+308 to 1.7976931348623157e+308. |
+| `y` (required) | number | The pixel's row, from the canvas's top edge. From -1.7976931348623157e+308 to 1.7976931348623157e+308. |
+| `tolerance` | number | How far each channel (opacity too) may be from the pixel's, from 0 to 255. From 0.0 to 255.0. Default: the Fill tool's. |
+| `contiguous` | bool | Only what is joined to the pixel; false, every pixel like it. Default: the Fill tool's. |
+| `sample` | `layer`, `image` | What decides which pixels are like it: the active layer's own pixels, or the image as it shows. Default: the Fill tool's. |
+| `opacity` | number | How much the fill covers, in percent. From 1.0 to 100.0. Default: the Fill tool's. |
+
 ### `select_object`
 
 Selects the object pointed at, as the AI Object tool does: points in it, points out of it and a box round it (one of them at least), found by its model (Preferences › AI models; refused if it is not downloaded: download_model downloads it). Answers with what is selected then, as the selection query does.
@@ -1232,6 +1294,10 @@ An image's history, a tree: each state kept (its id, what made it, when, the sta
 ### `preferences`
 
 Every preference: for each, its key, label, section, help, value and default, and what it takes (its range or choices). set_preference changes them.
+
+### `colors`
+
+The colors the painting tools paint with: primary and secondary, each [red, green, blue, alpha], sRGB, 0 to 255.
 
 ### `models`
 

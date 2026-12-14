@@ -337,6 +337,18 @@ impl OpalApp {
                 self.st.queue.push(cmd);
             }
         }
+        // [ and ] make the Brush's or the Eraser's tip smaller and larger.
+        let tool = self.st.tool();
+        if matches!(tool, ToolId::Brush | ToolId::Eraser) {
+            let key = if tool == ToolId::Brush { "brush.size" } else { "eraser.size" };
+            for (k, by) in [(Key::OpenBracket, 1.0 / 1.25), (Key::CloseBracket, 1.25)] {
+                if ctx.input_mut(|i| took(i, k)) {
+                    let s = self.st.tool_settings.get_mut(&tool).expect("every tool has settings");
+                    let size = (s.f64(key) * by).round().clamp(1.0, 5000.0);
+                    s.set(key, crate::settings::Value::Float(size));
+                }
+            }
+        }
         // (The Rotate View tool's key chooses it when let go: see `rotate_key`.)
         for t in ToolId::ALL.into_iter().filter(|&t| t != ToolId::RotateView) {
             if ctx.input_mut(|i| took(i, t.info().key)) {
@@ -498,6 +510,10 @@ impl OpalApp {
                 d.revision += 1;
             }
             return;
+        }
+        // A stroke of the Brush or the Eraser takes Esc, giving it up.
+        if matches!(d.drag, Some(crate::doc::Drag::Paint(_))) && ctx.input_mut(|i| took(i, Key::Escape)) {
+            return d.give_up_drag();
         }
         // An object pointed at with the AI Object tool takes Enter and Esc (ending it, its
         // selection kept) and Backspace (taking its last point back), before any command does;

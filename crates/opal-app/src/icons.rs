@@ -162,6 +162,20 @@ pub const OUTLINE: char = '\u{e756}';
 pub const LAYER_PIXELS: char = '\u{f697}';
 /// A picture with a sparkle: what a model finds in it (Select Subject).
 pub const SELECT_SUBJECT: char = '\u{f01f1}';
+/// The Brush tool, and its Paint variant.
+pub const BRUSH: char = '\u{f592}';
+/// The Brush's Pencil variant.
+pub const PENCIL: char = '\u{e8d7}';
+/// The Eraser tool.
+pub const ERASER: char = '\u{e5ec}';
+/// The Fill tool.
+pub const FILL_TOOL: char = '\u{f595}';
+/// Edit › Fill with Primary Color.
+pub const FILL_PRIMARY: char = '\u{f2f9}';
+/// Edit › Fill with Secondary Color.
+pub const FILL_SECONDARY: char = '\u{f2f5}';
+/// Reset Colors: black and white.
+pub const RESET_COLORS: char = '\u{f2bd}';
 /// The AI Object tool: a pointer clicking.
 pub const SELECT_OBJECT: char = '\u{e445}';
 pub const DOWNLOAD: char = '\u{f150}';

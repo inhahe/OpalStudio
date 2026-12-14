@@ -50,6 +50,7 @@ pub fn show_all(ctx: &egui::Context, st: &mut AppState) {
         model_offer(ctx, st);
     }
     preferences(ctx, st);
+    crate::color_picker::picker(ctx, st);
     about(ctx, st);
     crate::assistant::window(ctx, st);
     gallery(ctx, st);

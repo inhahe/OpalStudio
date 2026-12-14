@@ -184,6 +184,11 @@ RMBG-2.0, gated on Hugging Face (downloading it needs the user's account and a t
 - SAM 3 as an optional download.
 
 ## 3. Painting
+Under way, taken up before the rest of A (asked for in December 2026). Done: the brush engine
+(a round tip; size, hardness, opacity, flow, spacing; antialiasing on or off), the Brush
+(Paint and Pencil), the Eraser (to transparency), the Fill tool and Edit › Fill with the primary
+or secondary color, the eyedropper (Alt+click), primary and secondary colors (D, X), and the
+color picker's first version.
 - The brush engine that every painting and retouching tool is a preset of: what it paints
   with, how it combines, where it may act, dynamics.
 - Brush settings, basic and advanced: tip falloff curve, roundness, angle, image tips;

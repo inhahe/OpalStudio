@@ -16,6 +16,9 @@ pub enum ToolId {
     Measure,
     ColorSampler,
     Object,
+    Brush,
+    Eraser,
+    Fill,
 }
 
 /// What the user needs to know about a tool.
@@ -78,11 +81,14 @@ impl ToolId {
     }
 
     /// Every tool, in toolbar order.
-    pub const ALL: [ToolId; 10] = [
+    pub const ALL: [ToolId; 13] = [
         ToolId::Move,
         ToolId::Select,
         ToolId::Outline,
         ToolId::Object,
+        ToolId::Brush,
+        ToolId::Eraser,
+        ToolId::Fill,
         ToolId::Crop,
         ToolId::Measure,
         ToolId::ColorSampler,
@@ -103,6 +109,9 @@ impl ToolId {
             ToolId::Measure => &MEASURE,
             ToolId::ColorSampler => &COLOR_SAMPLER,
             ToolId::Object => &OBJECT,
+            ToolId::Brush => &BRUSH,
+            ToolId::Eraser => &ERASER,
+            ToolId::Fill => &FILL,
         }
     }
 }
@@ -274,6 +283,174 @@ static OUTLINE: ToolInfo = ToolInfo {
            selects each of its lobes. Holding Shift as it begins adds to what is selected, Alt takes \
            away, and both keep only what is in both (or choose with Combine).",
     settings: OUTLINE_SETTINGS,
+    variants: None,
+};
+
+/// The settings of a tool that paints strokes (`prefix`: `brush` or `eraser`, its settings'
+/// keys' first part; `section`, its name).
+macro_rules! stroke_settings {
+    ($prefix:literal, $section:literal, $size:literal, $hardness:literal) => {
+        [
+            Def {
+                key: concat!($prefix, ".size"),
+                label: "Size",
+                help: "The tip's diameter, in pixels. [ and ] make it smaller and larger.",
+                section: $section,
+                kind: Kind::Float { min: 1.0, max: 5000.0, decimals: 0, suffix: " px", log: true },
+                default: Init::Float($size),
+                advanced: false,
+            },
+            Def {
+                key: concat!($prefix, ".hardness"),
+                label: "Hardness",
+                help: "How much of the tip, from its middle, is wholly paint; the rest fades to its edge.",
+                section: $section,
+                kind: Kind::Float { min: 0.0, max: 100.0, decimals: 0, suffix: "%", log: false },
+                default: Init::Float($hardness),
+                advanced: false,
+            },
+            Def {
+                key: concat!($prefix, ".opacity"),
+                label: "Opacity",
+                help: "The most a stroke covers what it passes over, however often it passes.",
+                section: $section,
+                kind: Kind::Float { min: 1.0, max: 100.0, decimals: 0, suffix: "%", log: false },
+                default: Init::Float(100.0),
+                advanced: false,
+            },
+            Def {
+                key: concat!($prefix, ".flow"),
+                label: "Flow",
+                help: "How much each dab of the tip adds: below 100%, paint builds up as the stroke \
+                       passes again, to its opacity at most.",
+                section: $section,
+                kind: Kind::Float { min: 1.0, max: 100.0, decimals: 0, suffix: "%", log: false },
+                default: Init::Float(100.0),
+                advanced: false,
+            },
+            Def {
+                key: concat!($prefix, ".spacing"),
+                label: "Spacing",
+                help: "How far apart the tip's dabs are laid along the stroke, as a share of its size: \
+                       more is quicker, and beaded once dabs no longer overlap.",
+                section: $section,
+                kind: Kind::Float { min: 1.0, max: 200.0, decimals: 0, suffix: "%", log: false },
+                default: Init::Float(10.0),
+                advanced: true,
+            },
+        ]
+    };
+}
+
+const BRUSH_STROKE: [Def; 5] = stroke_settings!("brush", "Brush", 30.0, 80.0);
+const ERASER_STROKE: [Def; 5] = stroke_settings!("eraser", "Eraser", 50.0, 80.0);
+
+pub static BRUSH_SETTINGS: &[Def] = &[
+    Def {
+        key: "brush.variant",
+        label: "Variant",
+        help: "Paint: the tip's edge smooth. Pencil: each pixel painted or not, for pixel art and \
+               hard-edged lines.",
+        section: "Brush",
+        kind: Kind::Choice(&[("paint", "Paint"), ("pencil", "Pencil")]),
+        default: Init::Choice("paint"),
+        advanced: false,
+    },
+    BRUSH_STROKE[0],
+    BRUSH_STROKE[1],
+    BRUSH_STROKE[2],
+    BRUSH_STROKE[3],
+    BRUSH_STROKE[4],
+];
+
+static BRUSH: ToolInfo = ToolInfo {
+    id: "brush",
+    name: "Brush",
+    icon: icons::BRUSH,
+    key: Key::B,
+    description: "Drag to paint with the primary color; Shift+click paints a straight line, Alt+click picks a color.",
+    help: "Drag across the active layer to paint with the primary color (the swatches in the Tools \
+           group; a click on one changes it, D makes them black and white, X swaps them). Each \
+           stroke is one history state; Esc while painting gives it up. Shift+click paints a \
+           straight line from where the last stroke ended; Alt+click picks the color the image \
+           shows there. [ and ] make the tip smaller and larger. Paint goes only where something \
+           is selected, if anything is. Size, hardness, opacity, flow and spacing are in the tool \
+           settings; the Pencil variant paints each pixel or not, its edge hard.",
+    settings: BRUSH_SETTINGS,
+    variants: Some(Variants { key: "brush.variant", icons: &[icons::BRUSH, icons::PENCIL] }),
+};
+
+pub static ERASER_SETTINGS: &[Def] = &ERASER_STROKE;
+
+static ERASER: ToolInfo = ToolInfo {
+    id: "eraser",
+    name: "Eraser",
+    icon: icons::ERASER,
+    key: Key::E,
+    description: "Drag to erase the active layer's pixels to transparency.",
+    help: "Drag across the active layer to erase what it shows there, to transparency, as much as \
+           the tip covers. Each stroke is one history state; Esc while erasing gives it up. \
+           Shift+click erases a straight line from where the last stroke ended. [ and ] make the \
+           tip smaller and larger. Only what is selected is erased, if anything is.",
+    settings: ERASER_SETTINGS,
+    variants: None,
+};
+
+pub static FILL_SETTINGS: &[Def] = &[
+    Def {
+        key: "fill.tolerance",
+        label: "Tolerance",
+        help: "How far each channel of a pixel's color (its opacity too) may be from the color \
+               clicked for it to be filled, from 0 (the same) to 255 (any).",
+        section: "Fill",
+        kind: Kind::Float { min: 0.0, max: 255.0, decimals: 0, suffix: "", log: false },
+        default: Init::Float(32.0),
+        advanced: false,
+    },
+    Def {
+        key: "fill.contiguous",
+        label: "Contiguous",
+        help: "Fill only what is joined to the pixel clicked; off, every pixel like it, anywhere.",
+        section: "Fill",
+        kind: Kind::Bool,
+        default: Init::Bool(true),
+        advanced: false,
+    },
+    Def {
+        key: "fill.sample",
+        label: "Look at",
+        help: "What decides which pixels are like the one clicked: the active layer's own pixels, \
+               or the image as it shows, all its layers together. The fill goes on the active \
+               layer either way.",
+        section: "Fill",
+        kind: Kind::Choice(&[("layer", "The active layer"), ("image", "The image")]),
+        default: Init::Choice("layer"),
+        advanced: false,
+    },
+    Def {
+        key: "fill.opacity",
+        label: "Opacity",
+        help: "How much the fill covers what it fills.",
+        section: "Fill",
+        kind: Kind::Float { min: 1.0, max: 100.0, decimals: 0, suffix: "%", log: false },
+        default: Init::Float(100.0),
+        advanced: false,
+    },
+];
+
+static FILL: ToolInfo = ToolInfo {
+    id: "fill",
+    name: "Fill",
+    icon: icons::FILL_TOOL,
+    key: Key::G,
+    description: "Click to fill what is like the pixel clicked with the primary color.",
+    help: "Click on the image to fill, on the active layer, what is like the pixel clicked with the \
+           primary color: the pixels within the tolerance of its color, joined to it (or anywhere, \
+           with Contiguous off), on the canvas and within the selection, if anything is selected. \
+           What is like it is decided by the active layer's own pixels, or by the image as it \
+           shows (Look at). One history state. Alt+click picks a color; Edit › Fill with Primary \
+           Color (Alt+Backspace) fills what is selected instead.",
+    settings: FILL_SETTINGS,
     variants: None,
 };
 

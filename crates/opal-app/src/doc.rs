@@ -257,6 +257,8 @@ pub enum Drag {
     Measure(crate::measure_tool::MeasureDrag),
     /// A color sampler's.
     Sampler(crate::color_sampler::SamplerDrag),
+    /// A stroke of the Brush or the Eraser (boxed: it holds the stroke's coverage).
+    Paint(Box<crate::paint_tool::PaintDrag>),
 }
 
 /// Where a drag turning the view began: the pointer's bearing from the view's middle
@@ -316,6 +318,9 @@ pub struct DocState {
     /// What is pointed at with the AI Object tool, the object being selected (see
     /// `object_tool`); not part of the image's history, nor kept in its file.
     pub pointing: Option<crate::object_tool::Pointing>,
+    /// Where the last stroke of the Brush or the Eraser ended, which Shift+click draws a
+    /// straight one from; not part of the image's history.
+    pub painted_to: Option<[f64; 2]>,
     /// Where the symmetry the outline tool draws with is centered, once moved (the canvas's
     /// middle until then), and its axis's angle (degrees clockwise from up); not part of the
     /// image's history, nor kept in its file.
@@ -446,6 +451,7 @@ impl DocState {
             outlining: None,
             picked: None,
             pointing: None,
+            painted_to: None,
             symmetry_center: None,
             symmetry_angle: 0.0,
             measure: None,
@@ -788,6 +794,7 @@ impl DocState {
                 self.sampler_back(s);
                 None
             }
+            Some(Drag::Paint(p)) => Some(p.label()),
             Some(Drag::Crop(_) | Drag::Select(_) | Drag::Reshape(_)) => None,
         };
         match label {

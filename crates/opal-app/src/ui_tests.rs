@@ -6866,3 +6866,78 @@ fn the_ai_object_tool_selects_what_is_clicked_and_shows_what_is_pointed_at() {
     h.run();
     assert!(pointing(&h).is_none(), "still pointing with another tool");
 }
+
+/// The Brush: B chooses it, a drag paints the primary color as one history state, Esc gives a
+/// stroke up, Shift+click paints a straight line from where the last ended, Alt+click picks a
+/// color; [ and ] size its tip; D and X reset and swap the colors; a swatch opens the picker.
+/// The Fill tool fills what is like the pixel clicked.
+#[test]
+fn the_brush_paints_and_the_fill_tool_fills() {
+    use crate::tools::ToolId;
+    let _gpu = gpu_lock();
+    let mut h = harness();
+    image_of(&mut h, 400, 300);
+    h.key_press(egui::Key::B);
+    h.run();
+    assert_eq!(h.state().state().tool(), ToolId::Brush);
+    let shows = |h: &Harness<'static, OpalApp>, x: i64, y: i64| {
+        let d = h.state().state().active().unwrap();
+        let px = opal_core::composite::flatten(&d.doc().layers, &opal_core::geom::IRect::new(x, y, x + 1, y + 1));
+        opal_core::tile::pixel_to_f32(px[0])
+    };
+    let states = |h: &Harness<'static, OpalApp>| h.state().state().active().unwrap().history.nodes().count();
+    let before = states(&h);
+    drag_image(&mut h, &[[50.0, 50.0], [150.0, 50.0], [250.0, 50.0]], egui::Modifiers::NONE);
+    assert!(shows(&h, 150, 50)[0] < 0.01, "not painted black");
+    assert_eq!(states(&h), before + 1, "not one state");
+    // Esc while painting: given up.
+    let (v, ppp) = (h.state().state().active().unwrap().view, h.ctx.pixels_per_point());
+    let at = |x: f32, y: f32| v.screen_rect.min + v.to_screen(egui::vec2(x, y)) / ppp;
+    h.hover_at(at(50.0, 200.0));
+    h.run();
+    h.drag_at(at(50.0, 200.0));
+    h.run();
+    h.hover_at(at(200.0, 200.0));
+    h.run();
+    h.key_press(egui::Key::Escape);
+    h.run();
+    h.drop_at(at(200.0, 200.0));
+    h.run();
+    assert!(shows(&h, 120, 200)[0] > 0.99, "a stroke given up was kept");
+    assert_eq!(states(&h), before + 1);
+    // Shift+click: a straight line from where the last ended (250, 50).
+    click_image(&mut h, [250.0, 150.0], egui::Modifiers::SHIFT);
+    assert!(shows(&h, 250, 100)[0] < 0.01, "no line drawn");
+    // [ and ] size the tip.
+    let size = |h: &Harness<'static, OpalApp>| h.state().state().tool_settings(ToolId::Brush).f64("brush.size");
+    let was = size(&h);
+    h.key_press(egui::Key::CloseBracket);
+    h.run();
+    assert!(size(&h) > was);
+    // X swaps the colors, D puts them back; Alt+click picks the color shown.
+    h.key_press(egui::Key::X);
+    h.run();
+    assert_eq!(h.state().state().colors[0], [1.0, 1.0, 1.0, 1.0]);
+    h.key_press(egui::Key::D);
+    h.run();
+    assert_eq!(h.state().state().colors[0], [0.0, 0.0, 0.0, 1.0]);
+    click_image(&mut h, [350.0, 250.0], egui::Modifiers::ALT);
+    assert_eq!(h.state().state().colors[0], [1.0, 1.0, 1.0, 1.0], "the white not picked");
+    h.key_press(egui::Key::D);
+    h.run();
+    // A swatch opens the picker, its parts named.
+    // (In the Tools group, and in the Brush's settings.)
+    h.get_all_by_label("Secondary color").next().expect("a swatch").click();
+    h.run();
+    assert!(h.query_by_label("Hue").is_some() && h.query_by_label("Hex").is_some(), "no picker");
+    render(&mut h, "brush");
+    h.state_mut().state_mut().picking = None;
+    h.run();
+    // The Fill tool: the white joined to the pixel clicked, filled black.
+    h.key_press(egui::Key::G);
+    h.run();
+    click_image(&mut h, [350.0, 250.0], egui::Modifiers::NONE);
+    h.state_mut().state_mut().finish_edits();
+    h.run();
+    assert!(shows(&h, 350, 250)[0] < 0.01, "not filled");
+}

@@ -184,6 +184,16 @@ cargo test --workspace                     # all tests, interface tests included
   with a download you stopped. It needs about 7 GB of free memory to run on the processor,
   1 GB on the graphics card. Scripts download a model only when they ask for it
   (`download_model`).
+- **Painting** (in progress). The Brush (B; its Pencil variant paints hard-edged pixels) paints
+  with the primary color, the Eraser (E) erases to transparency: size, hardness, opacity, flow
+  and spacing; each stroke one undo, Esc gives one up, Shift+click paints a straight line from
+  where the last ended, [ and ] size the tip. The Fill tool (G) fills what is like the pixel
+  clicked (a tolerance; joined to it or anywhere). Edit › Fill with Primary Color
+  (Alt+Backspace) or Secondary Color (Ctrl+Backspace) fills what is selected. Painting stays
+  within the selection. The two colors show beside the tools: click one to change it (a
+  color square, hue and opacity sliders, RGB and hex); D makes them black and white, X swaps
+  them, Alt+click picks a color from the image. Scripts call `paint`, `bucket_fill` and
+  `set_colors`.
 - **AI Object** tool (W): click on an object and it is selected, as an AI model run on this
   computer finds it (SAM 2.1; base+, or its large, small or tiny version: Preferences › AI
   models; 164 MB for base+, whose license, Apache-2.0, allows any use; downloaded the first

@@ -447,6 +447,8 @@ pub fn params(cmd: Cmd) -> Option<&'static [Param]> {
         ],
         StraightenLayers => &[DOCUMENT, LAYERS],
         ClearMeasurement | ClearColorSamplers => &[DOCUMENT],
+        ResetColors | SwapColors => &[],
+        FillPrimary | FillSecondary => &[DOCUMENT],
         Trim => &[
             DOCUMENT,
             Param {
@@ -985,6 +987,12 @@ const QUERIES: &[(&str, &str, &[Param])] = &[
         &[],
     ),
     (
+        "colors",
+        "The colors the painting tools paint with: primary and secondary, each [red, green, blue, alpha], \
+         sRGB, 0 to 255.",
+        &[],
+    ),
+    (
         "models",
         "The AI models the editor may download and run (none comes with it): each one's id (model), name, \
          task (what it is for, as \"Select Subject\"), about (what it is good at), bytes (its size), license \
@@ -1501,6 +1509,117 @@ const CHANGES: &[(&str, &str, &[Param])] = &[
                 kind: Kind::Text,
                 help: "The new layer's name.",
                 otherwise: Otherwise::Now("a numbered one"),
+            },
+        ],
+    ),
+    (
+        "set_colors",
+        "Sets the colors the painting tools paint with, and answers with them as the colors query does.",
+        &[
+            Param {
+                name: "primary",
+                kind: Kind::Any,
+                help: "[red, green, blue] or [red, green, blue, alpha], sRGB, 0 to 255.",
+                otherwise: Otherwise::Now("as it is"),
+            },
+            Param { name: "secondary", kind: Kind::Any, help: "As primary.", otherwise: Otherwise::Now("as it is") },
+        ],
+    ),
+    (
+        "paint",
+        "Paints a stroke through points on the active layer with the primary color, as the Brush does (or \
+         erases, as the Eraser does): within the selection, if anything is selected; one history state. The \
+         tip as the tool's settings say, unless given.",
+        &[
+            DOCUMENT,
+            Param {
+                name: "points",
+                kind: Kind::Points { min: 1 },
+                help: "The stroke's path, each [x, y] in pixels from the canvas's top-left corner: dabs of the tip \
+                       along it, a single one for one point.",
+                otherwise: Otherwise::Required,
+            },
+            Param {
+                name: "erase",
+                kind: Kind::Bool,
+                help: "Erase to transparency, as the Eraser does, rather than paint.",
+                otherwise: Otherwise::Value("false"),
+            },
+            Param {
+                name: "size",
+                kind: Kind::Number { min: 1.0, max: 5000.0 },
+                help: "The tip's diameter, in pixels.",
+                otherwise: Otherwise::Now("the tool's"),
+            },
+            Param {
+                name: "hardness",
+                kind: Kind::Number { min: 0.0, max: 100.0 },
+                help: "How much of the tip, from its middle, is wholly paint, in percent.",
+                otherwise: Otherwise::Now("the tool's"),
+            },
+            Param {
+                name: "opacity",
+                kind: Kind::Number { min: 1.0, max: 100.0 },
+                help: "The most the stroke covers, in percent.",
+                otherwise: Otherwise::Now("the tool's"),
+            },
+            Param {
+                name: "flow",
+                kind: Kind::Number { min: 1.0, max: 100.0 },
+                help: "How much each dab adds, in percent.",
+                otherwise: Otherwise::Now("the tool's"),
+            },
+            Param {
+                name: "pencil",
+                kind: Kind::Bool,
+                help: "Each pixel painted or not, the edge hard (the Brush's Pencil variant).",
+                otherwise: Otherwise::Now("the Brush's variant"),
+            },
+        ],
+    ),
+    (
+        "bucket_fill",
+        "Fills what is like the pixel at x, y with the primary color, on the active layer, as the Fill tool \
+         does: the pixels within the tolerance of its color, joined to it or anywhere, on the canvas and \
+         within the selection. One history state.",
+        &[
+            DOCUMENT,
+            Param {
+                name: "x",
+                kind: Kind::Number { min: f64::MIN, max: f64::MAX },
+                help: "The pixel's column, from the canvas's left edge.",
+                otherwise: Otherwise::Required,
+            },
+            Param {
+                name: "y",
+                kind: Kind::Number { min: f64::MIN, max: f64::MAX },
+                help: "The pixel's row, from the canvas's top edge.",
+                otherwise: Otherwise::Required,
+            },
+            Param {
+                name: "tolerance",
+                kind: Kind::Number { min: 0.0, max: 255.0 },
+                help: "How far each channel (opacity too) may be from the pixel's, from 0 to 255.",
+                otherwise: Otherwise::Now("the Fill tool's"),
+            },
+            Param {
+                name: "contiguous",
+                kind: Kind::Bool,
+                help: "Only what is joined to the pixel; false, every pixel like it.",
+                otherwise: Otherwise::Now("the Fill tool's"),
+            },
+            Param {
+                name: "sample",
+                kind: Kind::Choice(&["layer", "image"]),
+                help: "What decides which pixels are like it: the active layer's own pixels, or the image as it \
+                       shows.",
+                otherwise: Otherwise::Now("the Fill tool's"),
+            },
+            Param {
+                name: "opacity",
+                kind: Kind::Number { min: 1.0, max: 100.0 },
+                help: "How much the fill covers, in percent.",
+                otherwise: Otherwise::Now("the Fill tool's"),
             },
         ],
     ),
@@ -2532,6 +2651,9 @@ impl AppState {
             None if method.name == "set_file_metadata" => Reply::Now(set_file_metadata_by_args(&args)),
             None if method.name == "download_model" => self.download_by_args(&args),
             None if method.name == "select_object" => self.select_object_by_args(&args),
+            None if method.name == "set_colors" => Reply::Now(self.set_colors_by_args(&args)),
+            None if method.name == "paint" => Reply::Now(self.paint_by_args(&args)),
+            None if method.name == "bucket_fill" => self.bucket_fill_by_args(&args),
             None if method.name == "delete_model" => Reply::Now(self.delete_model_by_args(&args)),
             None => Reply::Now(self.answer(&method.name, &args)),
         };
@@ -2654,6 +2776,7 @@ impl AppState {
     /// Answers query `name`.
     fn answer(&mut self, name: &str, args: &Args) -> Result<Value, String> {
         match name {
+            "colors" => Ok(colors_json(self)),
             "models" => {
                 Ok(json!(opal_ai::catalog::MODELS.iter().map(|m| crate::ai::model_json(self, m)).collect::<Vec<_>>()))
             }
@@ -3364,6 +3487,76 @@ impl AppState {
         }
     }
 
+    /// `set_colors`.
+    fn set_colors_by_args(&mut self, args: &Args) -> Result<Value, String> {
+        for (i, name) in ["primary", "secondary"].iter().enumerate() {
+            let Some(v) = args.get(name) else { continue };
+            let channels: Option<Vec<f64>> = v.as_array().map(|a| a.iter().filter_map(Value::as_f64).collect());
+            let c = match channels.as_deref() {
+                Some(&[r, g, b]) => [r, g, b, 255.0],
+                Some(&[r, g, b, a]) => [r, g, b, a],
+                _ => return Err(format!("set_colors: {name} is [red, green, blue] or [red, green, blue, alpha].")),
+            };
+            if c.iter().any(|v| !(0.0..=255.0).contains(v)) {
+                return Err(format!("set_colors: {name}'s channels are from 0 to 255."));
+            }
+            let dec = |v: f64| opal_color::srgb_decode(v / 255.0) as f32;
+            self.colors[i] = [dec(c[0]), dec(c[1]), dec(c[2]), (c[3] / 255.0) as f32];
+        }
+        Ok(colors_json(self))
+    }
+
+    /// `paint`.
+    fn paint_by_args(&mut self, args: &Args) -> Result<Value, String> {
+        let id = self.which(args)?;
+        self.show_doc(id);
+        let erase = args.flag("erase") == Some(true);
+        let tool = if erase { crate::tools::ToolId::Eraser } else { crate::tools::ToolId::Brush };
+        let mut o = crate::paint_tool::Options::of(self, tool).expect("a tool that paints strokes");
+        let pct = |name: &str| args.opt_number(name).map(|v| (v / 100.0) as f32);
+        o.brush.size = args.opt_number("size").unwrap_or(o.brush.size);
+        o.brush.hardness = pct("hardness").unwrap_or(o.brush.hardness);
+        o.brush.opacity = pct("opacity").unwrap_or(o.brush.opacity);
+        o.brush.flow = pct("flow").unwrap_or(o.brush.flow);
+        if let Some(pencil) = args.flag("pencil") {
+            o.brush.antialias = !pencil;
+        }
+        // From the canvas's corner, as everywhere in the API.
+        let c = self.doc(id).expect("found").doc().canvas;
+        let points: Vec<[f64; 2]> = args.get("points").and_then(Value::as_array).map_or(Vec::new(), |points| {
+            points
+                .iter()
+                .map(|p| [p[0].as_f64().expect("checked") + c.x as f64, p[1].as_f64().expect("checked") + c.y as f64])
+                .collect()
+        });
+        self.paint_stroke(id, &points, o).map_err(|why| format!("paint: {why}"))?;
+        Ok(json!({}))
+    }
+
+    /// `bucket_fill`: answered once the fill is done, or refused.
+    fn bucket_fill_by_args(&mut self, args: &Args) -> Reply {
+        let id = match self.which(args) {
+            Ok(id) => id,
+            Err(why) => return Reply::Now(Err(why)),
+        };
+        self.show_doc(id);
+        let mut o = crate::paint_tool::FillOptions::of(self.tool_settings(crate::tools::ToolId::Fill));
+        if let Some(t) = args.opt_number("tolerance") {
+            o.tolerance = t.round() as u8;
+        }
+        o.contiguous = args.flag("contiguous").unwrap_or(o.contiguous);
+        if let Some(sample) = args.text("sample") {
+            o.sample_image = sample == "image";
+        }
+        if let Some(op) = args.opt_number("opacity") {
+            o.opacity = (op / 100.0) as f32;
+        }
+        let c = self.doc(id).expect("found").doc().canvas;
+        let at = [args.number("x") + c.x as f64, args.number("y") + c.y as f64];
+        self.bucket_fill(id, at, Some(o));
+        self.reply_when_done(|_, _| json!({}))
+    }
+
     /// `select_object`: answered once the object is found, or refused.
     fn select_object_by_args(&mut self, args: &Args) -> Reply {
         let id = match self.which(args) {
@@ -4031,6 +4224,15 @@ fn changed_step(
 /// What image `d` has selected, as the `selection` query gives it: the rectangle round it and
 /// the steps that made it, positions counted from the canvas's corner, as everywhere in the
 /// API.
+/// The painting tools' colors, as the `colors` query tells them.
+fn colors_json(st: &AppState) -> Value {
+    let enc = |v: f32| (opal_color::srgb_encode(f64::from(v.clamp(0.0, 1.0))) * 255.0).round() as u8;
+    let one = |c: opal_core::tile::PixelF32| {
+        json!([enc(c[0]), enc(c[1]), enc(c[2]), (c[3].clamp(0.0, 1.0) * 255.0).round() as u8])
+    };
+    json!({ "primary": one(st.colors[0]), "secondary": one(st.colors[1]) })
+}
+
 pub(crate) fn selection_json(d: &crate::doc::DocState) -> Value {
     match d.pixel_selection() {
         Some(s) => selection_value(s, &d.doc().canvas, &opal_core::geom::Affine::IDENTITY),
