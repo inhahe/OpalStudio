@@ -61,7 +61,9 @@ cargo test --workspace                     # all tests, interface tests included
 - **Expressions in every number field.** Any field that takes a number takes arithmetic
   too, in mixed units (`2in + 3mm`, `width / 2`), naming the canvas and layers
   (`Logo.right + 5mm`, `canvas.center.x`, `layer("Back ground").height`) and the box's own
-  numbers (`x + 1cm`). What it comes to shows as you type, or what is wrong and where;
+  numbers (`x + 1cm`). What it comes to shows as you type, or what is wrong and where, and
+  it takes effect when you press Enter or Tab (a box's fields outline the box as it will be
+  until then);
   Up and Down bring back what was entered before, in this session or an earlier one.
   `min`, `max`, `round` (`round(x, 1mm)`),
   `sqrt`, the trigonometric functions, `mid`, `lerp` and `dist` are there too. A layer

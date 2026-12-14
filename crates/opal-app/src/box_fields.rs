@@ -267,6 +267,8 @@ pub fn fields(
     // What, in the fields, shows what x and y measure while it is in use.
     let mut measuring = Vec::new();
     let mut measure_menu_open = false;
+    // What is being typed in a field, not yet entered (with the scale's, in percent).
+    let (mut typing, mut typing_scale) = (None, None);
     // The numbers first, how they are measured and the Align grid after them: in a short
     // panel, what shows without scrolling is what is typed in most. (The grids' labels as wide,
     // so that the columns line up.)
@@ -276,9 +278,10 @@ pub fn fields(
             let scope = Scope { doc: Some(doc), ppi, unit: m.unit, origin: counted, own: Some(own(&before)) };
             let mut field = |px: &mut f64, range, number: BoxNumber, ui: &mut egui::Ui| {
                 let f = lengths::length_field(px, scope, range, how.px_decimals).remember(box_entries(number));
-                let (r, text) = f.show_entered(ui);
-                entered.extend(text.map(|text| Entered { number, text, at: None }));
-                r
+                let shown = f.show_entered(ui);
+                entered.extend(shown.entered.map(|text| Entered { number, text, at: None }));
+                typing = typing.or(shown.typing.map(|v| (number, v)));
+                shown.response
             };
             ui.label("Position");
             let position = ui.horizontal(|ui| {
@@ -307,8 +310,9 @@ pub fn fields(
                 ui.label("Scale");
                 let mut pct = p.width / own * 100.0;
                 let pick = NumberField::number(&mut pct, scope).speed(0.5).range(0.01..=1e6).suffix("%").decimals(0, 2);
-                let r = ui.add(pick.remember("box.scale"));
-                if r.changed() {
+                let shown = pick.remember("box.scale").show_entered(ui);
+                typing_scale = shown.typing;
+                if shown.response.changed() {
                     let k = pct / 100.0 * own / p.width;
                     p.width *= k;
                     p.height *= k;
@@ -317,15 +321,21 @@ pub fn fields(
             }
             ui.label("Angle");
             let angle = NumberField::angle(&mut p.angle, scope).speed(0.5).range(-360.0..=360.0).remember("box.angle");
-            let (r, text) = angle.show_entered(ui);
-            r.on_hover_text(format!("Clockwise, about the box's {point}."));
-            entered.extend(text.map(|text| Entered { number: BoxNumber::Angle, text, at: None }));
+            let shown = angle.show_entered(ui);
+            shown.response.on_hover_text(format!("Clockwise, about the box's {point}."));
+            entered.extend(shown.entered.map(|text| Entered { number: BoxNumber::Angle, text, at: None }));
+            typing = typing.or(shown.typing.map(|v| (BoxNumber::Angle, v)));
             ui.end_row();
             ui.label("Units");
             lengths::unit_menu(ui, &mut m.unit, &format!("{}-unit", how.salt));
             ui.end_row();
         },
     );
+    // While a number is typed, not yet entered: the box as it will be once it is, outlined on
+    // the canvas, as the Align grid's buttons show where they would put it.
+    if let Some(corners) = typed_box(&before, typing, typing_scale, how, counted, point_at(m.reference)) {
+        show_where(ui.ctx(), how.doc, corners);
+    }
     // What the position measures, in words (a line of its own in the tool settings), opened to
     // choose otherwise.
     let says = format!("x, y: box's {point}, from {from}");
@@ -403,6 +413,54 @@ pub fn fields(
         note_measuring(ui.ctx(), how.doc);
     }
     *p != before
+}
+
+/// The corners (in the document) of the box `p` (its numbers, of its point `at`, from
+/// `counted`) as `typing` (a number of it, and what is typed for it) or `scale` (a scale typed,
+/// in percent of `how.scale_of`) would make it once entered, as entering does it (a side
+/// keeping the other in proportion, if `how.keep` says); `None` if nothing is typed, or it
+/// would change nothing. A position moves the box's own corners (sheared as it may be); a
+/// size, scale or angle makes the box anew from its numbers.
+fn typed_box(
+    p: &Params,
+    typing: Option<(BoxNumber, f64)>,
+    scale: Option<f64>,
+    how: &Fields,
+    counted: [f64; 2],
+    at: [f64; 2],
+) -> Option<[[f64; 2]; 4]> {
+    let mut q = *p;
+    let fit = |v: f64| v.clamp(*how.sides.start(), *how.sides.end());
+    match (typing, scale, how.scale_of) {
+        (Some((BoxNumber::X, v)), ..) => q.x = v,
+        (Some((BoxNumber::Y, v)), ..) => q.y = v,
+        (Some((BoxNumber::Width, v)), ..) => {
+            q.width = v;
+            if let Some(r) = how.keep {
+                q.height = fit(v / r);
+            }
+        }
+        (Some((BoxNumber::Height, v)), ..) => {
+            q.height = v;
+            if let Some(r) = how.keep {
+                q.width = fit(v * r);
+            }
+        }
+        (Some((BoxNumber::Angle, v)), ..) => q.angle = v,
+        (None, Some(pct), Some(own)) => {
+            let k = pct / 100.0 * own / p.width;
+            (q.width, q.height) = (p.width * k, p.height * k);
+        }
+        _ => return None,
+    }
+    if q == *p {
+        return None;
+    }
+    if (q.width, q.height, q.angle) == (p.width, p.height, p.angle) {
+        let (dx, dy) = (q.x - p.x, q.y - p.y);
+        return Some(how.corners.map(|[x, y]| [x + dx, y + dy]));
+    }
+    Some(EditBox::from_numbers(&q, counted, at).corners())
 }
 
 /// What the grid of the box's points is called.

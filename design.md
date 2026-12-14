@@ -2605,11 +2605,15 @@ numbers (*Paste and transform*): a length such as `8.5in` is the simplest expres
     then (when Enter is pressed, or when the call runs), and the result is a plain number.
   - A field being typed in keeps its size, so that nothing beside it moves: a longer
     expression scrolls in it, and the preview below it shows the expression whole, with
-    what it comes to, as you type. An error says where it is,
-    the part at fault marked. What was typed is entered by Enter, Tab, or leaving the field
-    another way; Enter on what cannot be worked out keeps it, to be put right, and Esc
+    what it comes to, as you type (a plain number says that itself). An error says where it
+    is, the part at fault marked. What was typed is entered by Enter, Tab, or leaving the
+    field another way; Enter on what cannot be worked out keeps it, to be put right, and Esc
     leaves the value as it was. Left with nothing typed, the value stays exactly as it is,
-    not as it shows rounded.
+    not as it shows rounded. As nothing changes until then, the preview says so ("Enter
+    applies it; Esc leaves it as it was"), for a plain number too, and a box's fields show
+    on the canvas the box as it will be once entered (`NumberField::show_entered` gives what
+    is typed; `box_fields::typed_box`), outlined as the Align grid shows where it would put
+    the box: a number typed and not entered once looked as if it had been taken wrongly.
   - Each field remembers its last 20 entries (Up and Down). One given a name
     (`NumberField::remember`: `box.x`, `size.width`, a preference's key) shares them with
     every field of that name, so the tool settings' x and the numbers panel's x share

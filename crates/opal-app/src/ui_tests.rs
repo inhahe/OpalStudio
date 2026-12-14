@@ -3399,6 +3399,74 @@ fn select_drag(
 }
 
 #[test]
+fn the_ants_follow_a_selection_sized_by_its_numbers() {
+    use opal_core::geom::IRect;
+    use opal_core::mask::Extent;
+    let _gpu = gpu_lock();
+    let mut h = harness();
+    image_of(&mut h, 400, 300);
+    let none = egui::Modifiers::NONE;
+    select_drag(&mut h, [100.0, 50.0], [160.0, 80.0], none, none);
+    h.state_mut().state_mut().box_numbers = true;
+    h.run();
+    // 60 wide, made 200 wide by its numbers.
+    type_into(&mut h, box_field(60.0, 0.01), "200");
+    h.key_press(egui::Key::Enter);
+    h.run();
+    assert_eq!(selected(&h), Some(Extent::Within(IRect::new(100, 50, 300, 80))));
+    // The ants along its new top edge, past where the old one ended.
+    let dark_along_top = |h: &mut Harness<'static, OpalApp>, name: &str| {
+        let d = h.state().state().active().unwrap();
+        let (view, min) = (d.view, d.view.screen_rect.min);
+        let ppp = h.ctx.pixels_per_point();
+        let at = |x: f32, y: f32| (min + view.to_screen(egui::vec2(x, y)) / ppp) * ppp;
+        let (a, b) = (at(170.0, 50.0), at(290.0, 50.0));
+        let img = render(h, name);
+        (a.x as u32..b.x as u32).filter(|&x| img.get_pixel(x, a.y.floor() as u32)[0] < 60).count()
+    };
+    let shown = dark_along_top(&mut h, "ants-sized");
+    for _ in 0..3 {
+        h.run();
+    }
+    let later = dark_along_top(&mut h, "ants-sized-later");
+    assert!(shown > 10, "no ants along the new top edge at once ({shown}; {later} later)");
+}
+
+/// A number typed in a box's field is entered only once the field is left (Enter, Tab, a
+/// click elsewhere): meanwhile the field says so, and the canvas outlines the box as it will
+/// be once it is.
+#[test]
+fn a_number_typed_shows_the_box_it_will_make_and_says_enter_applies_it() {
+    use egui_kittest::kittest::by;
+    use opal_core::geom::IRect;
+    use opal_core::mask::Extent;
+    let _gpu = gpu_lock();
+    let mut h = harness();
+    image_of(&mut h, 400, 300);
+    let none = egui::Modifiers::NONE;
+    select_drag(&mut h, [100.0, 50.0], [160.0, 80.0], none, none);
+    h.state_mut().state_mut().box_numbers = true;
+    h.run();
+    // Its height, 30, made 150 (downward, clear of the numbers beside it).
+    type_into(&mut h, box_field(30.0, 0.01), "150");
+    let small = Some(Extent::Within(IRect::new(100, 50, 160, 80)));
+    assert_eq!(selected(&h), small, "entered before Enter");
+    assert!(h.query(by().label_contains("Enter applies it")).is_some(), "the field does not say Enter applies it");
+    // The box as it will be: its bottom at y 200.
+    let img = render(&mut h, "typed-box");
+    let accent = h.state().state().palette.accent;
+    let d = h.state().state().active().unwrap();
+    let ppp = h.ctx.pixels_per_point();
+    let at = (d.view.screen_rect.min + d.view.to_screen(egui::vec2(110.0, 200.0)) / ppp) * ppp;
+    let px = img.get_pixel(at.x.round() as u32, at.y.round() as u32);
+    let near = |a: u8, b: u8| a.abs_diff(b) < 48;
+    assert!(near(px[0], accent.r()) && near(px[1], accent.g()) && near(px[2], accent.b()), "not outlined: {px:?}");
+    h.key_press(egui::Key::Enter);
+    h.run();
+    assert_eq!(selected(&h), Some(Extent::Within(IRect::new(100, 50, 160, 200))), "Enter did not apply it");
+}
+
+#[test]
 fn the_box_round_the_last_shape_moves_it_sizes_it_and_takes_its_numbers() {
     use egui::Modifiers;
     use opal_core::geom::IRect;

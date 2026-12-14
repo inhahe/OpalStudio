@@ -241,12 +241,12 @@ impl<'a> NumberField<'a> {
 
     /// Shows the field; its response is changed if its value is.
     pub fn show(self, ui: &mut egui::Ui) -> egui::Response {
-        self.show_entered(ui).0
+        self.show_entered(ui).response
     }
 
-    /// [`show`](Self::show), and what was entered in it this frame (its text, as typed), if
-    /// something was.
-    pub fn show_entered(mut self, ui: &mut egui::Ui) -> (egui::Response, Option<String>) {
+    /// [`show`](Self::show), and what was entered in it this frame, and what is being typed
+    /// in it.
+    pub fn show_entered(mut self, ui: &mut egui::Ui) -> Shown {
         // One id whether it is a button or a text edit, as egui's DragValue keeps.
         let id = ui.next_auto_id();
         let editing = ui.is_enabled()
@@ -276,7 +276,7 @@ impl<'a> NumberField<'a> {
             Some(name) => Remembered::Named(name, unit),
             None => Remembered::Field(id.with("entries")),
         };
-        let mut entered = None;
+        let (mut entered, mut typing_value) = (None, None);
         let mut response = if editing {
             let mut typing =
                 ui.data_mut(|d| d.remove_temp::<Typing>(id)).filter(|t| t.value == old).unwrap_or(Typing {
@@ -300,11 +300,16 @@ impl<'a> NumberField<'a> {
                 select_all(ui, id, &typing.text);
             }
             let result = self.work_out(&typing.text);
-            if typing.text.trim().parse::<f64>().is_err() {
-                preview(ui, id, &r, &typing.text, result.as_ref().map(|&v| self.told(self.clamp(v))));
-            }
             // Left with nothing typed, the value stays as it is, not as it is shown rounded.
             let typed = typing.text.trim() != typing.original.trim();
+            // What is typed is entered only once the field is left: said under it while it is
+            // typed (with what it comes to, but for a plain number, which says that itself).
+            if typed {
+                let plain = typing.text.trim().parse::<f64>().is_ok();
+                let told = result.as_ref().map(|&v| (!plain).then(|| self.told(self.clamp(v))));
+                preview(ui, id, &r, &typing.text, told);
+                typing_value = result.as_ref().ok().map(|&v| self.clamp(v));
+            }
             if r.lost_focus() && typed && !ui.input(|i| i.key_pressed(Key::Escape)) {
                 match result {
                     Ok(v) => {
@@ -402,8 +407,19 @@ impl<'a> NumberField<'a> {
                 b.set_value(format!("{}{}{}", self.prefix, self.text_of(*self.value), self.suffix));
             }
         });
-        (response, entered)
+        Shown { response, entered, typing: typing_value }
     }
+}
+
+/// What a field did this frame ([`NumberField::show_entered`]).
+pub struct Shown {
+    /// Its response, changed if its value is.
+    pub response: egui::Response,
+    /// What was entered in it, its text as typed, if something was.
+    pub entered: Option<String>,
+    /// While something is being typed in it, not yet entered: what it comes to (clamped), if
+    /// it can be worked out. What the field is about can show it so before it is entered.
+    pub typing: Option<f64>,
 }
 
 impl egui::Widget for NumberField<'_> {
@@ -469,9 +485,17 @@ fn select_all(ui: &egui::Ui, id: egui::Id, text: &str) {
     state.store(ui.ctx(), id);
 }
 
-/// Below the field `r`: what `text` comes to (`told`), or what is wrong with it, the part at
-/// fault marked.
-fn preview(ui: &egui::Ui, id: egui::Id, r: &egui::Response, text: &str, told: Result<String, &opal_core::expr::Error>) {
+/// Below the field `r`, while `text` is typed in it: what it comes to (`told`; none for a
+/// plain number, which says that itself), or what is wrong with it, the part at fault marked;
+/// and that it is entered once the field is left.
+fn preview(
+    ui: &egui::Ui,
+    id: egui::Id,
+    r: &egui::Response,
+    text: &str,
+    told: Result<Option<String>, &opal_core::expr::Error>,
+) {
+    let works_out = told.is_ok();
     let pos = r.rect.left_bottom() + egui::vec2(0.0, 3.0);
     egui::Area::new(id.with("preview")).order(egui::Order::Tooltip).fixed_pos(pos).interactable(false).show(
         ui.ctx(),
@@ -481,7 +505,7 @@ fn preview(ui: &egui::Ui, id: egui::Id, r: &egui::Response, text: &str, told: Re
                 match told {
                     // What is typed, whole (the field may be too narrow to show it), and what
                     // it comes to.
-                    Ok(told) => {
+                    Ok(Some(told)) => {
                         let style = ui.style();
                         let font = egui::TextStyle::Monospace.resolve(style);
                         let mut job = egui::text::LayoutJob::default();
@@ -494,6 +518,7 @@ fn preview(ui: &egui::Ui, id: egui::Id, r: &egui::Response, text: &str, told: Re
                         );
                         ui.label(job);
                     }
+                    Ok(None) => {}
                     Err(e) => {
                         let style = ui.style();
                         let font = egui::TextStyle::Monospace.resolve(style);
@@ -514,6 +539,10 @@ fn preview(ui: &egui::Ui, id: egui::Id, r: &egui::Response, text: &str, told: Re
                         }
                         ui.colored_label(ui.style().visuals.error_fg_color, &e.message);
                     }
+                }
+                if works_out {
+                    let weak = ui.style().visuals.weak_text_color();
+                    ui.label(egui::RichText::new("Enter applies it; Esc leaves it as it was.").small().color(weak));
                 }
             });
         },
