@@ -174,6 +174,8 @@ mod tests {
         for gpu in [false, true] {
             let mut encoder = crate::runtime::load(&encoder, gpu).expect("the encoder loads");
             let mut decoder = crate::runtime::load(&decoder, gpu).expect("the decoder loads, its weights beside it");
+            // (Where one runs, the other does: the card, if it takes the one, takes the other.)
+            assert_eq!(encoder.device, decoder.device, "{:?}", decoder.no_gpu);
             let embedding = encode(&mut encoder.session, &picture, &|| false).expect("it encodes");
             assert_eq!(embedding.bytes(), 4 * (32 * 256 * 256 + 64 * 128 * 128 + 256 * 64 * 64));
             let point = Point { at: [0.5, 0.5], inside: true };

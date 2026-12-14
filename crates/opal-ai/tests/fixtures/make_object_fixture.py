@@ -70,19 +70,25 @@ def decoder():
         helper.make_node("Unsqueeze", ["bright", "axis2"], ["bright5"]),
         helper.make_node("Sub", ["bright5", "thresholds"], ["above"]),
         helper.make_node("Mul", ["above", "steep"], ["pred_masks"]),
-        # What it is pointed at, taken (as nothing).
-        helper.make_node("ReduceSum", ["input_points"], ["points_sum"], keepdims=0),
-        helper.make_node("ReduceSum", ["input_boxes"], ["boxes_sum"], keepdims=0),
-        helper.make_node("Cast", ["input_labels"], ["labels_f"], to=f),
-        helper.make_node("ReduceSum", ["labels_f"], ["labels_sum"], keepdims=0),
-        helper.make_node("Add", ["points_sum", "boxes_sum"], ["pointed"]),
-        helper.make_node("Add", ["pointed", "labels_sum"], ["pointed_all"]),
-        helper.make_node("Mul", ["pointed_all", "nothing"], ["zero"]),
+        # What it is pointed at, and the other two levels, taken (as nothing): by their shapes,
+        # which ONNX Runtime works out on the processor, so that DirectML is never given an
+        # empty tensor (none pointed at, or no box) to reduce, which it cannot initialize.
+        helper.make_node("Shape", ["input_points"], ["points_shape"]),
+        helper.make_node("Shape", ["input_labels"], ["labels_shape"]),
+        helper.make_node("Shape", ["input_boxes"], ["boxes_shape"]),
+        helper.make_node("Shape", ["image_embeddings.1"], ["level1_shape"]),
+        helper.make_node("Shape", ["image_embeddings.2"], ["level2_shape"]),
+        helper.make_node(
+            "Concat",
+            ["points_shape", "labels_shape", "boxes_shape", "level1_shape", "level2_shape"],
+            ["shapes"],
+            axis=0,
+        ),
+        helper.make_node("ReduceSum", ["shapes"], ["shapes_sum"], keepdims=0),
+        helper.make_node("Cast", ["shapes_sum"], ["pointed"], to=f),
+        helper.make_node("Mul", ["pointed", "nothing"], ["zero"]),
         helper.make_node("Add", ["scores", "zero"], ["iou_scores"]),
         helper.make_node("Reshape", ["zero", "score_shape"], ["object_score_logits"]),
-        # (The second level and third, taken.)
-        helper.make_node("ReduceSum", ["image_embeddings.1"], ["unused1"], keepdims=0),
-        helper.make_node("ReduceSum", ["image_embeddings.2"], ["unused2"], keepdims=0),
     ]
     inits += [
         numpy_helper.from_array(np.array([0], dtype=np.int64), "first_start"),
