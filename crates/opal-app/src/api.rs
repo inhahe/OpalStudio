@@ -2005,14 +2005,25 @@ impl BoxArgs {
         };
         let unit = args.text("unit").and_then(Unit::from_name).unwrap_or(Unit::Px);
         let mut typed = Vec::new();
+        let from_a_layer = matches!(origin.base, crate::box_fields::Base::Layer(_));
         for (field, name) in BoxNumber::ALL {
-            let Some(text) = args.text(name) else { continue };
+            let text = match args.text(name) {
+                Some(text) => text.to_owned(),
+                // A plain number for a position counted from a layer depends on where that
+                // layer is, as an expression naming it does: given as one, for a placement to
+                // keep (see `transform::placement_made`).
+                None if from_a_layer && matches!(field, BoxNumber::X | BoxNumber::Y) => {
+                    let Some(v) = args.opt_number(name) else { continue };
+                    v.to_string()
+                }
+                None => continue,
+            };
             let range = match params.iter().find(|p| p.name == name).map(|p| p.kind) {
                 Some(Kind::Length { min, max } | Kind::Angle { min, max }) => (min, max),
                 kind => unreachable!("a box's {name} is a length or an angle, not {kind:?}"),
             };
-            let expr = Expr::parse(text).expect("checked to read");
-            typed.push(Typed { field, expr, text: text.to_owned(), unit, range });
+            let expr = Expr::parse(&text).expect("checked to read, or a number");
+            typed.push(Typed { field, expr, text, unit, range });
         }
         Ok(BoxArgs {
             x: args.opt_number("x"),
@@ -6047,6 +6058,43 @@ mod tests {
         let unread = now(&mut st, "transform", json!({ "layers": [logo], "x": "1 +" })).unwrap_err();
         assert!(unread.contains("Something is missing at the end"), "{unread}");
         std::fs::remove_dir_all(std::path::Path::new(&path).parent().unwrap()).ok();
+    }
+
+    /// A position given as a plain number counted from a layer (as the Align grid gives it,
+    /// aligning with a layer) depends on where that layer is: kept, and followed by
+    /// Re-apply. One counted from the canvas is not kept (centering on the canvas is a
+    /// one-off).
+    #[test]
+    fn a_plain_position_counted_from_a_layer_is_placed_so_again_but_not_one_from_the_canvas() {
+        let _turn = crate::background::testing::turn();
+        let mut st = AppState::new();
+        now(&mut st, "new", json!({ "width": 200, "height": 100, "resolution": 100 })).unwrap();
+        let path = png_file("counted.png", 10, 10).display().to_string();
+        let id = |v: &Value| LayerId(v["layer"].as_u64().unwrap());
+        let logo = id(&call(&mut st, "place", json!({ "path": path, "name": "Logo", "x": 20, "y": 30 })).unwrap());
+        let placed = |st: &AppState, l: LayerId| st.active().unwrap().doc().layer(l).unwrap().placed.clone();
+        let center = |st: &AppState, l: LayerId| {
+            let b = st.active().unwrap().doc().layer(l).unwrap().bounds().unwrap();
+            ((b.x0 + b.x1) / 2.0, (b.y0 + b.y1) / 2.0)
+        };
+        // Centered on the logo: its center 0, 0 from the logo's.
+        let on_logo =
+            json!({ "path": path, "x": 0, "y": 0, "anchor": "center", "from_layer": logo.0, "from_anchor": "center" });
+        let mark = id(&call(&mut st, "place", on_logo).unwrap());
+        assert_eq!(center(&st, mark), (25.0, 35.0));
+        let p = placed(&st, mark).expect("a position counted from a layer was not kept");
+        let numbers: Vec<_> =
+            p.numbers.iter().map(|n| (n.number, n.expr.as_str(), n.from_layer, n.from_anchor)).collect();
+        assert_eq!(numbers, [(BoxNumber::X, "0", Some(logo), 4), (BoxNumber::Y, "0", Some(logo), 4)]);
+        // The logo moved: Re-apply centers the mark on it again.
+        now(&mut st, "transform", json!({ "layers": [logo.0], "x": 100, "y": 50 })).unwrap();
+        now(&mut st, "reapply_placement", json!({ "layer": mark.0 })).unwrap();
+        assert_eq!(center(&st, mark), (105.0, 55.0), "Re-apply did not follow the logo");
+        // Centered on the canvas the same way: nothing kept.
+        let on_canvas = json!({ "path": path, "x": 0, "y": 0, "anchor": "center", "from_anchor": "center" });
+        let middle = id(&call(&mut st, "place", on_canvas).unwrap());
+        assert_eq!(center(&st, middle), (100.0, 50.0));
+        assert_eq!(placed(&st, middle), None, "a position counted from the canvas was kept");
     }
 
     #[test]

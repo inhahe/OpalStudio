@@ -65,8 +65,9 @@ cargo test --workspace                     # all tests, interface tests included
   Up and Down bring back what was entered before, in this session or an earlier one.
   `min`, `max`, `round` (`round(x, 1mm)`),
   `sqrt`, the trigonometric functions, `mid`, `lerp` and `dist` are there too. A layer
-  placed by a box given expressions that name the canvas or other layers remembers them:
-  once those have moved, Re-apply Placement (Home › Transform, or the box's numbers, under
+  placed by a box given expressions that name the canvas or other layers remembers them,
+  and so does one placed by a position measured from another layer (aligned with it, say,
+  by the box's *Align to*): once those have moved, Re-apply Placement (Home › Transform, or the box's numbers, under
   Placed by) puts it where they say now, and Re-apply All Placements does so for every
   layer, each after those it is placed relative to (layers placed relative to each other in
   a loop are left as they are, and said).

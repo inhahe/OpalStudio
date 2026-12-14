@@ -58,19 +58,3 @@ its socket file behind, for one running (a socket file would; the abstract names
 not leave one). Waits on a non-Windows build. **Fix:** build and test it there; consider a
 socket file in the user's runtime folder (mode 0600) instead, connected to (not merely
 found) to tell whether an editor is there.
-
-## A plain number measured from a layer is not kept with a placement
-
-`crates/opal-app/src/transform.rs` (`placement_made`). A box's number is kept with the
-layers it places only if its expression names the image; a plain number never is, on the
-grounds that working it out again gives the same. That does not hold when it is measured
-from a layer (or from a point of the canvas other than its corner, which moves when the
-canvas is resized): x = 0 measured from the center of “Logo”, typed, or entered by the
-Align grid (which enters an upright box's x and y from the point of what it aligned with:
-`box_fields::align_entries`), is dropped, so Re-apply does not follow Logo when it moves.
-Repro: paste, choose Align to: “Logo”, click its center button, apply; *Placed by* lists
-no x or y. (A number measured from the selection's box is dropped on purpose: what is
-selected is no part of the image to place by again.) **Decision needed:** which plain numbers to keep: those measured from a layer only,
-or also those from a point of the canvas other than its top-left corner (many more typed
-positions then become placements). **Fix:** in `placement_made`, treat a number measured
-from such an origin as naming the image, and say so in design.md (Placements).

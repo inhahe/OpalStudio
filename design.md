@@ -1512,7 +1512,9 @@ the selection itself (see *Transform Selection*).
   placement reads it back, where its name says) is on it (an upright box), so that a
   placement can keep it aligned with that layer (`box_fields::align_entries`); else as the
   fields measure them. The button whose placing
-  holds already is shown chosen, and pressing it does nothing; the one under the pointer,
+  holds already is shown chosen, and pressing it moves nothing but enters its x and y all
+  the same (a paste aligned with a layer it lies on already is aligned with it as much);
+  the one under the pointer,
   or else with the focus, shows on the canvas where it would put the box, as an outline
   faintly filled. Like the grids of points, it is one stop for Tab (a button whose placing
   holds, else the center's), and the arrow keys move the focus within it. The dots of the measuring grids looked like the places to put the
@@ -2633,9 +2635,14 @@ numbers (*Paste and transform*): a length such as `8.5in` is the simplest expres
     Not kept, as working it out again would move the box again: a number naming the box
     (`x + 1cm`), naming a layer that moves with it (one it places, in one, or holding one),
     or counting from such a layer. Nor one naming nothing of the image, which would come
-    out the same, nor the sides and position of a rectangle the box was fitted into
-    (`fit` inside or cover: they are the rectangle's), nor a number whose kept form would
-    not read back. A box left where it was but given a placement its layers have not is
+    out the same, unless it is a position counted from a layer (a plain 0 from a layer's
+    center, as aligning with it gives, is the layer's center wherever it has gone: kept,
+    as a script's plain number counted from a layer is given as an expression for the
+    same reason). One counted from the canvas plainly is not kept: centering a paste on the
+    canvas is a one-off, and kept, it would put the layer back, however it had been moved
+    since, at every Re-apply All Placements. Nor the sides and position of a rectangle the
+    box was fitted into (`fit` inside or cover: they are the rectangle's), nor a number
+    whose kept form would not read back. A box left where it was but given a placement its layers have not is
     applied all the same. Placed by a box again (moved, or new), the layers keep what that
     box was given, or nothing; only drawn another way where they are, moved otherwise (the
     Move tool), renamed, saved and opened, they keep it; a copy has none. A file's

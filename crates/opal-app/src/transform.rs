@@ -1357,16 +1357,22 @@ fn within(doc: &Document, inner: LayerId, outer: LayerId) -> bool {
 
 /// The placement session `s`'s numbers given as expressions make for its layers, in image
 /// `before` (as it was before the box opened, which is what they were worked out in): those
-/// that name the image and not the box itself, nor a layer that moves with it, nor count
-/// from one (worked out again, any of them would move it again), each still what the box
-/// has now (a drag since has not moved it), and written in a form that reads back, its
-/// layers named by id; the last given of each number. `None` if there are none.
+/// that depend on the image (name it, or are a position counted from a layer: a plain 0
+/// from a layer's center, as aligning with it gives, is the layer's center wherever it has
+/// gone) and not on the box itself, nor on a layer that moves with it (worked out again,
+/// any of them would move it again), each still what the box has now (a drag since has not
+/// moved it), and written in a form that reads back, its layers named by id; the last given
+/// of each number. `None` if there are none. (A position counted from the canvas, plainly,
+/// is not kept: centering a paste on the canvas is a one-off, and kept, it would put the
+/// layer back however it had been moved since, at every Re-apply All Placements.)
 fn placement_made(s: &Session, before: &Document) -> Option<Placement> {
     use opal_core::expr::{Scope, Want};
     let mut numbers: Vec<Placed> = Vec::new();
     for g in &s.given {
         numbers.retain(|q| q.number != g.number);
-        if g.expr.names_box() || !g.expr.names_image() {
+        let from_a_layer = matches!(g.number, BoxNumber::X | BoxNumber::Y)
+            && matches!(g.origin.base, crate::box_fields::Base::Layer(_));
+        if g.expr.names_box() || !(g.expr.names_image() || from_a_layer) {
             continue;
         }
         let (Ok(bound), Some(from)) = (g.expr.bind(before), g.origin.locate(before)) else { continue };

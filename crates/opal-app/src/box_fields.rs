@@ -371,15 +371,19 @@ pub fn fields(
                 let [dx, dy] = moves[i];
                 show_where(ui.ctx(), how.doc, how.corners.map(|[x, y]| [x + dx, y + dy]));
             }
-            // (One whose placing holds moves nothing: not even by what working it out again
-            // comes to, a hair's breadth for a turned box.)
-            if let Some(i) = picked.clicked.filter(|&i| !holds[i]) {
-                let [dx, dy] = moves[i];
-                (p.x, p.y) = (before.x + dx, before.y + dy);
+            if let Some(i) = picked.clicked {
+                // One whose placing holds moves nothing (not even by what working it out again
+                // comes to, a hair's breadth for a turned box), but is entered all the same: a
+                // paste aligned with a layer it lies on already is aligned with it as much.
+                let [dx, dy] = if holds[i] { [0.0, 0.0] } else { moves[i] };
+                if !holds[i] {
+                    (p.x, p.y) = (before.x + dx, before.y + dy);
+                    // The numbers above, and the box, were shown where it was: shown at once
+                    // where it is.
+                    ui.ctx().request_discard("a box aligned");
+                }
                 let [ox, oy] = (how.point_of)(i);
                 entered.extend(align_entries(p, [ox + dx, oy + dy], m, i, &onto));
-                // The numbers above, and the box, were shown where it was: shown at once where it is.
-                ui.ctx().request_discard("a box aligned");
             }
             ui.end_row();
         },

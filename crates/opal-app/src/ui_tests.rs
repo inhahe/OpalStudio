@@ -3573,6 +3573,54 @@ fn the_align_grid_puts_a_turned_or_flipped_box_by_its_bounds_and_aligns_with_a_l
     assert_eq!(h.state().state().active().unwrap().align_to, gone, "the choice was forgotten");
 }
 
+/// Aligned with a layer by the Align grid (even where it lies already), a paste keeps that
+/// as its placement, its x and y from the layer's point, for Re-apply to follow; aligned with
+/// the canvas, it keeps none.
+#[test]
+fn a_paste_aligned_with_a_layer_keeps_that_as_its_placement() {
+    let _gpu = gpu_lock();
+    let mut h = harness();
+    // A first paste placed: a layer centered on the canvas.
+    pasting(&mut h);
+    h.run();
+    h.key_press(egui::Key::Enter);
+    h.run();
+    h.state_mut().state_mut().finish_edits();
+    h.run();
+    let first = h.state().state().active().unwrap().active_layer().unwrap();
+    let paste = |h: &mut Harness<'static, OpalApp>| {
+        put_on_clipboard(h, pasted(20, 10, [0.0, 0.0, 1.0, 1.0]));
+        h.event(egui::Event::Paste(String::new()));
+        h.run();
+    };
+    let apply = |h: &mut Harness<'static, OpalApp>| {
+        h.key_press(egui::Key::Enter);
+        h.run();
+        h.state_mut().state_mut().finish_edits();
+        h.run();
+        let d = h.state().state().active().unwrap();
+        d.doc().layer(d.active_layer().unwrap()).unwrap().placed.clone()
+    };
+    // A second, centered on the canvas, so on the first already: centered on the first all
+    // the same, which is kept.
+    paste(&mut h);
+    h.state_mut().state_mut().active_mut().unwrap().align_to = crate::box_fields::Base::Layer(first);
+    h.run();
+    h.get(align_button("Center")).click();
+    h.run();
+    let p = apply(&mut h).expect("aligning with a layer was not kept");
+    let numbers: Vec<_> = p.numbers.iter().map(|n| (n.number, n.from_layer, n.from_anchor)).collect();
+    use opal_core::document::BoxNumber;
+    assert_eq!(numbers, [(BoxNumber::X, Some(first), 4), (BoxNumber::Y, Some(first), 4)]);
+    // A third, put in the canvas's corner: nothing kept.
+    paste(&mut h);
+    h.state_mut().state_mut().active_mut().unwrap().align_to = crate::box_fields::Base::Canvas;
+    h.run();
+    h.get(align_button("Top left")).click();
+    h.run();
+    assert_eq!(apply(&mut h), None, "aligning with the canvas was kept");
+}
+
 /// The Align grid is one stop for Tab; the arrows move the focus within it, and the button
 /// with the focus shows where it would put the box, as the pointer does; Enter presses it.
 #[test]
