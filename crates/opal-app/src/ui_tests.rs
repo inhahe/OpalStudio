@@ -1620,11 +1620,11 @@ fn the_align_grid_puts_a_paste_where_it_is_clicked_and_shows_where_first() {
     h.get(align_button("Bottom")).click();
     h.run();
     assert_eq!(corner(&h), (175.0, 260.0), "not against the bottom, centered along it");
-    // As typed: its x and y, measured as they were shown (its center from the canvas's
-    // bottom-right corner).
+    // As typed: its x and y from the point it was aligned with (the canvas's bottom middle,
+    // its own bottom middle on it), whatever the fields measure.
     let d = h.state().state().active().unwrap();
     let given: Vec<_> = d.transform.as_ref().unwrap().given.iter().map(|g| (g.anchor, g.origin.point)).collect();
-    assert_eq!(given.last(), Some(&(4, 8)), "not entered as measured: {given:?}");
+    assert_eq!(given.last(), Some(&(7, 7)), "not entered from the point aligned with: {given:?}");
     // The pointer on Top right: the box shown where it would go (its outline's left side is
     // at x 350), and left where it is.
     h.get(align_button("Top right")).hover();
@@ -3490,9 +3490,127 @@ fn the_align_grid_moves_the_selection_s_box_and_the_crop_box() {
     let small = crate::edit_box::EditBox { center: [50.0, 40.0], size: [100.0, 80.0], angle: 0.0 };
     h.state_mut().state_mut().active_mut().unwrap().hold_crop(small);
     h.run();
+    open_measuring(&mut h, true);
+    h.query_all_by_label("Box point: Center").last().unwrap().click();
+    h.run();
+    h.query_all_by_label("Measured from: Center").last().unwrap().click();
+    h.run();
+    assert_eq!(crop(&h), Some(small), "choosing how it is measured moved it");
     h.query_all(align_button("Center")).last().unwrap().click();
     h.run();
     assert_eq!(crop(&h).map(|b| b.center), Some([200.0, 150.0]), "not centered on the canvas");
+}
+
+/// The Align grid puts a box by the bounds round it: turned a quarter or flipped, as an
+/// upright one, on whole pixels; against a layer, by the bounds of what it holds (and against
+/// the canvas, shown so, once that layer is gone), entering x and y from that layer's point
+/// for a placement to keep.
+#[test]
+fn the_align_grid_puts_a_turned_or_flipped_box_by_its_bounds_and_aligns_with_a_layer() {
+    use opal_core::geom::Affine;
+    let _gpu = gpu_lock();
+    let mut h = harness();
+    // A first paste placed: a layer holding (175, 130)-(225, 170). Then a 51 × 41 one, open.
+    pasting(&mut h);
+    h.run();
+    h.key_press(egui::Key::Enter);
+    h.run();
+    h.state_mut().state_mut().finish_edits();
+    h.run();
+    let first = h.state().state().active().unwrap().active_layer().unwrap();
+    // A layer holding nothing, to align with in vain.
+    command(&mut h, Cmd::NewLayer);
+    let empty = h.state().state().active().unwrap().active_layer().unwrap();
+    assert_ne!(empty, first);
+    put_on_clipboard(&mut h, pasted(51, 41, [0.0, 0.0, 1.0, 1.0]));
+    h.event(egui::Event::Paste(String::new()));
+    h.run();
+    let bounds = |h: &Harness<'static, OpalApp>| {
+        let c = h.state().state().active().unwrap().transform.as_ref().unwrap().corners();
+        let lo = [0, 1].map(|k| c.iter().map(|p| p[k]).fold(f64::INFINITY, f64::min));
+        let hi = [0, 1].map(|k| c.iter().map(|p| p[k]).fold(f64::NEG_INFINITY, f64::max));
+        let r = |v: f64| (v * 1e6).round() / 1e6;
+        [r(lo[0]), r(lo[1]), r(hi[0]), r(hi[1])]
+    };
+    let turn = |h: &mut Harness<'static, OpalApp>, by: Affine| {
+        let d = h.state_mut().state_mut().active_mut().unwrap();
+        let s = d.transform.as_ref().unwrap();
+        let [a, _, c, _] = s.corners();
+        let m = s.current.then(by.about((a[0] + c[0]) / 2.0, (a[1] + c[1]) / 2.0));
+        d.set_box(m, None);
+        h.run();
+    };
+    // Flipped, centered: half a pixel up and left, on whole pixels, as unflipped.
+    turn(&mut h, Affine::scale(-1.0, 1.0));
+    h.get(align_button("Center")).click();
+    h.run();
+    assert_eq!(bounds(&h), [174.0, 129.0, 225.0, 170.0], "the flipped box is not centered on whole pixels");
+    // Turned a quarter: 41 across, 51 down, its bounds in the corner.
+    turn(&mut h, Affine::rotate(std::f64::consts::FRAC_PI_2));
+    h.get(align_button("Top left")).click();
+    h.run();
+    assert_eq!(bounds(&h), [0.0, 0.0, 41.0, 51.0], "the turned box is not in the corner by its bounds");
+    // Against the first paste's layer, centered on what it holds: (200, 150).
+    h.state_mut().state_mut().active_mut().unwrap().align_to = crate::box_fields::Base::Layer(first);
+    h.run();
+    h.get(align_button("Center")).click();
+    h.run();
+    assert_eq!(bounds(&h), [179.0, 124.0, 220.0, 175.0], "not centered on the layer");
+    let d = h.state().state().active().unwrap();
+    let given: Vec<_> =
+        d.transform.as_ref().unwrap().given.iter().rev().take(2).map(|g| (g.anchor, g.origin)).collect();
+    let from_layer = crate::box_fields::Origin { base: crate::box_fields::Base::Layer(first), point: 4 };
+    assert_eq!(given, [(4, from_layer), (4, from_layer)], "not entered from the layer's center");
+    // A layer holding nothing: the canvas aligned with, and named, and the choice kept.
+    let gone = crate::box_fields::Base::Layer(empty);
+    h.state_mut().state_mut().active_mut().unwrap().align_to = gone;
+    h.run();
+    let menu = egui_kittest::kittest::by().label("Align to").role(egui::accesskit::Role::ComboBox);
+    assert_eq!(h.get(menu).value().as_deref(), Some("Canvas"), "the menu does not show the canvas");
+    h.get(align_button("Bottom right")).click();
+    h.run();
+    assert_eq!(bounds(&h), [359.0, 249.0, 400.0, 300.0], "not against the canvas in its stead");
+    assert_eq!(h.state().state().active().unwrap().align_to, gone, "the choice was forgotten");
+}
+
+/// The Align grid is one stop for Tab; the arrows move the focus within it, and the button
+/// with the focus shows where it would put the box, as the pointer does; Enter presses it.
+#[test]
+fn the_align_grid_is_one_tab_stop_and_the_focus_shows_where() {
+    use egui_kittest::kittest::{NodeT, by};
+    let _gpu = gpu_lock();
+    let mut h = harness();
+    pasting(&mut h);
+    h.run();
+    let focus_on = |h: &Harness<'static, OpalApp>| h.get(focused()).accesskit_node().label().unwrap_or_default();
+    // From the menu, Tab reaches the button whose placing holds (the paste is centered).
+    h.get(by().label("Align to").role(egui::accesskit::Role::ComboBox)).focus();
+    h.run();
+    h.key_press(egui::Key::Tab);
+    h.run();
+    assert_eq!(focus_on(&h), "Align: Center");
+    h.key_press(egui::Key::ArrowUp);
+    h.run();
+    h.key_press(egui::Key::ArrowLeft);
+    h.run();
+    assert_eq!(focus_on(&h), "Align: Top left", "the arrows did not move the focus");
+    // Where it would put the box shows: its outline's right side at x 50.
+    let img = render(&mut h, "align-focused");
+    let accent = h.state().state().palette.accent;
+    let v = h.state().state().active().unwrap().view;
+    let ppp = h.ctx.pixels_per_point();
+    let at = (v.screen_rect.min + v.to_screen(egui::vec2(50.0, 20.0)) / ppp) * ppp;
+    let px = img.get_pixel(at.x.round() as u32, at.y.round() as u32);
+    let near = |a: u8, b: u8| a.abs_diff(b) < 48;
+    assert!(near(px[0], accent.r()) && near(px[1], accent.g()) && near(px[2], accent.b()), "not shown: {px:?}");
+    h.key_press(egui::Key::Enter);
+    h.run();
+    let p = box_params(&h);
+    assert_eq!((p.x, p.y), (0.0, 0.0), "Enter did not put it in the corner");
+    // Tab leaves the grid at once, past its other buttons.
+    h.key_press(egui::Key::Tab);
+    h.run();
+    assert!(!focus_on(&h).starts_with("Align:"), "Tab went through the grid: {}", focus_on(&h));
 }
 
 #[test]
@@ -4546,7 +4664,7 @@ fn a_symmetric_outline_is_edited_on_any_of_its_copies() {
 }
 
 #[test]
-fn ctrl_shift_brackets_bring_to_front_as_the_keys_arrive_and_the_box_aligns_from_its_settings() {
+fn ctrl_shift_brackets_bring_to_front_as_the_keys_arrive_and_the_box_aligns_from_its_fields() {
     use opal_core::document::{Layer, Position};
     use opal_core::geom::IRect;
     use opal_core::raster::RasterImage;
@@ -4580,15 +4698,17 @@ fn ctrl_shift_brackets_bring_to_front_as_the_keys_arrive_and_the_box_aligns_from
     h.run();
     let top = h.state().state().active().unwrap().doc().layers.last().unwrap().id;
     assert_eq!(top, ids[0]);
-    // With the box open, the tool settings show Align's buttons: Align Left puts it on the canvas's edge.
+    // With the box open, the tool settings align it: its Align grid's Left puts it against
+    // the canvas's left side (and no other Align to stands beside it).
     h.state_mut().state_mut().set_tool(crate::tools::ToolId::Move);
     h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::T);
     h.run();
     assert!(h.state().state().active().unwrap().transform.is_some(), "no box");
-    // (Below the box's own settings: scrolled to, as the user would.)
-    h.get_by_label("Align Left Edges").scroll_to_me();
+    let menus = egui_kittest::kittest::by().label("Align to").role(egui::accesskit::Role::ComboBox);
+    assert_eq!(h.query_all(menus).count(), 1, "two menus called Align to");
+    h.get(align_button("Left")).scroll_to_me();
     h.run();
-    h.get_by_label("Align Left Edges").click();
+    h.get(align_button("Left")).click();
     h.run();
     let s = h.state().state().active().unwrap().transform.as_ref().unwrap();
     let left = s.frame.corners().map(|p| s.current.apply(p)[0]).into_iter().fold(f64::MAX, f64::min);

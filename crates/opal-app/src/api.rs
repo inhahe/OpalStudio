@@ -2160,6 +2160,7 @@ fn located(origin: &crate::box_fields::Origin, doc: &opal_core::document::Docume
         }
         crate::box_fields::Base::Layer(id) => format!("There is no layer {} in the image.", id.0),
         crate::box_fields::Base::Canvas => unreachable!("the canvas is always there"),
+        crate::box_fields::Base::Selection => unreachable!("scripts count from no selection (see origin_of)"),
     })
 }
 

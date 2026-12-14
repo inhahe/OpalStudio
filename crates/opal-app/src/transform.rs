@@ -1367,6 +1367,9 @@ fn placement_made(s: &Session, before: &Document) -> Option<Placement> {
         let counts_from_box = match g.origin.base {
             crate::box_fields::Base::Layer(id) => moves_with(before, id, &s.placed),
             crate::box_fields::Base::Canvas => false,
+            // What is selected is no part of the image to place by again (and a placement
+            // names no selection to count from).
+            crate::box_fields::Base::Selection => continue,
         };
         if counts_from_box || bound.layers().iter().any(|&l| moves_with(before, l, &s.placed)) {
             continue;
@@ -1390,6 +1393,7 @@ fn placement_made(s: &Session, before: &Document) -> Option<Placement> {
         let from_layer = match g.origin.base {
             crate::box_fields::Base::Layer(id) => Some(id),
             crate::box_fields::Base::Canvas => None,
+            crate::box_fields::Base::Selection => unreachable!("passed over above"),
         };
         let expr = bound.text(&|_| None);
         if opal_core::expr::Expr::parse(&expr).is_err() {

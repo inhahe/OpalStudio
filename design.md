@@ -1235,9 +1235,11 @@ they go: refused then, saying so, the image as it was.
       three or more are needed.
     - Across the canvas or the selection, the first's leading edge goes to its start and
       the last's trailing edge to its end, and two are enough.
-  - While the transform box is open, Align moves the box instead: to the canvas, or to the
-    selection with *Align to* Selection. This is the paste-then-center workflow. Distribute
-    waits for the box to be applied.
+  - While the transform box is open, Layer › Align's commands move the box instead: to the
+    canvas, or to the selection with *Align to* Selection. Distribute waits for the box to
+    be applied. In the tool settings, the box's own fields align it (their Align grid: see
+    *Exact numbers by the box*), so the Move tool's Align section is not shown beside them:
+    two menus called Align to, aligning the same box, would only confuse.
   - Refused, saying why, when a layer to move is locked (or in a locked group), when too
     few layers show anything, or when there is no selection to align to. When nothing would
     move, the status bar says they are aligned (or spaced) already.
@@ -1486,18 +1488,25 @@ the selection itself (see *Transform Selection*).
   tool's own settings, and show so in a window maximized on a full-HD screen at 125%: the
   line saying what the position measures goes after the numbers for that reason).
 - **Align:** a 3 × 3 grid of buttons, each drawn as a frame with a small box in its place,
-  and a menu of what to align with (**Align to**: the canvas, or what a layer holds, kept
-  per image as `DocState::align_to`, located as the position's origin is). A button puts
-  the box against that point: its own corner on the corner, its side's middle on the side's
-  middle, its center on the center, so a click centers it or puts it in a corner, whatever
-  the position measures. An upright box goes on whole pixels along each axis its side is
-  whole along (to the nearest, ties toward the top left, as a paste is centered), so that
-  a picture of odd size centered stays sharp and a selection's edges whole. Its x and y
-  are entered as if typed (so a paste's placement takes them as it takes typed ones). The
-  button whose placing holds already is shown chosen; the one under the pointer shows on
-  the canvas where it would put the box, as an outline faintly filled. The dots of the
-  measuring grids looked like the places to put the box, and choosing one moved nothing:
-  this grid is what moves it.
+  and a menu of what to align with (**Align to**: the canvas; the box round what is
+  selected, but not for the selection's own box, which would move what it is aligned with;
+  or what a layer holds; kept per image as `DocState::align_to`, located as the position's
+  origin is, the canvas shown in its stead while it cannot be). A button puts the bounds
+  round the box against that point (`box_fields::aligning`): their corner in the corner,
+  the middle of a side on the middle of the side, their center on the center, so a click
+  centers the box or puts it in a corner, turned, flipped or sheared as it may be, and
+  whatever the position measures. A box whose sides run along the axes goes on whole
+  pixels along each axis it is a whole number of pixels across (to the nearest, ties
+  toward the top left, as a paste is centered), so that a picture of odd size centered
+  stays sharp, flipped or turned a quarter as well, and a selection's edges whole. Its x and
+  y are entered as if typed: from the point aligned with, where the box's own point is on
+  it (an upright box), so that a placement can keep it aligned with that layer
+  (`box_fields::align_entries`); else as the fields measure them. The button whose placing
+  holds already is shown chosen, and pressing it does nothing; the one under the pointer,
+  or else with the focus, shows on the canvas where it would put the box, as an outline
+  faintly filled. Like the grids of points, it is one stop for Tab, and the arrow keys move
+  the focus within it. The dots of the measuring grids looked like the places to put the
+  box, and choosing one moved nothing: this grid is what moves it.
 - **What the position measures** (the line "x, y: …", opened): the position is that of the
   box's point (**Box point**, a 3 × 3 grid, a preference: its top-left corner unless
   another is chosen), turned with it; a size typed scales along the box's own sides about

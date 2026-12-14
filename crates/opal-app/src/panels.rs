@@ -624,17 +624,10 @@ pub fn history_panel(ui: &mut egui::Ui, st: &mut AppState) {
 // ---- Tool settings --------------------------------------------------------------------
 
 pub fn tool_settings_panel(ui: &mut egui::Ui, st: &mut AppState) {
-    // While the transform box is open, its settings come first.
+    // While the transform box is open, its settings take the place of the tool's (its own
+    // fields align it).
     if st.active().is_some_and(|d| d.transform.is_some()) {
         crate::transform_ui::settings(ui, st);
-        // The box aligned to the canvas or the selection, as the Move tool's Align to says.
-        ui.separator();
-        let palette = st.palette;
-        let settings = st.tool_settings.get_mut(&crate::tools::ToolId::Move).expect("every tool has settings");
-        if settings::settings_ui(ui, settings, Show::Section("Align"), &palette, "move") {
-            st.settings_touched();
-        }
-        align_buttons(ui, st, false);
         return;
     }
     let tool = st.tool();
@@ -664,7 +657,7 @@ pub fn tool_settings_panel(ui: &mut egui::Ui, st: &mut AppState) {
     }
     // Layer › Align's commands, which go by the Move tool's Align to (above).
     if tool == crate::tools::ToolId::Move {
-        align_buttons(ui, st, true);
+        align_buttons(ui, st);
     }
     // The outline edited (the selection's last step), its points picked; the symmetry's place.
     if tool == crate::tools::ToolId::Outline {
@@ -716,15 +709,14 @@ fn view_angle(ui: &mut egui::Ui, st: &mut AppState) {
     command_buttons(ui, st, &[Cmd::RotateViewLeft, Cmd::RotateViewRight, Cmd::ResetRotation]);
 }
 
-/// The buttons for Layer › Align's commands: a row for aligning, and (`distribute`) one for
-/// distributing, each saying why it is not available when it is not.
-fn align_buttons(ui: &mut egui::Ui, st: &mut AppState, distribute: bool) {
+/// The buttons for Layer › Align's commands: a row for aligning, and one for distributing,
+/// each saying why it is not available when it is not.
+fn align_buttons(ui: &mut egui::Ui, st: &mut AppState) {
     use crate::commands::Cmd::*;
     let rows: &[&[crate::commands::Cmd]] = &[
         &[AlignLeft, AlignHorizontalCenters, AlignRight, AlignTop, AlignVerticalCenters, AlignBottom],
         &[DistributeHorizontalCenters, DistributeVerticalCenters, DistributeHorizontalSpace, DistributeVerticalSpace],
     ];
-    let rows = &rows[..if distribute { 2 } else { 1 }];
     ui.separator();
     ui.label(RichText::new("Align").strong());
     for row in rows {
