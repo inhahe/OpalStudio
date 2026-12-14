@@ -816,8 +816,8 @@ documents: the app gives it pictures and takes back what a model found.
   processor, a run 0.1 to 0.6 s on the card (the first the slowest) and 9 s on the processor;
   BiRefNet lite, loading 2.4 s and 2.7 s, a run 0.1 to 0.45 s and 5 s. (CUDA would be faster still, but would ask the
   user to install NVIDIA's toolkit.)
-- **The catalog** (`catalog`): each model pinned to one file, its address at a fixed
-  commit, its size and its SHA-256, with what its license allows (its name, in a few words,
+- **The catalog** (`catalog`): each model a list of files, each pinned: its address at a
+  fixed commit, its size and its SHA-256; with what its license allows (its name, in a few words,
   and where its text is) and where the model comes from. Each
   task's default comes first. The exports are fp16 (half the download, faster on the card,
   and the processor runs them as well).
@@ -834,7 +834,10 @@ documents: the app gives it pictures and takes back what a model found.
   operating system's TLS (its certificates, and a proxy's that it trusts), as
   `OpalStudio/<version>`.
 - **The store** (`store`): the models folder, which the app chooses; a model is there once
-  its file is, and taking it away takes what a download of it left too.
+  its files are, and taking it away takes what a download of it left too. A model of several
+  files keeps them in a folder of its own, each named as the file it is downloaded from (a
+  graph names the file its weights are in). A download fetches its files one after another,
+  those there already (whole and checked) not again.
 - **Select Subject** (`subject`): BiRefNet, given the picture (sRGB) scaled to 1024 × 1024
   (a triangle filter), normalized by ImageNet's means and deviations; its one output is a
   logit for each pixel, which the logistic function makes how likely the pixel is to be the

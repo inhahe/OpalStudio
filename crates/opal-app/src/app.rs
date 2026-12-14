@@ -1146,7 +1146,7 @@ impl OpalApp {
             // A model being downloaded: how much has come, and a way to stop it.
             StatusPart::Download => {
                 let Some(d) = &self.st.ai.download else { return };
-                let (name, of) = (d.model.name, d.model.bytes);
+                let (name, of) = (d.model.name, d.model.bytes());
                 // (Asked to stop, it ends once the piece of the file it waits for comes.)
                 if d.stopping() {
                     capped(ui, RichText::new(format!("Stopping the download of {name}…")).color(weak));

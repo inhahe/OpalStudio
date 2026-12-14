@@ -1041,7 +1041,7 @@ fn model_offer(ctx: &egui::Context, st: &mut AppState) {
         } else {
             String::new()
         };
-        ui.label(format!("It is downloaded once: {}{rest}.", megabytes(m.bytes)));
+        ui.label(format!("It is downloaded once: {}{rest}.", megabytes(m.bytes())));
         ui.horizontal_wrapped(|ui| {
             ui.label("Its license,");
             ui.hyperlink_to(m.license.name, m.license.url);
@@ -1091,10 +1091,10 @@ fn models_ui(ui: &mut egui::Ui, st: &mut AppState) {
         ui.horizontal(|ui| match downloading {
             Some(d) => {
                 let done = d.done.load(std::sync::atomic::Ordering::Relaxed);
-                ui.label(format!("Downloading: {} of {}", megabytes(done), megabytes(m.bytes)));
+                ui.label(format!("Downloading: {} of {}", megabytes(done), megabytes(m.bytes())));
             }
             None if st.ai.store.has(m) => {
-                ui.label(format!("Downloaded, {}", megabytes(m.bytes)));
+                ui.label(format!("Downloaded, {}", megabytes(m.bytes())));
                 let tip = "Take it off this computer; it can be downloaded again.";
                 if ui.button("Delete").on_hover_text(tip).clicked() {
                     asked = Some((m, false));
@@ -1103,13 +1103,13 @@ fn models_ui(ui: &mut egui::Ui, st: &mut AppState) {
             // A download stopped or cut off: what came, to go on from or take away.
             None => match st.ai.store.begun(m) {
                 0 => {
-                    ui.label(RichText::new(format!("{}, not downloaded", megabytes(m.bytes))).color(weak));
+                    ui.label(RichText::new(format!("{}, not downloaded", megabytes(m.bytes()))).color(weak));
                     if ui.button(format!("{}  Download", icons::DOWNLOAD)).clicked() {
                         asked = Some((m, true));
                     }
                 }
                 begun => {
-                    ui.label(format!("Downloaded {} of {}", megabytes(begun), megabytes(m.bytes)));
+                    ui.label(format!("Downloaded {} of {}", megabytes(begun), megabytes(m.bytes())));
                     if ui.button(format!("{}  Go on", icons::DOWNLOAD)).clicked() {
                         asked = Some((m, true));
                     }

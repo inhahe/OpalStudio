@@ -3689,9 +3689,9 @@ fn select_subject_offers_its_model_and_the_preferences_list_the_models() {
     let dir = tempfile::tempdir().unwrap();
     let st = h.state_mut().state_mut();
     st.ai = crate::ai::Ai::new(dir.path().to_path_buf());
-    st.ai.store.make().unwrap();
     let lite = opal_ai::catalog::model("birefnet-lite").unwrap();
-    let part = opal_ai::fetch::part_of(&st.ai.store.path(lite));
+    st.ai.store.make(lite).unwrap();
+    let part = opal_ai::fetch::part_of(&st.ai.store.path(&lite.files[0]));
     std::fs::write(&part, vec![0u8; 2_000_000]).unwrap();
     image_of(&mut h, 400, 300);
     h.state_mut().state_mut().queue.push(Cmd::SelectSubject);

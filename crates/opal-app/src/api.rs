@@ -3057,7 +3057,7 @@ impl AppState {
                         "{} ({}), Select Subject's model, is not downloaded: download_model downloads it (its \
                          license, {}, allows {}), as do Select Subject and Preferences › AI models in the window.",
                         model.name,
-                        crate::ai::megabytes(model.bytes),
+                        crate::ai::megabytes(model.bytes()),
                         model.license.name,
                         model.license.allows,
                     )));

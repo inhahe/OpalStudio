@@ -1,4 +1,4 @@
-//! The models the editor may download, each pinned to one file: its address at a fixed
+//! The models the editor may download, each file of each pinned: its address at a fixed
 //! commit, its size and its SHA-256, so that what is downloaded is always what was checked
 //! (licenses checked in December 2026).
 
@@ -37,6 +37,22 @@ pub struct Memory {
     pub card: u64,
 }
 
+/// A file of a model.
+#[derive(Clone, Copy, Debug)]
+pub struct File {
+    /// Where it is kept, below the models folder (`/` between folders): a model of several
+    /// files has a folder of its own, as one that refers to another (a graph to its weights)
+    /// names it as it is named here.
+    pub name: &'static str,
+    /// Where it is downloaded from: an address at a fixed commit, so that the file there is
+    /// always the one described here.
+    pub url: &'static str,
+    /// Its size in bytes.
+    pub bytes: u64,
+    /// Its SHA-256, in lower-case hex.
+    pub sha256: &'static str,
+}
+
 /// A model the editor may download and run.
 #[derive(Clone, Copy, Debug)]
 pub struct Model {
@@ -48,15 +64,8 @@ pub struct Model {
     pub task: Task,
     /// What it is good at, in a line.
     pub about: &'static str,
-    /// Where it is downloaded from: an address at a fixed commit, so that the file there is
-    /// always the one described here.
-    pub url: &'static str,
-    /// What it is called in the models folder.
-    pub file: &'static str,
-    /// Its size in bytes.
-    pub bytes: u64,
-    /// Its SHA-256, in lower-case hex.
-    pub sha256: &'static str,
+    /// Its files, as the task that runs it expects them.
+    pub files: &'static [File],
     pub license: License,
     /// Where it comes from, for the curious.
     pub source: &'static str,
@@ -81,10 +90,12 @@ pub static MODELS: &[Model] = &[
         name: "BiRefNet",
         task: Task::Subject,
         about: "Finds the main subject of most pictures, with fine edges.",
-        url: "https://huggingface.co/onnx-community/BiRefNet-ONNX/resolve/534d3c82d3bb8b2f0867db6dfbc3a525b8e42f67/onnx/model_fp16.onnx",
-        file: "birefnet-general-fp16.onnx",
-        bytes: 489_666_272,
-        sha256: "3654c741eb80bd926ada8fed1713b506ccf8d30eb1f6487e87eb9f234f33df09",
+        files: &[File {
+            name: "birefnet-general-fp16.onnx",
+            url: "https://huggingface.co/onnx-community/BiRefNet-ONNX/resolve/534d3c82d3bb8b2f0867db6dfbc3a525b8e42f67/onnx/model_fp16.onnx",
+            bytes: 489_666_272,
+            sha256: "3654c741eb80bd926ada8fed1713b506ccf8d30eb1f6487e87eb9f234f33df09",
+        }],
         license: BIREFNET_MIT,
         source: "https://github.com/ZhengPeng7/BiRefNet",
         memory: BIREFNET_MEMORY,
@@ -94,10 +105,12 @@ pub static MODELS: &[Model] = &[
         name: "BiRefNet lite",
         task: Task::Subject,
         about: "Twice as fast and a quarter the size; its edges a little coarser.",
-        url: "https://huggingface.co/onnx-community/BiRefNet_lite-ONNX/resolve/de15b22ba131738a16dff04aab8bdf8dc32e3ac1/onnx/model_fp16.onnx",
-        file: "birefnet-lite-fp16.onnx",
-        bytes: 114_538_221,
-        sha256: "d39b897ceb16ae654c1731f3dba0cf9b368d9cae74b5a57459b455cc8bfec402",
+        files: &[File {
+            name: "birefnet-lite-fp16.onnx",
+            url: "https://huggingface.co/onnx-community/BiRefNet_lite-ONNX/resolve/de15b22ba131738a16dff04aab8bdf8dc32e3ac1/onnx/model_fp16.onnx",
+            bytes: 114_538_221,
+            sha256: "d39b897ceb16ae654c1731f3dba0cf9b368d9cae74b5a57459b455cc8bfec402",
+        }],
         license: BIREFNET_MIT,
         source: "https://github.com/ZhengPeng7/BiRefNet",
         // (6.24 GB and 0.62 GB measured.)
@@ -108,15 +121,24 @@ pub static MODELS: &[Model] = &[
         name: "BiRefNet portrait",
         task: Task::Subject,
         about: "Trained on portraits: people, their hair especially.",
-        url: "https://huggingface.co/onnx-community/BiRefNet-portrait-ONNX/resolve/dd7167f6a8b54ff7efc29a4c988938d79866464f/onnx/model_fp16.onnx",
-        file: "birefnet-portrait-fp16.onnx",
-        bytes: 489_666_272,
-        sha256: "4c05930c0b6f1418d02eb1de81c46fe37638ba54f5a93adeb5c674521db10110",
+        files: &[File {
+            name: "birefnet-portrait-fp16.onnx",
+            url: "https://huggingface.co/onnx-community/BiRefNet-portrait-ONNX/resolve/dd7167f6a8b54ff7efc29a4c988938d79866464f/onnx/model_fp16.onnx",
+            bytes: 489_666_272,
+            sha256: "4c05930c0b6f1418d02eb1de81c46fe37638ba54f5a93adeb5c674521db10110",
+        }],
         license: BIREFNET_MIT,
         source: "https://github.com/ZhengPeng7/BiRefNet",
         memory: BIREFNET_MEMORY,
     },
 ];
+
+impl Model {
+    /// Its size: all its files', in bytes.
+    pub fn bytes(&self) -> u64 {
+        self.files.iter().map(|f| f.bytes).sum()
+    }
+}
 
 /// The model called `id`, if the editor knows one.
 pub fn model(id: &str) -> Option<&'static Model> {
@@ -143,12 +165,24 @@ mod tests {
         let mut files = std::collections::HashSet::new();
         for m in MODELS {
             assert!(ids.insert(m.id), "{} twice", m.id);
-            assert!(files.insert(m.file), "{} twice", m.file);
-            assert!(m.sha256.len() == 64 && m.sha256.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)));
-            // At a commit (forty hex digits), not a branch that may move.
-            let at = m.url.split("/resolve/").nth(1).and_then(|r| r.split('/').next()).unwrap_or("");
-            assert!(m.url.starts_with("https://") && at.len() == 40, "{} is not pinned: {}", m.id, m.url);
-            assert!(m.bytes > 0 && m.file.ends_with(".onnx"));
+            assert!(!m.files.is_empty() && m.files[0].name.ends_with(".onnx"), "{}", m.id);
+            for f in m.files {
+                assert!(files.insert(f.name), "{} twice", f.name);
+                assert!(
+                    f.sha256.len() == 64 && f.sha256.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+                );
+                // At a commit (forty hex digits), not a branch that may move.
+                let at = f.url.split("/resolve/").nth(1).and_then(|r| r.split('/').next()).unwrap_or("");
+                assert!(f.url.starts_with("https://") && at.len() == 40, "{} is not pinned: {}", m.id, f.url);
+                assert!(f.bytes > 0 && (f.name.ends_with(".onnx") || f.name.ends_with(".onnx_data")));
+                // Below the models folder, and named as the file it is downloaded from (a graph
+                // names its weights so).
+                assert!(!f.name.starts_with('/') && !f.name.contains("..") && !f.name.contains('\\'), "{}", f.name);
+                if m.files.len() > 1 {
+                    let (folder, name) = f.name.split_once('/').expect("a folder of its own");
+                    assert!(folder == m.id && f.url.ends_with(&format!("/{name}")), "{}", f.name);
+                }
+            }
             assert_eq!(model(m.id).map(|f| f.id), Some(m.id));
         }
         assert_eq!(default_for(Task::Subject).id, "birefnet-general");

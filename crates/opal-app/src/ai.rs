@@ -102,10 +102,10 @@ pub struct Ai {
     dropped: Option<&'static str>,
     /// Why the graphics card could not run a model, once said.
     told_no_gpu: Option<String>,
-    /// Where a download comes from instead of the catalog's address, its size and its hash:
-    /// for tests.
+    /// Where a download's files come from instead of the catalog's addresses, their sizes and
+    /// their hashes: for tests.
     #[cfg(test)]
-    pub source: Option<(String, u64, String)>,
+    pub source: Option<Vec<(String, u64, String)>>,
 }
 
 impl Ai {
@@ -267,7 +267,7 @@ impl AppState {
             return self.message(MessageKind::Info, "Select Subject", "There is nothing of the canvas to look at.");
         }
         let (path, gpu, loaded) =
-            (self.ai.store.path(model), self.prefs.choice("ai.device") == "gpu", self.ai.loaded.clone());
+            (self.ai.store.path(&model.files[0]), self.prefs.choice("ai.device") == "gpu", self.ai.loaded.clone());
         // What loading and running the model takes, set aside first: refused before anything is
         // done if there is not that much.
         let mut memory = crate::memory::Allowance::now();
@@ -331,33 +331,52 @@ impl AppState {
             };
             return self.message(MessageKind::Info, "Download", why);
         }
-        if let Err(why) = self.ai.store.make() {
+        if let Err(why) = self.ai.store.make(model) {
             return self.message(
                 MessageKind::Error,
                 "Download",
                 format!("The models folder could not be made: {why}."),
             );
         }
+        // Each file: where it comes from, its size and hash, and where it goes.
+        let files: Vec<(String, u64, String, std::path::PathBuf)> = model
+            .files
+            .iter()
+            .map(|f| (f.url.to_owned(), f.bytes, f.sha256.to_owned(), self.ai.store.path(f)))
+            .collect();
         #[cfg(test)]
-        let (url, bytes, sha256) =
-            self.ai.source.clone().unwrap_or((model.url.into(), model.bytes, model.sha256.into()));
-        #[cfg(not(test))]
-        let (url, bytes, sha256) = (model.url.to_owned(), model.bytes, model.sha256.to_owned());
+        let files = match &self.ai.source {
+            Some(source) => {
+                files.into_iter().zip(source).map(|((.., to), (u, b, h))| (u.clone(), *b, h.clone(), to)).collect()
+            }
+            None => files,
+        };
         let (done, stop, (tell, ended)) =
             (Arc::new(AtomicU64::new(0)), Arc::new(AtomicBool::new(false)), mpsc::channel());
-        let (to, came, stopping, repaint) =
-            (self.ai.store.path(model), done.clone(), stop.clone(), self.repaint.clone());
+        let (came, stopping, repaint) = (done.clone(), stop.clone(), self.repaint.clone());
         let started = std::thread::Builder::new().name("download".into()).spawn(move || {
             let mut told = std::time::Instant::now();
-            let mut progress = |d: u64, _| {
-                came.store(d, Ordering::Relaxed);
+            // (The files before the one coming, done.)
+            let mut before = 0;
+            let mut progress = |before: u64, d: u64| {
+                came.store(before + d, Ordering::Relaxed);
                 // (The status bar shows it: ten times a second is enough.)
                 if told.elapsed() > std::time::Duration::from_millis(100) {
                     told = std::time::Instant::now();
                     repaint.request_repaint();
                 }
             };
-            let result = opal_ai::fetch::fetch(&url, &to, bytes, &sha256, &mut progress, &stopping);
+            let mut result = Ok(());
+            for (url, bytes, sha256, to) in &files {
+                // (One there already came whole, and was checked, before.)
+                if !to.is_file() {
+                    result = opal_ai::fetch::fetch(url, to, *bytes, sha256, &mut |d, _| progress(before, d), &stopping);
+                    if result.is_err() {
+                        break;
+                    }
+                }
+                before += bytes;
+            }
             let _ = tell.send(result);
             repaint.request_repaint();
         });
@@ -480,7 +499,7 @@ impl AppState {
 fn run_needs(model: &Model, gpu: bool, on: Option<Device>) -> u64 {
     let card = on.map_or(gpu, |d| d == Device::Gpu);
     let run = if card { model.memory.card } else { model.memory.processor };
-    let held = if on.is_some() { model.bytes } else { 0 };
+    let held = if on.is_some() { model.bytes() } else { 0 };
     // (Linear RGBA, in f32.)
     let picture = u64::from(PICTURE_SIDE).pow(2) * 16;
     run.saturating_sub(held) + picture
@@ -496,7 +515,7 @@ pub(crate) fn model_json(st: &AppState, model: &'static Model) -> serde_json::Va
         "name": model.name,
         "task": model.task.name(),
         "about": model.about,
-        "bytes": model.bytes,
+        "bytes": model.bytes(),
         "license": {"name": model.license.name, "allows": model.license.allows, "url": model.license.url},
         "source": model.source,
         "downloaded": st.ai.store.has(model),
@@ -541,8 +560,9 @@ mod tests {
         let mut st = AppState::new();
         st.ai = Ai::new(dir.to_path_buf());
         if kept {
-            st.ai.store.make().unwrap();
-            std::fs::write(st.ai.store.path(st.model_for(Task::Subject)), fixture()).unwrap();
+            let model = st.model_for(Task::Subject);
+            st.ai.store.make(model).unwrap();
+            std::fs::write(st.ai.store.path(&model.files[0]), fixture()).unwrap();
         }
         st.create_image(&NewImage { width: 400, height: 300, background: Background::White, resolution: 72.0 });
         let px: Vec<_> = (0..400 * 300)
@@ -633,7 +653,7 @@ mod tests {
             });
             url
         });
-        st.ai.source = Some((url, body.len() as u64, sha));
+        st.ai.source = Some(vec![(url, body.len() as u64, sha)]);
     }
 
     /// Looks after `st`'s download, as between frames, until it has ended.
@@ -793,7 +813,7 @@ mod tests {
         st.poll_models(false);
         assert!(holding(&loaded).is_none(), "kept though deleted");
         // Not run for a while: let go of.
-        std::fs::write(st.ai.store.path(model), fixture()).unwrap();
+        std::fs::write(st.ai.store.path(&model.files[0]), fixture()).unwrap();
         st.select_subject(Combine::Replace);
         st.finish_edits();
         st.poll_models(false);
@@ -811,7 +831,7 @@ mod tests {
         let model = st.model_for(Task::Subject);
         assert_eq!(st.prefs.choice("ai.device"), "gpu");
         // Loaded on the processor, the card having refused it.
-        let mut on_cpu = opal_ai::runtime::load(&st.ai.store.path(model), false).unwrap();
+        let mut on_cpu = opal_ai::runtime::load(&st.ai.store.path(&model.files[0]), false).unwrap();
         on_cpu.no_gpu = Some("no card".into());
         *holding(&st.ai.loaded) =
             Some(Kept { id: model.id, gpu: true, loaded: on_cpu, used: std::time::Instant::now() });
