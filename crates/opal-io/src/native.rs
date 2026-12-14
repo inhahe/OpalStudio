@@ -68,7 +68,8 @@ pub const MIME_TYPE: &str = "application/x-opal-studio";
 /// the image (`selections`, `masks/<n>.bin`); version 4, metadata (`metadata/…`); version 5,
 /// color samplers (`samplers`); version 6, a saved selection's feather of a custom falloff
 /// (a curve); version 7, a saved selection's subject a model found (a mask step `of`
-/// `subject`): each which the versions before cannot read.
+/// `subject`); version 8, a saved selection's object pointed at, as a model found it (`of`
+/// `object`): each which the versions before cannot read.
 pub const FORMAT_VERSION: u32 = 8;
 /// The most color samplers a file is read with (more are a damaged or hostile file's, and
 /// left out).

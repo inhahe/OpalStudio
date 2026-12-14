@@ -896,15 +896,20 @@ keeps what is in both).
   selection's bounds the whole rectangle). Nothing found, or nothing left in both, is refused
   ("found no subject", "Nothing would be left selected"), the selection kept.
 - **Memory:** what the model takes to load and run (its catalog figure, where it will run;
-  less what loading holds if it is loaded) and the picture are set aside before it begins,
-  refused if there is not that much.
+  less what loading holds if it is loaded) and the picture must be free before it begins, or
+  it is refused (`Measure::check`: checked, not set aside, since once the model has it the
+  system counts it, and the mask made after would count it twice). Loaded on the processor
+  though the card was asked for (the card did not take it), it runs only if the processor's
+  figure is free too. Models run on the card on Windows only (`ai::on_card`); elsewhere every
+  check is the processor's.
 - **The model** is the one chosen in Preferences › AI models (*Select Subject's model*:
   BiRefNet, its lite version or its portrait one), run where *Run models on* says (the
   graphics card if it can, else the processor). It stays loaded once run (loading takes
   seconds), until it has not run for three minutes, another model or device is chosen, it is
   deleted, or the editor ends (let go of between runs only: a run holds it, and the interface
   only ever tries for it; deleted during a run, once it ends). Run on the processor though
-  the card was asked for, the reason is said once (at the first run that succeeds).
+  the card was asked for, the reason is said once (at the first run that succeeds). A frame is
+  asked for when it is due to be let go of, as nothing else may draw one.
 - **First use:** a model not downloaded is offered first, in a dialog that says what it is
   and what it is for, its size, what its license allows (a link to its text), where it will
   be kept and where it comes from; nothing is downloaded until the user agrees. The download
@@ -915,7 +920,9 @@ keeps what is in both).
   image is free for it (`AppState::waits_for`, as a paste waits: no edit of it under way, no
   dialog open, no box opened since; and the pointer not held), with what is selected then;
   each image's in turn, if several wait. Asked for again while its model downloads (from the
-  preferences, say), it waits for that download rather than offering it again. A call is
+  preferences, say), it waits for that download rather than offering it again (once for each
+  image, however often asked). How a download ends is told to the user if they asked for it
+  (from the preferences, Select Subject, or the AI Object tool's offer), whoever else did. A call is
   refused instead, saying how to download it: a script never downloads 490 MB unasked, but
   may ask for it (`download_model`, answered once the model is in place; `delete_model`;
   the `models` query lists them, as the preferences do).
@@ -941,33 +948,43 @@ and the box; the brushes, matting and decontamination are to come.
   still what it made (`Pointing::live`), more clicks refine the same object, each changing
   the selection again from what was selected before it began: a click adds a point in it,
   Alt+click a point out of it, a drag draws a box round it (one box; another replaces it).
-  Shift+click begins another object, added. Enter or Esc ends it (what it selected stays),
-  and so does choosing another tool; Backspace takes its last point back (then its box), and
-  once none is left puts back what was selected before it began. Anything else changing the
-  selection meanwhile ends it: the next click begins anew. Points in it are drawn as filled
+  Shift+click begins another object, added (once the one pointed at has been found, if it is
+  still being looked for, so that it adds to that). Enter or Esc ends it (what it selected
+  stays), and so does choosing another tool; Backspace takes its last point back (then its
+  box), and once none is left puts back what was selected before it began. Anything else
+  changing the selection meanwhile ends it (the keys are then no longer its): the next click
+  begins anew. Each change to what is pointed at, in any image, has a number of its own, so
+  that what is found for one is never taken for another's. A box dragged is given up if the
+  drag ends while something else has the canvas (Space, a box opened). Points in it are drawn as filled
   dots, points out of it as white dots with a bar, the box as a rectangle (`draw`).
 - **The finder** (`Finder`): the model runs on a thread of its own, begun when the tool is
   first used, which keeps the model loaded and what its encoder made of the image last
-  looked at (`Seen`: the image's layers, by their `Arc`s, and its canvas; looked at again
-  once either changes, so a selection's change costs nothing). Each image's latest ask is
-  answered, older ones dropped; a script's are all answered. What it answers is the
+  looked at (`Seen`: the image's layers, held weakly, so that a closed image's pixels are not
+  kept, and compared by where they are; and its canvas; looked at again once either changes,
+  so a selection's change costs nothing). Each image's latest ask is answered, older ones
+  dropped; a script's are all answered, a panic too (as an error, the model let go of). What it answers is the
   selection made (the mask built over the canvas from the decoder's best mask, each pixel as
   much as `Found::coverage` gives it, within the memory free, and combined with what was
   selected before), used between frames (`poll_objects`): only if it is for what is pointed
   at now and what is selected is still what it was (else dropped); kept while the image is
-  busy with an edit, or the pointer is held. Idle for three minutes (`ai::KEEP_LOADED`), the
-  thread lets go of the model and what it saw. A run on the card that fails is tried once
+  not free for it as the user had it when it was asked (`AppState::waits_for`, as a paste
+  waits: an edit under way, a dialog open, a box opened since) or the pointer is held. Idle for
+  three minutes (`ai::KEEP_LOADED`), the thread lets go of the model and what it saw; so it
+  does once another model or device is chosen, or the model is deleted (`Finder::let_go`). A run on the card that fails is tried once
   more on the processor, and why the card was not used is said once.
 - **First use:** the model not downloaded, the click is kept and the model offered (as Select
   Subject's is); once it is in place, what was pointed at is found. Declined, the pointing
   ends. Its memory (the catalog's figure, small beside an image's own) is checked before it is
-  asked for anything.
+  asked for anything, unless the finder holds it already; loaded on the processor though the
+  card was asked for, the processor's figure is checked before it runs.
 - The tool settings say how to end an object and which model runs; once finding has taken
   150 ms (the first look at an image, or on the processor), a spinner says so: on the card a
   click is answered sooner, and would only flash it.
 - Scripts call `select_object` (`points` in it, `outside`, `box` as two corners, in pixels
   from the canvas's corner; `combine`), answered once found, refused if the model is not
-  downloaded (`download_model` downloads it).
+  downloaded (`download_model` downloads it). Its history state joins the call's groups (a
+  script run, a step), as an edit's does; if the image changed meanwhile, the user's change
+  stays and the call is refused.
 - A saved selection holding such a step is format version 8.
 
 ### Extracting objects

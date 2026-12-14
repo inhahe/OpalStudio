@@ -21,13 +21,6 @@ pub struct Embedding {
     levels: Vec<(Vec<usize>, Vec<f32>)>,
 }
 
-impl Embedding {
-    /// The memory it holds, in bytes.
-    pub fn bytes(&self) -> u64 {
-        self.levels.iter().map(|(_, v)| std::mem::size_of_val(v.as_slice()) as u64).sum()
-    }
-}
-
 /// A point pointed at: where, in the picture (`u` across, `v` down, each from 0 at one edge
 /// to 1 at the other), and whether it is in the object or not.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -79,18 +72,6 @@ impl Found {
         }
         // The edge is `l / change` pixels from the middle, the pixel taken as one wide across it.
         (0.5 + l / change).clamp(0.0, 1.0)
-    }
-
-    /// The mask as levels from 0 to 255, [`MASK_SIDE`] × [`MASK_SIDE`], row after row (each
-    /// its point's coverage): for showing it.
-    pub fn levels(&self) -> Vec<u8> {
-        let d = 1.0 / MASK_SIDE as f64;
-        (0..MASK_SIDE * MASK_SIDE)
-            .map(|i| {
-                let (x, y) = ((i % MASK_SIDE) as f64, (i / MASK_SIDE) as f64);
-                (self.coverage((x + 0.5) * d, (y + 0.5) * d, d, d) * 255.0).round() as u8
-            })
-            .collect()
     }
 }
 
@@ -177,7 +158,8 @@ mod tests {
             // (Where one runs, the other does: the card, if it takes the one, takes the other.)
             assert_eq!(encoder.device, decoder.device, "{:?}", decoder.no_gpu);
             let embedding = encode(&mut encoder.session, &picture, &|| false).expect("it encodes");
-            assert_eq!(embedding.bytes(), 4 * (32 * 256 * 256 + 64 * 128 * 128 + 256 * 64 * 64));
+            let sizes: Vec<usize> = embedding.levels.iter().map(|(_, v)| v.len()).collect();
+            assert_eq!(sizes, [32 * 256 * 256, 64 * 128 * 128, 256 * 64 * 64]);
             let point = Point { at: [0.5, 0.5], inside: true };
             for prompt in [
                 Prompt { points: vec![point], frame: None },
@@ -208,6 +190,5 @@ mod tests {
         // Flat: all in, or all out.
         let flat = Found::of(vec![3.0; MASK_SIDE * MASK_SIDE], 1.0);
         assert_eq!(flat.coverage(0.3, 0.3, du, du), 1.0);
-        assert_eq!(found.levels()[MASK_SIDE / 2 * MASK_SIDE..][..2], [0, 0]);
     }
 }

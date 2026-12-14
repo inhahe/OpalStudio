@@ -383,6 +383,8 @@ pub fn canvas_ui(ui: &mut egui::Ui, st: &mut AppState, id: DocId) {
         crate::object_tool::canvas(&ctx, d, &response, &|p| to_doc(p, &v), object_combine);
         crate::object_tool::dragged(&ctx, &response, &|p| to_doc(p, &v))
     } else {
+        // The tool changed (Space made it the hand, a box opened) mid-drag: the box is given up.
+        crate::object_tool::give_up(&ctx, &response);
         None
     };
     let cursor = match tool {

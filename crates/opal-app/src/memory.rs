@@ -239,6 +239,20 @@ impl Measure {
         }
     }
 
+    /// Whether `bytes` more may be taken in one go now, as [`Allowance::take`] would say, but
+    /// setting nothing aside and capping no tiles (for work whose memory the system counts once
+    /// it is taken, which a reservation would count again): why not, if not.
+    pub fn check(self, bytes: u64) -> Result<(), String> {
+        #[cfg(test)]
+        let free = self.pretended.unwrap_or_else(free);
+        #[cfg(not(test))]
+        let free = free();
+        match free {
+            Some(f) => f.check(Need::at_once(bytes)).map_err(|short| format!("This {short}.")),
+            None => Ok(()),
+        }
+    }
+
     /// What is free now ([`Allowance::now`]).
     pub fn now(self) -> Allowance {
         #[cfg(test)]

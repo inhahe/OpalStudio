@@ -73,8 +73,8 @@ pub struct Model {
     pub license: License,
     /// Where it comes from, for the curious.
     pub source: &'static str,
-    /// What a run of it takes, a tenth added to what the example `measure_subject` measured
-    /// (December 2026).
+    /// What a run of it takes, a tenth added to what its task's example measured
+    /// (`measure_subject`, `measure_object`; December 2026).
     pub memory: Memory,
 }
 

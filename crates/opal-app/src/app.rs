@@ -502,7 +502,7 @@ impl OpalApp {
         // An object pointed at with the AI Object tool takes Enter and Esc (ending it, its
         // selection kept) and Backspace (taking its last point back), before any command does;
         // not while a box is open (whose keys they are).
-        if object_tool && d.pointing.is_some() && d.transform.is_none() {
+        if object_tool && d.pointing.as_ref().is_some_and(|p| p.live(d)) && d.transform.is_none() {
             let (end, back) = ctx.input_mut(|i| (took(i, Key::Enter) || took(i, Key::Escape), took(i, Key::Backspace)));
             if end || back {
                 d.end_pointing(back);

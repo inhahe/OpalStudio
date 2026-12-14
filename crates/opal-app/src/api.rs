@@ -4967,6 +4967,12 @@ mod tests {
     }
 
     #[test]
+    fn the_models_a_call_names_are_the_catalog_s() {
+        let ids: Vec<&str> = opal_ai::catalog::MODELS.iter().map(|m| m.id).collect();
+        assert_eq!(MODEL_IDS, &ids[..]);
+    }
+
+    #[test]
     fn the_python_stubs_and_api_page_are_current() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../python");
         for (file, made) in [("opal/__init__.pyi", python_stubs()), ("API.md", api_page())] {
