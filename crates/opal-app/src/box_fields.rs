@@ -214,6 +214,10 @@ pub struct Fields<'a> {
     /// Whether the box places layers, which keep how they were placed (the transform box's
     /// placement: see `transform::placement_made`), so that aligning it enters its numbers.
     pub places: bool,
+    /// The corners (in the document) of the box that numbers `q` (measured as the fields
+    /// measure them) make once entered: what the caller does with them, so that a number typed
+    /// and not yet entered outlines the box entering it makes (a sheared box stays sheared).
+    pub made: &'a dyn Fn(&Params) -> [[f64; 2]; 4],
 }
 
 /// A number entered in a box's fields (typed, or by the Align grid), as text, and how it is
@@ -299,12 +303,10 @@ pub fn fields(
                 let w = field(&mut p.width, how.sides.clone(), BoxNumber::Width, ui);
                 ui.label("×");
                 let h = field(&mut p.height, how.sides.clone(), BoxNumber::Height, ui);
-                if let Some(r) = how.keep {
-                    if w.changed() {
-                        p.height = (p.width / r).clamp(*how.sides.start(), *how.sides.end());
-                    } else if h.changed() {
-                        p.width = (p.height * r).clamp(*how.sides.start(), *how.sides.end());
-                    }
+                if w.changed() {
+                    *p = with_number(p, BoxNumber::Width, p.width, how);
+                } else if h.changed() {
+                    *p = with_number(p, BoxNumber::Height, p.height, how);
                 }
             });
             ui.end_row();
@@ -315,9 +317,7 @@ pub fn fields(
                 let shown = pick.remember("box.scale").show_entered(ui);
                 typing_scale = shown.typing;
                 if shown.response.changed() {
-                    let k = pct / 100.0 * own / p.width;
-                    p.width *= k;
-                    p.height *= k;
+                    *p = scaled(p, pct, own);
                 }
                 ui.end_row();
             }
@@ -335,7 +335,7 @@ pub fn fields(
     );
     // While a number is typed, not yet entered: the box as it will be once it is, outlined on
     // the canvas, as the Align grid's buttons show where they would put it.
-    if let Some(corners) = typed_box(&before, typing, typing_scale, how, counted, point_at(m.reference)) {
+    if let Some(corners) = typed_box(&before, typing, typing_scale, how) {
         show_where(ui.ctx(), how.doc, corners);
     }
     // What the position measures, in words (a line of its own in the tool settings), opened to
@@ -348,7 +348,11 @@ pub fn fields(
         false,
     );
     let header = ui.horizontal(|ui| {
-        section.show_toggle_button(ui, egui::collapsing_header::paint_default_icon);
+        // The section's stop for Tab, read out as the line says, open or not.
+        let toggle = section.show_toggle_button(ui, egui::collapsing_header::paint_default_icon);
+        toggle.widget_info(|| egui::WidgetInfo::labeled(egui::Role::DisclosureTriangle, true, &says));
+        let open = section.is_open();
+        ui.ctx().accesskit_node_builder(toggle.id, |node| node.set_expanded(open));
         // Wrapped in the room the help button leaves, if it does not fit: in the tool settings
         // it would run past the pane's edge, taking the pane's scroll bar out of sight with it.
         // Only then: wrapped at the width it takes, it could wrap by a rounding, and the panel
@@ -377,7 +381,9 @@ pub fn fields(
         // Wrapped as wide as the line it explains: at the width offered, it would make the
         // panel by the box as wide as the room its first layout is offered (see `panel_by`).
         ui.scope(|ui| {
-            ui.set_max_width((line_w - ui.spacing().indent).max(160.0));
+            // (Never wider than the room there is: past a narrow pane's edge, it would take
+            // the pane's scroll bar out of sight.)
+            ui.set_max_width((line_w - ui.spacing().indent).min(ui.available_width()).max(1.0));
             ui.add(
                 egui::Label::new(
                     egui::RichText::new(
@@ -482,55 +488,57 @@ fn help_button(ui: &mut egui::Ui, tip: &str) -> bool {
 /// What the help buttons by a box's numbers are read out as.
 pub const HELP_LABEL: &str = "Help on a box's numbers";
 
-/// The width of a help button by a box's numbers.
+/// The most decimal places each box's lengths show in pixels, in its fields and on its marks:
+/// the transform box's, the crop box's (which cuts whole pixels) and the selection's box's.
+pub const TRANSFORM_PX_DECIMALS: usize = 1;
+pub const CROP_PX_DECIMALS: usize = 0;
+pub const SELECTION_PX_DECIMALS: usize = 2;
+
+/// The width of a help button by a box's numbers, and of the close button atop them.
 const HELP_W: f32 = 22.0;
 
-/// The corners (in the document) of the box `p` (its numbers, of its point `at`, from
-/// `counted`) as `typing` (a number of it, and what is typed for it) or `scale` (a scale typed,
-/// in percent of `how.scale_of`) would make it once entered, as entering does it (a side
-/// keeping the other in proportion, if `how.keep` says); `None` if nothing is typed, or it
-/// would change nothing. A position moves the box's own corners (sheared as it may be); a
-/// size, scale or angle makes the box anew from its numbers.
-fn typed_box(
-    p: &Params,
-    typing: Option<(BoxNumber, f64)>,
-    scale: Option<f64>,
-    how: &Fields,
-    counted: [f64; 2],
-    at: [f64; 2],
-) -> Option<[[f64; 2]; 4]> {
-    let mut q = *p;
+/// The corners (in the document) of the box whose numbers are `p` as `typing` (a number of
+/// it, and what is typed for it) or `scale` (a scale typed, in percent of `how.scale_of`)
+/// would make it once entered: as the fields enter it ([`with_number`], [`scaled`]), then
+/// the caller (`how.made`). `None` if nothing is typed, or it would change nothing.
+fn typed_box(p: &Params, typing: Option<(BoxNumber, f64)>, scale: Option<f64>, how: &Fields) -> Option<[[f64; 2]; 4]> {
+    let q = match (typing, scale, how.scale_of) {
+        (Some((number, v)), ..) => with_number(p, number, v, how),
+        (None, Some(pct), Some(own)) => scaled(p, pct, own),
+        _ => return None,
+    };
+    (q != *p).then(|| (how.made)(&q))
+}
+
+/// The numbers `p` with `number` made `v`, as entering it does: a side keeps the other in
+/// proportion if `how.keep` says, within `how.sides`.
+fn with_number(p: &Params, number: BoxNumber, v: f64, how: &Fields) -> Params {
     let fit = |v: f64| v.clamp(*how.sides.start(), *how.sides.end());
-    match (typing, scale, how.scale_of) {
-        (Some((BoxNumber::X, v)), ..) => q.x = v,
-        (Some((BoxNumber::Y, v)), ..) => q.y = v,
-        (Some((BoxNumber::Width, v)), ..) => {
+    let mut q = *p;
+    match number {
+        BoxNumber::X => q.x = v,
+        BoxNumber::Y => q.y = v,
+        BoxNumber::Width => {
             q.width = v;
             if let Some(r) = how.keep {
                 q.height = fit(v / r);
             }
         }
-        (Some((BoxNumber::Height, v)), ..) => {
+        BoxNumber::Height => {
             q.height = v;
             if let Some(r) = how.keep {
                 q.width = fit(v * r);
             }
         }
-        (Some((BoxNumber::Angle, v)), ..) => q.angle = v,
-        (None, Some(pct), Some(own)) => {
-            let k = pct / 100.0 * own / p.width;
-            (q.width, q.height) = (p.width * k, p.height * k);
-        }
-        _ => return None,
+        BoxNumber::Angle => q.angle = v,
     }
-    if q == *p {
-        return None;
-    }
-    if (q.width, q.height, q.angle) == (p.width, p.height, p.angle) {
-        let (dx, dy) = (q.x - p.x, q.y - p.y);
-        return Some(how.corners.map(|[x, y]| [x + dx, y + dy]));
-    }
-    Some(EditBox::from_numbers(&q, counted, at).corners())
+    q
+}
+
+/// The numbers `p` scaled to `pct` percent of `own`, the box's own width.
+fn scaled(p: &Params, pct: f64, own: f64) -> Params {
+    let k = pct / 100.0 * own / p.width;
+    Params { width: p.width * k, height: p.height * k, ..*p }
 }
 
 /// What the grid of the box's points is called.
@@ -712,6 +720,15 @@ fn show_where(ctx: &egui::Context, doc: DocId, corners: [[f64; 2]; 4]) {
     ctx.data_mut(|d| d.insert_temp(where_id(), (pass, doc, corners)));
 }
 
+/// The box outlined on document `doc` in the last pass ([`show_where`]: by a number typed, or
+/// a point of the Align grid under the pointer), in the document; for tests.
+#[cfg(test)]
+pub fn outlined_last_pass(ctx: &egui::Context, doc: DocId) -> Option<[[f64; 2]; 4]> {
+    let there: Option<(u64, DocId, [[f64; 2]; 4])> = ctx.data(|d| d.get_temp(where_id()));
+    let last = ctx.cumulative_pass_nr().checked_sub(1)?;
+    there.filter(|&(pass, d, _)| pass == last && d == doc).map(|(_, _, corners)| corners)
+}
+
 /// Where the pass in which what a box's position measures was last in use, and its image,
 /// are kept.
 fn measuring_id() -> egui::Id {
@@ -745,9 +762,11 @@ struct Mark {
     from: [f64; 2],
     point: [f64; 2],
     accent: egui::Color32,
-    /// What x and y are told in on the lines between them, as the fields tell them.
+    /// What x and y are told in on the lines between them, as the fields tell them: the
+    /// unit, the image's resolution, and the places the box's lengths show in pixels.
     unit: Unit,
     ppi: f64,
+    px_decimals: usize,
 }
 
 impl Mark {
@@ -770,7 +789,8 @@ pub fn counted(d: &crate::doc::DocState, selection: bool) -> (Origin, [f64; 2]) 
 /// Queues, for [`paint_marks`], the box on document `d`'s canvas, painted by `painter` (whose
 /// clip is the canvas's area): `point` is the box's point its position gives (in the
 /// document), counted from what its fields count from (the selection's box too, if
-/// `selection`: see [`counted`]), told in `unit`.
+/// `selection`: see [`counted`]), told in `unit` as its fields tell it (`px_decimals`: one
+/// of the `*_PX_DECIMALS`).
 pub fn mark(
     painter: &egui::Painter,
     d: &crate::doc::DocState,
@@ -778,6 +798,7 @@ pub fn mark(
     accent: egui::Color32,
     selection: bool,
     unit: Unit,
+    px_decimals: usize,
 ) {
     let (_, from) = counted(d, selection);
     let m = Mark {
@@ -791,6 +812,7 @@ pub fn mark(
         accent,
         unit,
         ppi: d.doc().resolution,
+        px_decimals,
     };
     painter.ctx().data_mut(|data| data.get_temp_mut_or_default::<Vec<Mark>>(marks_id()).push(m));
 }
@@ -829,7 +851,7 @@ pub fn paint_marks(ctx: &egui::Context) {
         let line = Stroke::new(1.5, MEASURE_COLOR);
         // Each leg named with what it measures, as the fields tell it: a measure, not a
         // change to come.
-        let told = |v: f64| crate::lengths::show(v, m.unit, m.ppi);
+        let told = |v: f64| crate::number_field::show_length(v, m.unit, m.ppi, m.px_decimals);
         let names = [format!("x = {}", told(m.point[0] - m.from[0])), format!("y = {}", told(m.point[1] - m.from[1]))];
         let [x_name, y_name] = names;
         let legs = [(x_name, a, corner), (y_name, corner, b)].map(|(name, p, q)| (name, clipped(p, q, view)));
@@ -1012,10 +1034,12 @@ pub fn transform(ui: &mut egui::Ui, st: &mut AppState, id: DocId, salt: &str) {
     let mut m = Measure { unit, reference, origin, align_to, picked: [false; 2] };
     let p = s.params_at(at);
     let mut q = Params { x: p.x - cx, y: p.y - cy, ..p };
+    // What numbers entered do (keeping a shear), and the box it makes.
+    let entering = |q: &Params| s.edited(&p, &Params { x: q.x + cx, y: q.y + cy, ..*q }, at);
     let how = Fields {
         keep: aspect.then(|| p.width / p.height),
         scale_of: Some(s.frame.width()),
-        px_decimals: 1,
+        px_decimals: TRANSFORM_PX_DECIMALS,
         sides: 0.01..=1e6,
         salt,
         doc: id,
@@ -1026,11 +1050,15 @@ pub fn transform(ui: &mut egui::Ui, st: &mut AppState, id: DocId, salt: &str) {
         },
         selection: !s.moves_the_selection(),
         places: true,
+        made: &|q| {
+            let m = entering(q);
+            s.frame.corners().map(|c| m.apply(c))
+        },
     };
     let mut entered = Vec::new();
     let done = fields(ui, &mut q, &mut m, before, ppi, &how, &mut entered);
     if done.typed {
-        let moved = s.edited(&p, &Params { x: q.x + cx, y: q.y + cy, ..q }, at);
+        let moved = entering(&q);
         d.set_box(moved, None);
     }
     // What was typed, as it was measured (as the fields showed it: a unit, point or origin
@@ -1043,13 +1071,7 @@ pub fn transform(ui: &mut egui::Ui, st: &mut AppState, id: DocId, salt: &str) {
             s.given.push(crate::transform::Given { number, expr, unit, anchor, origin, keep });
         }
     }
-    // Kept only when chosen: one shown in its stead (a layer gone) is not the user's choice.
-    if m.origin != origin || m.picked[0] {
-        d.origin = m.origin;
-    }
-    if m.align_to != align_to || m.picked[1] {
-        d.align_to = m.align_to;
-    }
+    keep_chosen(d, &m, origin, align_to);
     let before = d.history.doc();
     let scope = Scope { doc: Some(before), ppi, unit: m.unit, origin: [cx, cy], own: Some(own(&q)) };
     let rect = Rect { canvas: canvas.to_f(), from: [cx, cy], origin, at, scope };
@@ -1074,6 +1096,25 @@ pub fn transform(ui: &mut egui::Ui, st: &mut AppState, id: DocId, salt: &str) {
     if let Some(why) = refused {
         st.notify(why);
     }
+    finish(st, &m, &done);
+}
+
+/// Keeps on image `d` what of `m` the user chose there: what the position counts from and
+/// what the Align grid aligns with, when changed from `origin` and `align_to` (as they were
+/// shown) or picked from their menus. One only shown in the stead of another (a layer gone)
+/// is not the user's choice.
+fn keep_chosen(d: &mut crate::doc::DocState, m: &Measure, origin: Origin, align_to: Base) {
+    if m.origin != origin || m.picked[0] {
+        d.origin = m.origin;
+    }
+    if m.align_to != align_to || m.picked[1] {
+        d.align_to = m.align_to;
+    }
+}
+
+/// Keeps what of `m` belongs to every image (the box's point and the unit), and opens the
+/// help on a box's numbers if `done` says it was asked for.
+fn finish(st: &mut AppState, m: &Measure, done: &Done) {
     set_reference(st, m.reference);
     if m.unit != st.unit() {
         st.set_unit(m.unit);
@@ -1235,10 +1276,11 @@ pub fn crop(ui: &mut egui::Ui, st: &mut AppState, id: DocId, salt: &str) {
     let align_to = aligned_with(d.align_to, doc, true);
     let mut m = Measure { unit, reference, origin, align_to, picked: [false; 2] };
     let mut p = b.numbers(from, at);
+    let entering = |q: &Params| EditBox::from_numbers(q, from, at);
     let how = Fields {
         keep: crate::crop::aspect(&settings, f64::from(c.width) / f64::from(c.height)),
         scale_of: None,
-        px_decimals: 0,
+        px_decimals: CROP_PX_DECIMALS,
         sides: 1.0..=f64::from(crate::dialogs::MAX_SIDE),
         salt,
         doc: id,
@@ -1249,24 +1291,14 @@ pub fn crop(ui: &mut egui::Ui, st: &mut AppState, id: DocId, salt: &str) {
         },
         selection: true,
         places: false,
+        made: &|q| entering(q).corners(),
     };
     let done = fields(ui, &mut p, &mut m, doc, ppi, &how, &mut Vec::new());
     if done.typed {
-        d.hold_crop(EditBox::from_numbers(&p, from, at));
+        d.hold_crop(entering(&p));
     }
-    if m.origin != origin || m.picked[0] {
-        d.origin = m.origin;
-    }
-    if m.align_to != align_to || m.picked[1] {
-        d.align_to = m.align_to;
-    }
-    set_reference(st, m.reference);
-    if m.unit != st.unit() {
-        st.set_unit(m.unit);
-    }
-    if done.help {
-        st.help = Some(crate::state::HelpTopic::BoxNumbers);
-    }
+    keep_chosen(d, &m, origin, align_to);
+    finish(st, &m, &done);
 }
 
 /// The fields of the box round the selection's last shape on document `id` (its position,
@@ -1285,10 +1317,11 @@ pub fn selection(ui: &mut egui::Ui, st: &mut AppState, id: DocId, salt: &str) {
     let mut m = Measure { unit, reference, origin, align_to, picked: [false; 2] };
     let shown = EditBox::of_shape(&shape);
     let mut p = shown.numbers(from, at);
+    let entering = |q: &Params| EditBox::from_numbers(q, from, at);
     let how = Fields {
         keep: None,
         scale_of: None,
-        px_decimals: 2,
+        px_decimals: SELECTION_PX_DECIMALS,
         sides: 0.01..=FAR,
         salt,
         doc: id,
@@ -1299,26 +1332,16 @@ pub fn selection(ui: &mut egui::Ui, st: &mut AppState, id: DocId, salt: &str) {
         },
         selection: false,
         places: false,
+        made: &|q| entering(q).corners(),
     };
     let done = fields(ui, &mut p, &mut m, doc, ppi, &how, &mut Vec::new());
     if done.typed {
-        let shape = EditBox::from_numbers(&p, from, at).shape(&shape);
+        let shape = entering(&p).shape(&shape);
         let before = d.pixel_selection().expect("one with a shape").before_last();
         crate::select_tool::reshape(d, &before, shape, combine, "Edit selection");
     }
-    if m.origin != origin || m.picked[0] {
-        d.origin = m.origin;
-    }
-    if m.align_to != align_to || m.picked[1] {
-        d.align_to = m.align_to;
-    }
-    set_reference(st, m.reference);
-    if m.unit != st.unit() {
-        st.set_unit(m.unit);
-    }
-    if done.help {
-        st.help = Some(crate::state::HelpTopic::BoxNumbers);
-    }
+    keep_chosen(d, &m, origin, align_to);
+    finish(st, &m, &done);
 }
 
 /// The numbers button by a box, which opens and closes its fields beside it (`open`, as
@@ -1370,7 +1393,8 @@ pub fn panel_by(
     };
     // The buttons atop the fields end over their right edge, as they were last laid out. Laid
     // out right to left in all the room there is, the row (or a separator) would take the 600
-    // points an area's first layout offers, and the area keeps the size it took.
+    // points an area's first layout offers, and the area keeps the size it took. (Left to
+    // right after a gap, so that Tab reaches them in the order they are read.)
     let wide_id = id.with("fields-wide");
     let wide: f32 = ctx.data(|d| d.get_temp(wide_id)).unwrap_or(0.0);
     let mut asked = PanelAsked { close: false, help: false };
@@ -1379,15 +1403,14 @@ pub fn panel_by(
             let left = ui.cursor().left();
             let header = ui.horizontal(|ui| {
                 ui.label(egui::RichText::new(title).strong());
-                let room = (left + wide - ui.cursor().left()).max(HEADER_BUTTONS_W);
-                let size = egui::vec2(room, ui.spacing().interact_size.y);
-                ui.allocate_ui_with_layout(size, egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let close = ui.add(egui::Button::new(crate::theme::icon(crate::icons::CLOSE, 14.0)).small());
-                    let close = close.on_hover_text("Close the numbers. The box stays as it is.");
-                    close.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, CLOSE_LABEL));
-                    asked.close = close.clicked();
-                    asked.help = help_button(ui, "What a box's numbers do, and how");
-                });
+                let buttons = 2.0 * HELP_W + ui.spacing().item_spacing.x;
+                ui.add_space((left + wide - ui.cursor().left() - buttons).max(0.0));
+                asked.help = help_button(ui, "What a box's numbers do, and how");
+                let close = egui::Button::new(crate::theme::icon(crate::icons::CLOSE, 14.0)).small();
+                let close = ui.add_sized(egui::vec2(HELP_W, 0.0), close);
+                let close = close.on_hover_text("Close the numbers. The box stays as it is.");
+                close.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, CLOSE_LABEL));
+                asked.close = close.clicked();
             });
             let (line, _) = ui.allocate_exact_size(egui::vec2(0.0, 6.0), egui::Sense::hover());
             let fields = ui.scope(show).response.rect.width();
@@ -1401,10 +1424,6 @@ pub fn panel_by(
     });
     asked
 }
-
-/// About the width of the help and close buttons atop the numbers by a box, kept for them
-/// before the fields under them have been laid out.
-const HEADER_BUTTONS_W: f32 = 52.0;
 
 /// What the button closing the numbers by a box is read out as.
 pub const CLOSE_LABEL: &str = "Close the numbers";

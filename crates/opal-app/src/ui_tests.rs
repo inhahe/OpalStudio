@@ -1267,6 +1267,50 @@ fn alt_and_a_tab_s_letter_opens_the_tab_with_its_keytips() {
     assert_eq!(h.state().state().ribbon.keytips, Keytips::Off);
 }
 
+/// A key held with Alt is not the key: Alt+F1 does not open the help as F1 does (nor
+/// Alt+Delete clear, as Delete does).
+#[test]
+fn a_key_with_alt_is_not_the_key() {
+    let _gpu = gpu_lock();
+    let mut h = harness();
+    new_image(&mut h, 32, 32, opal_core::units::DEFAULT_PPI);
+    h.run();
+    h.key_press_modifiers(egui::Modifiers::ALT, egui::Key::F1);
+    h.run();
+    assert_eq!(h.state().state().help, None, "Alt+F1 opened the help");
+    h.key_press(egui::Key::F1);
+    h.run();
+    assert!(h.state().state().help.is_some(), "F1 did not open the help");
+}
+
+/// Alt and a tab's letter held a little long opens the tab, and its key's repeats run none
+/// of its buttons (the Layer tab's L is Layer via Copy).
+#[test]
+fn a_tab_s_letter_held_with_alt_runs_none_of_its_buttons() {
+    use crate::state::Keytips;
+    let _gpu = gpu_lock();
+    let mut h = harness();
+    new_image(&mut h, 32, 32, opal_core::units::DEFAULT_PPI);
+    h.run();
+    let layer_tab = crate::ribbon::tab_keytips().iter().position(|&k| k == 'L').expect("a tab with L");
+    let held = |repeat| egui::Event::Key {
+        key: egui::Key::L,
+        physical_key: None,
+        pressed: true,
+        repeat,
+        modifiers: egui::Modifiers::ALT,
+    };
+    h.event(held(false));
+    h.run();
+    assert_eq!(h.state().state().ribbon.keytips, Keytips::Buttons(layer_tab));
+    for _ in 0..3 {
+        h.event(held(true));
+        h.run();
+    }
+    assert_eq!(h.state().state().ribbon.keytips, Keytips::Buttons(layer_tab), "a repeat was taken for a button");
+    assert_eq!(h.state().state().active().unwrap().doc().layers.len(), 1);
+}
+
 /// The tabs begin over the groups they change, after the tools, which no tab changes; with
 /// the tools at a side, at the left.
 #[test]
@@ -1276,7 +1320,8 @@ fn the_tabs_begin_after_the_tools() {
     let _gpu = gpu_lock();
     let mut h = harness();
     h.run();
-    let first_tab = |h: &Harness<'static, OpalApp>| h.get(by().label(crate::commands::RIBBON[0].name).role(Role::Tab)).rect();
+    let first_tab =
+        |h: &Harness<'static, OpalApp>| h.get(by().label(crate::commands::RIBBON[0].name).role(Role::Tab)).rect();
     let tools_right = |h: &Harness<'static, OpalApp>| {
         h.query_all(by().role(Role::RadioButton))
             .filter(|n| n.accesskit_node().label().is_some_and(|l| l.ends_with(" tool")))
@@ -1507,7 +1552,9 @@ const MEASURE_TITLE: &str = "x, y: box's";
 /// Opens the section of a box's numbers that changes how its position is measured: by the
 /// box if `by_the_box`, else in the tool settings.
 fn open_measuring(h: &mut Harness<'static, OpalApp>, by_the_box: bool) {
-    h.get(on_side(egui_kittest::kittest::by().label_contains(MEASURE_TITLE), by_the_box)).click();
+    // (The line, which toggles it as its toggle does: the toggle is read out as the line.)
+    let line = egui_kittest::kittest::by().label_contains(MEASURE_TITLE).role(egui::accesskit::Role::Label);
+    h.get(on_side(line, by_the_box)).click();
     h.run();
 }
 
@@ -1753,7 +1800,7 @@ fn the_canvas_marks_what_a_box_s_position_measures_while_its_numbers_are_in_use(
     // (Only the tool settings show the fields once the numbers by the box are closed.)
     h.state_mut().state_mut().box_numbers = false;
     h.run();
-    h.get(by().label_contains("box's center, from canvas's top left")).hover();
+    h.get(by().label_contains("box's center, from canvas's top left").role(egui::accesskit::Role::Label)).hover();
     h.run();
     assert!(ringed(&mut h, "marks-hovered") >= 6, "not marked with the pointer on what the position measures");
     h.hover_at(canvas_corner);
@@ -3498,6 +3545,7 @@ fn the_ants_follow_a_selection_sized_by_its_numbers() {
     }
     let later = dark_along_top(&mut h, "ants-sized-later");
     assert!(shown > 10, "no ants along the new top edge at once ({shown}; {later} later)");
+    assert!(later > 10, "the ants along the new top edge went ({shown} at once; {later} later)");
 }
 
 /// A number typed in a box's field is entered only once the field is left (Enter, Tab, a
@@ -3534,6 +3582,55 @@ fn a_number_typed_shows_the_box_it_will_make_and_says_enter_applies_it() {
     assert_eq!(selected(&h), Some(Extent::Within(IRect::new(100, 50, 160, 200))), "Enter did not apply it");
 }
 
+/// A number typed for a sheared transform box outlines the box Enter makes: still sheared,
+/// not rebuilt upright from the numbers.
+#[test]
+fn a_number_typed_for_a_sheared_box_outlines_what_enter_makes() {
+    use opal_core::geom::Affine;
+    let _gpu = gpu_lock();
+    let mut h = harness();
+    pasting(&mut h);
+    h.run();
+    {
+        let d = h.state_mut().state_mut().active_mut().unwrap();
+        let s = d.transform.as_ref().unwrap();
+        let corners = s.corners();
+        let [cx, cy] = [0, 1].map(|k| corners.iter().map(|c| c[k]).sum::<f64>() / 4.0);
+        let shear = Affine { a: 1.0, b: 0.0, c: 0.5, d: 1.0, e: 0.0, f: 0.0 }.about(cx, cy);
+        let m = s.current.then(shear);
+        d.set_box(m, None);
+    }
+    h.state_mut().state_mut().box_numbers = true;
+    h.run();
+    type_into(&mut h, box_field(50.0, 0.01), "100");
+    let doc = h.state().state().active().unwrap().id;
+    let outlined = crate::box_fields::outlined_last_pass(&h.ctx, doc).expect("nothing outlined");
+    h.key_press(egui::Key::Enter);
+    h.run();
+    let made = h.state().state().active().unwrap().transform.as_ref().unwrap().corners();
+    let near = outlined.iter().zip(&made).all(|(a, b)| (a[0] - b[0]).abs() < 1e-6 && (a[1] - b[1]).abs() < 1e-6);
+    assert!(near, "outlined {outlined:?}, but Enter made {made:?}");
+}
+
+/// The toggle of the line saying what x and y measure, its stop for Tab, is read out as the
+/// line, and says whether it is open.
+#[test]
+fn the_line_s_toggle_is_read_out_as_the_line_open_or_not() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::{NodeT, by};
+    let _gpu = gpu_lock();
+    let mut h = harness();
+    pasting(&mut h);
+    h.run();
+    let expanded = |h: &Harness<'static, OpalApp>| {
+        let toggle = h.get(on_side(by().label_contains(MEASURE_TITLE).role(Role::DisclosureTriangle), false));
+        toggle.accesskit_node().data().is_expanded()
+    };
+    assert_eq!(expanded(&h), Some(false));
+    open_measuring(&mut h, false);
+    assert_eq!(expanded(&h), Some(true));
+}
+
 /// The numbers by a box say what they are, and have a help button (as has the line saying
 /// what x and y measure, which opened says that choosing its points moves nothing), and a
 /// close button that keeps the box as it is.
@@ -3553,7 +3650,7 @@ fn the_numbers_by_a_box_have_help_and_a_close_that_keeps_the_box() {
     // As wide as the fields, not as the room there is: the line saying what x and y measure
     // on one line, and the panel not over the box.
     let close = h.get(by().label(crate::box_fields::CLOSE_LABEL)).rect();
-    let line = h.get(on_side(by().label_contains(MEASURE_TITLE), true)).rect();
+    let line = h.get(on_side(by().label_contains(MEASURE_TITLE).role(egui::accesskit::Role::Label), true)).rect();
     assert!(line.height() < 24.0, "the line by the box wrapped: {line:?}");
     assert!(close.right() - line.left() < 360.0, "the panel is {} wide", close.right() - line.left());
     let d = h.state().state().active().unwrap();

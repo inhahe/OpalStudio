@@ -343,7 +343,7 @@ pub fn canvas_crop(
     }
     crate::edit_box::draw_handles(&painter, &screen, palette.accent);
     let p = b.numbers([0.0, 0.0], crate::box_fields::point_at(reference));
-    crate::box_fields::mark(&painter, d, [p.x, p.y], palette.accent, true, unit);
+    crate::box_fields::mark(&painter, d, [p.x, p.y], palette.accent, true, unit, crate::box_fields::CROP_PX_DECIMALS);
     if let Some(p) = response.hover_pos()
         && interactive
     {

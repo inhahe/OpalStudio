@@ -15,7 +15,9 @@ Opal Studio keeps everything editable and tells you what is going on.
 what it does, and, if it is grayed out, why. Press F1 over a button, or click a group's name, \
 for its help page.
 • Press Ctrl+K (or click the search box) to find any command by name.
-• Press Alt to show a letter on every tab and button; type the letters to run a command.
+• Press Alt to show a letter on every tab and button; type the letters to run a command. \
+Alt with a tab's letter (Alt+H) opens that tab with its buttons' letters shown.
+• The tabs are not menus: clicking one shows its commands on the ribbon below it.
 • Tools (what the pointer does on the canvas) are at the left end of the ribbon. You can move \
 them to a side of the window (View › Move Tools).
 • Layers have no edges: what you put on a layer can extend past the canvas. It is kept, and \
@@ -141,6 +143,7 @@ fn page(ui: &mut egui::Ui, st: &AppState, topic: &HelpTopic) {
                     ("Shift + wheel", "Scroll sideways"),
                     ("Ctrl + wheel, pinch", "Zoom around the pointer"),
                     ("Alt", "Show keytips on the ribbon"),
+                    ("Alt + a tab's letter", "Open that tab, showing its buttons' keytips (Alt+H: Home)"),
                     ("F1", "Help for the button under the pointer"),
                 ] {
                     ui.label(k);

@@ -179,7 +179,15 @@ pub fn canvas_box(ui: &mut egui::Ui, st: &mut AppState, id: DocId, response: &Re
     }
     painter.circle(screen.rotate, 5.0, Color32::WHITE, Stroke::new(1.0, accent));
     let p = s.params_at(crate::box_fields::point_at(reference));
-    crate::box_fields::mark(&painter, d, [p.x, p.y], accent, !s.moves_the_selection(), unit);
+    crate::box_fields::mark(
+        &painter,
+        d,
+        [p.x, p.y],
+        accent,
+        !s.moves_the_selection(),
+        unit,
+        crate::box_fields::TRANSFORM_PX_DECIMALS,
+    );
 
     // What the pointer would do.
     if let Some(p) = response.hover_pos()

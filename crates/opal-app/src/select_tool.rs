@@ -336,7 +336,15 @@ pub fn draw_box(
     painter.add(egui::Shape::closed_line(corners.to_vec(), Stroke::new(1.0, accent.gamma_multiply(0.6))));
     crate::edit_box::draw_handles(&painter, &screen, accent);
     let p = edit_box.numbers([0.0, 0.0], crate::box_fields::point_at(crate::box_fields::reference(st)));
-    crate::box_fields::mark(&painter, d, [p.x, p.y], accent, false, st.unit());
+    crate::box_fields::mark(
+        &painter,
+        d,
+        [p.x, p.y],
+        accent,
+        false,
+        st.unit(),
+        crate::box_fields::SELECTION_PX_DECIMALS,
+    );
     let dragging = match &d.drag {
         Some(Drag::Shape(s)) => Some(s.drag.part),
         _ => None,

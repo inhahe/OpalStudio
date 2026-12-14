@@ -135,7 +135,7 @@ impl<'a> NumberField<'a> {
     /// to `px_decimals` places, in other units to enough for a pixel to show.
     pub fn length(px: &'a mut f64, scope: Scope<'a>, px_decimals: usize) -> NumberField<'a> {
         let unit = scope.unit;
-        let decimals = if unit == Unit::Px { px_decimals } else { unit.decimals(scope.ppi) };
+        let decimals = length_decimals(unit, scope.ppi, px_decimals);
         NumberField::new(px, Want::Length, scope).decimals(0, decimals).suffix(format!(" {unit}"))
     }
 
@@ -231,7 +231,8 @@ impl<'a> NumberField<'a> {
     fn told(&self, v: f64) -> String {
         match self.want {
             Want::Length => {
-                let shown = crate::lengths::show(v, self.scope.unit, self.scope.ppi);
+                // As the field will show it once entered.
+                let shown = format!("{}{}", self.text_of(v), self.suffix);
                 if self.scope.unit == Unit::Px { shown } else { format!("{shown} ({} px)", show_number(v, 0..=2)) }
             }
             Want::Angle => format!("{}°", show_number(v, 0..=4)),
@@ -426,6 +427,17 @@ impl egui::Widget for NumberField<'_> {
     fn ui(self, ui: &mut egui::Ui) -> egui::Response {
         self.show(ui)
     }
+}
+
+/// The most decimal places a length field shows in `unit` at `ppi`: `px_decimals` in pixels.
+pub fn length_decimals(unit: Unit, ppi: f64, px_decimals: usize) -> usize {
+    if unit == Unit::Px { px_decimals } else { unit.decimals(ppi) }
+}
+
+/// `px` pixels in `unit` at `ppi`, as a length field shows them ("100.5 px", with at most
+/// `px_decimals` places in pixels).
+pub fn show_length(px: f64, unit: Unit, ppi: f64, px_decimals: usize) -> String {
+    format!("{} {unit}", show_number(unit.from_px(px, ppi), 0..=length_decimals(unit, ppi, px_decimals)))
 }
 
 /// `v` with from `places.start()` to `places.end()` decimal places: as few as show it.

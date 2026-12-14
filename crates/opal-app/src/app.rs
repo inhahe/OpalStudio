@@ -333,23 +333,13 @@ impl OpalApp {
             return;
         }
         for &(s, cmd) in shortcuts_most_specific_first() {
-            if ctx.input_mut(|i| i.consume_shortcut(&s)) {
+            if ctx.input_mut(|i| take_shortcut(i, &s)) {
                 self.st.queue.push(cmd);
             }
         }
-        // (The Rotate View tool's key chooses it when let go: see `rotate_key`. Not with Alt:
-        // Alt and a letter belong to the ribbon, and egui's `consume_key` ignores Alt.)
+        // (The Rotate View tool's key chooses it when let go: see `rotate_key`.)
         for t in ToolId::ALL.into_iter().filter(|&t| t != ToolId::RotateView) {
-            let key = t.info().key;
-            let pressed = ctx.input_mut(|i| {
-                let before = i.events.len();
-                i.events.retain(|e| {
-                    !matches!(e, Event::Key { key: k, pressed: true, modifiers, .. }
-                        if *k == key && !modifiers.alt && modifiers.matches_logically(Modifiers::NONE))
-                });
-                i.events.len() != before
-            });
-            if pressed {
+            if ctx.input_mut(|i| took(i, t.info().key)) {
                 self.st.set_tool(t);
             }
         }
@@ -390,7 +380,7 @@ impl OpalApp {
     /// act even while a mouse button is held on an image.
     fn view_keys(&mut self, ctx: &egui::Context) {
         for &(s, cmd) in shortcuts_most_specific_first().iter().filter(|(_, c)| acts_during_drag(*c)) {
-            if ctx.input_mut(|i| i.consume_shortcut(&s)) {
+            if ctx.input_mut(|i| take_shortcut(i, &s)) {
                 self.st.queue.push(cmd);
             }
         }
@@ -441,7 +431,7 @@ impl OpalApp {
         if self.st.reading.is_none() && !self.st.reading_files() {
             return;
         }
-        if !self.st.box_takes_escape() && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+        if !self.st.box_takes_escape() && ctx.input_mut(|i| took(i, Key::Escape)) {
             if self.st.reading.is_some() {
                 self.st.cancel_paste();
             }
@@ -467,7 +457,7 @@ impl OpalApp {
         // over), its angle put back; the rest of the drag does nothing.
         if let Some(crate::doc::Drag::TurnView(t)) = &mut d.drag
             && !t.given_up
-            && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
+            && ctx.input_mut(|i| took(i, Key::Escape))
         {
             t.given_up = true;
             let angle = t.angle;
@@ -481,9 +471,7 @@ impl OpalApp {
         }
         // Esc gives up a Move drag, the layers back where they were (the tools' own drags see
         // to their Esc themselves).
-        if matches!(d.drag, Some(crate::doc::Drag::Move(_)))
-            && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
-        {
+        if matches!(d.drag, Some(crate::doc::Drag::Move(_))) && ctx.input_mut(|i| took(i, Key::Escape)) {
             return d.give_up_drag();
         }
         // The crop box is shown while the tool is chosen, unless a transform box is open; Esc is
@@ -494,13 +482,8 @@ impl OpalApp {
         // (taking its last point back), before any command does.
         if d.outlining.is_some() {
             let smooth = outline_smooth;
-            let (enter, escape, back) = ctx.input_mut(|i| {
-                (
-                    i.consume_key(Modifiers::NONE, Key::Enter),
-                    i.consume_key(Modifiers::NONE, Key::Escape),
-                    i.consume_key(Modifiers::NONE, Key::Backspace),
-                )
-            });
+            let (enter, escape, back) =
+                ctx.input_mut(|i| (took(i, Key::Enter), took(i, Key::Escape), took(i, Key::Backspace)));
             if enter {
                 crate::outline_tool::close(d, smooth);
             } else if escape {
@@ -519,12 +502,8 @@ impl OpalApp {
         // Esc (letting go of them), before any command does; not while a box is open (whose
         // keys they are) or a drag on the outline is under way (whose Esc gives it up).
         if outline_tool && d.transform.is_none() && d.drag.is_none() && !crate::outline_tool::picked(d).is_empty() {
-            let (delete, escape) = ctx.input_mut(|i| {
-                (
-                    i.consume_key(Modifiers::NONE, Key::Delete) || i.consume_key(Modifiers::NONE, Key::Backspace),
-                    i.consume_key(Modifiers::NONE, Key::Escape),
-                )
-            });
+            let (delete, escape) =
+                ctx.input_mut(|i| (took(i, Key::Delete) || took(i, Key::Backspace), took(i, Key::Escape)));
             if delete {
                 return crate::outline_tool::delete_picked(d);
             }
@@ -540,7 +519,7 @@ impl OpalApp {
             && d.transform.is_none()
             && !d.dragging()
             && !crop_held
-            && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
+            && ctx.input_mut(|i| took(i, Key::Escape))
         {
             d.view.turn_to(0.0);
             return;
@@ -550,7 +529,7 @@ impl OpalApp {
             && d.measure.is_some()
             && d.transform.is_none()
             && !d.dragging()
-            && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
+            && ctx.input_mut(|i| took(i, Key::Escape))
         {
             d.measure = None;
             d.revision += 1;
@@ -561,7 +540,7 @@ impl OpalApp {
             && d.transform.is_none()
             && !d.dragging()
             && !crop_held
-            && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
+            && ctx.input_mut(|i| took(i, Key::Escape))
         {
             d.compare = None;
             d.revision += 1;
@@ -576,15 +555,15 @@ impl OpalApp {
             for (key, dx, dy) in
                 [(Key::ArrowLeft, -1, 0), (Key::ArrowRight, 1, 0), (Key::ArrowUp, 0, -1), (Key::ArrowDown, 0, 1)]
             {
-                let n = i.count_and_consume_key(Modifiers::SHIFT, key) + i.count_and_consume_key(Modifiers::NONE, key);
+                let n = take_key(i, Modifiers::SHIFT, key) + take_key(i, Modifiers::NONE, key);
                 d[0] += dx * step * n as i64;
                 d[1] += dy * step * n as i64;
             }
             let held = [Key::ArrowLeft, Key::ArrowRight, Key::ArrowUp, Key::ArrowDown].iter().any(|k| i.key_down(*k));
             // Enter belongs to the box only while there is one; Esc, only while it has
             // something to give up (the crop box untouched, it goes to a paste, say).
-            let enter = boxed && i.consume_key(Modifiers::NONE, Key::Enter);
-            let escape = box_takes_escape && i.consume_key(Modifiers::NONE, Key::Escape);
+            let enter = boxed && took(i, Key::Enter);
+            let escape = box_takes_escape && took(i, Key::Escape);
             (enter, escape, d, held)
         });
         if cropping {
@@ -636,8 +615,10 @@ impl OpalApp {
         }
         let keys: Vec<Key> = ctx.input_mut(|i| {
             let mut keys = Vec::new();
+            // (Not a key's repeats: Alt+L held a little long, which opens the Layer tab, would
+            // run its L.)
             i.events.retain(|e| match e {
-                Event::Key { key, pressed: true, .. } => {
+                Event::Key { key, pressed: true, repeat: false, .. } => {
                     keys.push(*key);
                     false
                 }
@@ -1540,14 +1521,46 @@ fn acts_during_drag(cmd: Cmd) -> bool {
     )
 }
 
+/// Whether a key pressed with `pressed` held is a key bound with `pattern`: as egui matches
+/// them (an extra Shift allowed, the shortcuts being taken most specific first), but with Alt
+/// as bound. egui ignores an Alt held; but Alt and a letter open a ribbon tab, and Alt+Delete
+/// is no Delete (it fills, in other editors).
+fn key_matches(pressed: Modifiers, pattern: Modifiers) -> bool {
+    pressed.matches_logically(pattern) && pressed.alt == pattern.alt
+}
+
+/// Takes the presses of `key` with `modifiers` (as [`key_matches`] matches them) out of this
+/// frame's input: how many there were.
+fn take_key(i: &mut egui::InputState, modifiers: Modifiers, key: Key) -> usize {
+    let before = i.events.len();
+    i.events.retain(|e| {
+        !matches!(e, Event::Key { key: k, pressed: true, modifiers: m, .. } if *k == key && key_matches(*m, modifiers))
+    });
+    before - i.events.len()
+}
+
+/// Takes a press of `key` alone (or with Shift) out of this frame's input: whether there was.
+fn took(i: &mut egui::InputState, key: Key) -> bool {
+    take_key(i, Modifiers::NONE, key) > 0
+}
+
+/// Takes a press of shortcut `s` out of this frame's input: whether there was.
+fn take_shortcut(i: &mut egui::InputState, s: &egui::KeyboardShortcut) -> bool {
+    take_key(i, s.modifiers, s.logical_key) > 0
+}
+
 /// The tab whose keytip letter was pressed with Alt alone this frame (not with Ctrl, so not
 /// AltGr's characters either), taken out of the input with the text it typed.
 fn alt_tab_key(ctx: &egui::Context) -> Option<usize> {
+    let alone = |m: Modifiers| m.alt && !m.ctrl && !m.shift && !m.command && !m.mac_cmd;
+    let chord = |e: &Event| matches!(e, Event::Key { pressed: true, modifiers, .. } if alone(*modifiers));
+    if !ctx.input(|i| i.events.iter().any(chord)) {
+        return None;
+    }
     let tabs = tab_keytips();
     let tab_of = |key: Key, m: Modifiers| {
         let name = key.name();
-        let alone = m.alt && !m.ctrl && !m.shift && !m.command && !m.mac_cmd;
-        let letter = name.chars().next().filter(|_| alone && name.len() == 1)?;
+        let letter = name.chars().next().filter(|_| alone(m) && name.len() == 1)?;
         tabs.iter().position(|&k| k == letter)
     };
     ctx.input_mut(|i| {
@@ -1573,7 +1586,7 @@ fn alt_tab_key(ctx: &egui::Context) -> Option<usize> {
 fn keys_held_back(ctx: &egui::Context) -> bool {
     let shortcuts = shortcuts_most_specific_first();
     let matches = |s: &egui::KeyboardShortcut, key: Key, modifiers: Modifiers| {
-        s.logical_key == key && modifiers.matches_logically(s.modifiers)
+        s.logical_key == key && key_matches(modifiers, s.modifiers)
     };
     let view = |key: Key, modifiers: Modifiers| {
         shortcuts.iter().any(|(s, c)| acts_during_drag(*c) && matches(s, key, modifiers))

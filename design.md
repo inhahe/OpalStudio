@@ -878,8 +878,11 @@ it would carry on past an undo or a deselect and leave states nobody meant.
   Alt held with a tab's letter (Alt+H) opens that tab with its buttons' keytips shown, as
   its letter does after Alt alone; not while a field has the keyboard (where Alt alone does
   nothing either), and not while a tab's buttons show theirs, whose letters they are then
-  (Alt still held). A tool's key pressed with Alt does nothing: Alt and a letter belong to
-  the ribbon (egui matches a key whatever Alt is doing, so Alt+H chose the Hand tool).
+  (Alt still held); and while they show, a key's repeats are not letters (Alt+L held a little
+  long would run the Layer tab's L). No key bound without Alt answers to it with Alt held
+  (`app::key_matches`): egui matches a key whatever Alt is doing, so Alt+H chose the Hand
+  tool and Alt+Delete cleared (it fills, in other editors). Alt and a letter belong to the
+  ribbon.
 - **Command search:** a search box at the ribbon's right end finds any command by name.
 - **Sizes:** full (icons and labels) or a single line. As the window narrows, groups shrink
   in steps, from the right: large buttons become small ones, small ones their icons alone
@@ -1515,7 +1518,9 @@ the selection itself (see *Transform Selection*).
   its opened body starts by saying that its choices move nothing, only what x and y
   measure (testers chose a point, saw the box stay, and took the marks for where it should
   have gone). Both open the help page *A box's numbers* (`HelpTopic::BoxNumbers`), which
-  says what every number, the grids and the marks do.
+  says what every number, the grids and the marks do. The line's toggle, its stop for Tab,
+  is read out as the line, open or not. The line wraps only where it does not fit (in the
+  tool settings), and the panel's header is as wide as the fields under it.
 - **Align:** a 3 × 3 grid of buttons, each drawn as a frame with a small box in its place,
   and a menu of what to align with (**Align to**: the canvas; the box round what is
   selected, but not for the selection's own box (the Select tool's, or Transform
@@ -1573,7 +1578,8 @@ the selection itself (see *Transform Selection*).
   in a colour of its own so as not to be taken for the box or the selection: a cross at
   the point measured from, a ring round the box's point (round, not over, the handle
   there), and between them a line along the image's x and then its y, each named with its
-  value in the fields' unit ("x = 200 px"), so the marks read as a measurement and not as
+  value as the fields show it, in their unit and to their places ("x = 200.5 px";
+  `box_fields::*_PX_DECIMALS`), so the marks read as a measurement and not as
   where the box ought to go; drawn only where in view.
 - **What the fields show on the canvas** is painted after the panels: the canvas is drawn
   before the tool settings, so it queues its box (`box_fields::mark`), and the app paints
@@ -2639,8 +2645,11 @@ numbers (*Paste and transform*): a length such as `8.5in` is the simplest expres
     not as it shows rounded. As nothing changes until then, the preview says so ("Enter
     applies it; Esc leaves it as it was"), for a plain number too, and a box's fields show
     on the canvas the box as it will be once entered (`NumberField::show_entered` gives what
-    is typed; `box_fields::typed_box`), outlined as the Align grid shows where it would put
-    the box: a number typed and not entered once looked as if it had been taken wrongly.
+    is typed; `box_fields::typed_box`), outlined as the
+    Align grid shows where it would put the box: a number typed and not entered once looked
+    as if it had been taken wrongly. The outline is made by the same code as entering makes
+    the box: the fields' own (a side keeping the other in proportion, a scale), then the
+    caller's (`Fields::made`: a sheared transform box stays sheared).
   - Each field remembers its last 20 entries (Up and Down). One given a name
     (`NumberField::remember`: `box.x`, `size.width`, a preference's key) shares them with
     every field of that name, so the tool settings' x and the numbers panel's x share

@@ -317,11 +317,7 @@ fn tab_row(ui: &mut egui::Ui, st: &mut AppState, keys: &[char], tools: Option<f3
         }
         None => row.left(),
     };
-    painter.rect_filled(
-        Rect::from_min_max(Pos2::new(line_from, row.bottom() - 1.0), row.max),
-        0.0,
-        p.separator,
-    );
+    painter.rect_filled(Rect::from_min_max(Pos2::new(line_from, row.bottom() - 1.0), row.max), 0.0, p.separator);
     let radius = egui::CornerRadius { nw: 5, ne: 5, sw: 0, se: 0 };
     let inner_radius = egui::CornerRadius { nw: 4, ne: 4, sw: 0, se: 0 };
     for (i, t) in RIBBON.iter().enumerate() {
@@ -331,11 +327,8 @@ fn tab_row(ui: &mut egui::Ui, st: &mut AppState, keys: &[char], tools: Option<f3
         let selected = st.ribbon.tab == i;
         r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, selected, t.name));
         let shape = if selected { rect } else { rect.with_min_y(row.top() + 5.0) };
-        let fill = if selected {
-            p.ribbon
-        } else {
-            p.tab_bar.lerp_to_gamma(p.ribbon, if r.hovered() { 0.8 } else { 0.35 })
-        };
+        let fill =
+            if selected { p.ribbon } else { p.tab_bar.lerp_to_gamma(p.ribbon, if r.hovered() { 0.8 } else { 0.35 }) };
         painter.rect_filled(shape, radius, p.separator);
         // The one shown covers the line, open into the ribbon; the others stand on it.
         let bottom = if selected { row.bottom() } else { row.bottom() - 1.0 };
