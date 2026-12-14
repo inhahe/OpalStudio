@@ -815,8 +815,60 @@ impl Mask {
         (bounds.give_back)(buffers);
         let made = made?;
         let most: u64 = made.iter().map(|(t, _)| t.bytes()).sum();
-        let mut tiles: Vec<(TileCoord, MaskTile)> =
-            made.into_iter().flat_map(|(t, at)| at.into_iter().map(move |c| (c, t.clone()))).collect();
+        let tiles = made.into_iter().flat_map(|(t, at)| at.into_iter().map(move |c| (c, t.clone()))).collect();
+        Mask::of_tiles(tiles, most, bounds)
+    }
+
+    /// The mask selecting each pixel of `rect` as much as `level_at(x, y)` says (from 0 to 1,
+    /// for the pixel at `(x, y)`), and nothing outside it: what a model found, say. Unless
+    /// `bounds` hold it back, as [`of_opacity_within`](Self::of_opacity_within) is.
+    pub fn of_levels_within(
+        rect: &IRect,
+        level_at: &(dyn Fn(i64, i64) -> f32 + Sync),
+        bounds: crate::modify::Bounds,
+    ) -> Result<Mask, crate::modify::Halt> {
+        use crate::modify::Halt;
+        if rect.is_empty() {
+            return Ok(Mask::none());
+        }
+        // A thread's levels, read before it keeps them as it may.
+        let buffers = (rayon::current_num_threads() * TILE_PIXELS * std::mem::size_of::<u16>()) as u64;
+        if !(bounds.admit)(buffers) {
+            return Err(Halt::NoMemory);
+        }
+        let made: Result<Vec<(TileCoord, MaskTile)>, Halt> = TileCoord::covering(rect, 0)
+            .collect::<Vec<_>>()
+            .into_par_iter()
+            .map(|c| {
+                if (bounds.stop)() {
+                    return Err(Halt::Stopped);
+                }
+                let t = c.rect(0);
+                let levels = (t.y0..t.y1)
+                    .flat_map(|y| (t.x0..t.x1).map(move |x| (x, y)))
+                    .map(|(x, y)| if rect.contains(x, y) { level(level_at(x, y)) } else { 0 })
+                    .collect();
+                let tile = MaskTile::from_levels(levels);
+                if !(bounds.admit)(tile.bytes()) {
+                    return Err(Halt::NoMemory);
+                }
+                Ok((c, tile))
+            })
+            .collect();
+        (bounds.give_back)(buffers);
+        let tiles = made?;
+        let most: u64 = tiles.iter().map(|(_, t)| t.bytes()).sum();
+        Mask::of_tiles(tiles, most, bounds)
+    }
+
+    /// The mask of `tiles` (each where it goes; nothing elsewhere), which `bounds` were asked
+    /// for `most` bytes for: what the mask holds less (alike tiles side by side kept as one)
+    /// given back, or more (one shared tile become many) asked for.
+    fn of_tiles(
+        mut tiles: Vec<(TileCoord, MaskTile)>,
+        most: u64,
+        bounds: crate::modify::Bounds,
+    ) -> Result<Mask, crate::modify::Halt> {
         tiles.sort_unstable_by_key(|(c, _)| (c.y, c.x));
         let mut rows: BTreeMap<i32, Vec<Run>> = BTreeMap::new();
         for (c, t) in tiles {
@@ -827,7 +879,7 @@ impl Mask {
         if holds <= most {
             (bounds.give_back)(most - holds);
         } else if !(bounds.admit)(holds - most) {
-            return Err(Halt::NoMemory);
+            return Err(crate::modify::Halt::NoMemory);
         }
         Ok(mask)
     }
@@ -1686,6 +1738,38 @@ mod tests {
         huge.extend(0i32.to_le_bytes());
         huge.extend(u32::MAX.to_le_bytes());
         assert!(Mask::from_bytes(&huge).is_err());
+    }
+
+    #[test]
+    fn a_mask_read_from_levels_selects_its_rectangle_as_they_say_and_keeps_what_it_holds() {
+        use std::sync::atomic::{AtomicI64, Ordering::SeqCst};
+        // Half selected left of x = 200, fully from there, within a rectangle off the grid.
+        let rect = IRect::new(50, 30, 650, 330);
+        let level_at = |x: i64, _y: i64| if x < 200 { 0.5 } else { 1.0 };
+        let held = AtomicI64::new(0);
+        let admit = |n: u64| {
+            held.fetch_add(n as i64, SeqCst);
+            true
+        };
+        let give_back = |n: u64| {
+            held.fetch_sub(n as i64, SeqCst);
+        };
+        let bounds = crate::modify::Bounds { admit: &admit, give_back: &give_back, ..crate::modify::UNBOUNDED };
+        let mask = Mask::of_levels_within(&rect, &level_at, bounds).unwrap();
+        assert_eq!(mask.extent(), Extent::Within(rect));
+        assert_eq!([mask.level_at(60, 40), mask.level_at(300, 200), mask.level_at(649, 329)], [HALF, FULL, FULL]);
+        assert_eq!([mask.level_at(49, 40), mask.level_at(300, 330), mask.level_at(-5000, 0)], [0, 0, 0]);
+        assert_eq!(held.load(SeqCst) as u64, mask.bytes());
+        // Its tiles kept as they may be: the rectangle's four corners' a level a pixel, the two
+        // between them a level a column, not six tiles' worth.
+        let whole = 2 * TILE_PIXELS as u64;
+        assert!(mask.bytes() < 5 * whole, "{}", mask.bytes());
+        // Nothing to read: nothing selected; stopped: stopped.
+        assert!(
+            Mask::of_levels_within(&IRect::new(5, 5, 5, 9), &level_at, crate::modify::UNBOUNDED).unwrap().is_none()
+        );
+        let stopped = crate::modify::Bounds { stop: &|| true, ..crate::modify::UNBOUNDED };
+        assert!(matches!(Mask::of_levels_within(&rect, &level_at, stopped), Err(crate::modify::Halt::Stopped)));
     }
 
     #[test]

@@ -66,6 +66,8 @@ copy /y opal-studio.com "%OUT%\" >nul || goto :gather_failed
 copy /y README.md "%OUT%\" >nul || goto :gather_failed
 copy /y LICENSE "%OUT%\" >nul || goto :gather_failed
 copy /y assets\fonts\LICENSE-FluentSystemIcons.txt "%OUT%\" >nul || goto :gather_failed
+rem ONNX Runtime, linked into the program (opal-ai), and what it holds of others'.
+copy /y assets\licenses\*.txt "%OUT%\" >nul || goto :gather_failed
 copy /y python\API.md "%OUT%\python\" >nul || goto :gather_failed
 copy /y python\pyproject.toml "%OUT%\python\" >nul || goto :gather_failed
 copy /y python\opal\*.py "%OUT%\python\opal\" >nul || goto :gather_failed

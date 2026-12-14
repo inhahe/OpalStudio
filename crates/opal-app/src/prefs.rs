@@ -15,6 +15,7 @@ pub const SECTIONS: &[&str] = &[
     "Resize",
     "Export",
     "Scripting",
+    "AI models",
 ];
 
 /// The units of length, as a setting's choices: `opal_core`'s, in their order.
@@ -621,11 +622,50 @@ pub static PREFS: &[Def] = &[
         default: Init::Float(crate::mcp_http::PORT as f64),
         advanced: true,
     },
+    // AI models
+    Def {
+        key: "ai.subject_model",
+        label: "Select Subject's model",
+        help: "BiRefNet finds the main subject of most pictures, with fine edges; its lite version is \
+               twice as fast and a quarter the size, its edges a little coarser; its portrait version \
+               is trained on people, their hair especially. Each is downloaded the first time it is \
+               used.",
+        section: "AI models",
+        kind: Kind::Choice(SUBJECT_MODELS),
+        default: Init::Choice("birefnet-general"),
+        advanced: false,
+    },
+    Def {
+        key: "ai.device",
+        label: "Run models on",
+        help: "The graphics card is faster, when it can run a model (through DirectML, on Windows); \
+               the processor runs every model, more slowly, and leaves the graphics card free.",
+        section: "AI models",
+        kind: Kind::Choice(&[("gpu", "The graphics card, if it can"), ("cpu", "The processor")]),
+        default: Init::Choice("gpu"),
+        advanced: false,
+    },
 ];
+
+/// The models Select Subject may run (`opal_ai::catalog`'s for the task, which a test holds
+/// this to).
+const SUBJECT_MODELS: &[(&str, &str)] =
+    &[("birefnet-general", "BiRefNet"), ("birefnet-lite", "BiRefNet lite"), ("birefnet-portrait", "BiRefNet portrait")];
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn select_subject_s_models_are_the_catalog_s() {
+        let catalog: Vec<(&str, &str)> =
+            opal_ai::catalog::for_task(opal_ai::catalog::Task::Subject).map(|m| (m.id, m.name)).collect();
+        assert_eq!(SUBJECT_MODELS, &catalog[..]);
+        let def = PREFS.iter().find(|d| d.key == "ai.subject_model").expect("the preference");
+        assert!(
+            matches!(def.default, Init::Choice(id) if id == opal_ai::catalog::default_for(opal_ai::catalog::Task::Subject).id)
+        );
+    }
 
     #[test]
     fn keys_are_unique_and_sections_known() {

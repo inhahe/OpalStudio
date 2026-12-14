@@ -434,6 +434,12 @@ class Editor:
         layer: The layer, by id. Default: the active layer.
         combine: How it combines with what is selected: in its place, added to it, taken away from it, or keeping only what is in both. Default: "replace".
         """
+    def select_subject(self, *, document: int | None = None, combine: Literal["replace", "add", "subtract", "intersect"] = "replace") -> Any:
+        """Select the main subject of the picture, found by a model run on this computer.
+
+        document: The image, by id. Default: the active image.
+        combine: How it combines with what is selected: in its place, added to it, taken away from it, or keeping only what is in both. Default: "replace".
+        """
     def clear(self, *, document: int | None = None, layers: list[int] | None = None) -> Any:
         """Erase what is selected on the selected layers.
 

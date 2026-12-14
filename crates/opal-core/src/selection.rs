@@ -54,6 +54,9 @@ pub enum MaskOf {
     Carried,
     /// A selection saved in the image (Load Selection combining it with what is selected).
     Saved,
+    /// The main subject of the picture, each pixel as likely as a model found it to be the
+    /// subject's (Select Subject).
+    Subject,
 }
 
 impl Step {

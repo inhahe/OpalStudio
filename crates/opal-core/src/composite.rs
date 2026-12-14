@@ -1005,6 +1005,97 @@ pub fn flatten(layers: &[Arc<Layer>], rect: &IRect) -> Vec<Pixel> {
     composite_region(layers, Some(rect)).read_rect(rect)
 }
 
+/// What `layers` show within a rectangle, made smaller: [`downscaled`]'s.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Downscaled {
+    pub width: u32,
+    pub height: u32,
+    /// Row after row: each the mean of the pixels it stands for, in linear light,
+    /// premultiplied, as working pixels are.
+    pub pixels: Vec<PixelF32>,
+}
+
+/// A tile's part of [`downscaled`]'s sums: where it begins among the smaller image's pixels
+/// (its first column and row), how many columns it spans, and the sum of the pixels that
+/// fall in each of its pixels there, with how many, row after row.
+struct Part {
+    column: usize,
+    row: usize,
+    columns: usize,
+    sums: Vec<(PixelF32, u32)>,
+}
+
+/// What `layers` show within `rect`, made no longer than `side` either way (no larger than
+/// it is): each pixel the mean of the rectangle of pixels it stands for. Composited a row of
+/// tiles at a time, so that a large image is never held whole; `stop` is asked between rows.
+/// `None` if `rect` is empty, or it was stopped.
+pub fn downscaled(
+    layers: &[Arc<Layer>],
+    rect: &IRect,
+    side: u32,
+    stop: &(dyn Fn() -> bool + Sync),
+) -> Option<Downscaled> {
+    let (w, h) = (rect.width(), rect.height());
+    if w <= 0 || h <= 0 {
+        return None;
+    }
+    let scale = (f64::from(side.max(1)) / w.max(h) as f64).min(1.0);
+    let (ow, oh) = (((w as f64 * scale).round() as i64).max(1), ((h as f64 * scale).round() as i64).max(1));
+    // Which pixel a pixel of the rectangle falls in, across and down.
+    let column = move |x: i64| ((x - rect.x0) * ow / w) as usize;
+    let row = move |y: i64| ((y - rect.y0) * oh / h) as usize;
+    let (ow, oh) = (ow as usize, oh as usize);
+    let mut sums = vec![[0f64; 4]; ow * oh];
+    let mut counts = vec![0u32; ow * oh];
+    let tiles: Vec<TileCoord> = TileCoord::covering(rect, 0).collect();
+    for tile_row in tiles.chunk_by(|a, b| a.y == b.y) {
+        if stop() {
+            return None;
+        }
+        // Each tile's part of the sums (over the pixels of the smaller image it falls in,
+        // from its first column and row there), then added in.
+        let parts: Vec<Part> = tile_row
+            .par_iter()
+            .map_init(
+                || vec![[0f32; 4]; TILE_PIXELS],
+                |px, &c| {
+                    let (tr, area) = (c.rect(0), c.rect(0).intersect(rect));
+                    match composite_tile(layers, c) {
+                        Some(t) => t.to_f32(px),
+                        None => px.fill([0.0; 4]),
+                    }
+                    let (c0, r0) = (column(area.x0), row(area.y0));
+                    let cols = column(area.x1 - 1) - c0 + 1;
+                    let mut part = vec![([0f32; 4], 0u32); cols * (row(area.y1 - 1) - r0 + 1)];
+                    for y in area.y0..area.y1 {
+                        let line = (row(y) - r0) * cols;
+                        for x in area.x0..area.x1 {
+                            let p = px[((y - tr.y0) * i64::from(TILE_SIZE) + (x - tr.x0)) as usize];
+                            let e = &mut part[line + column(x) - c0];
+                            for (s, v) in e.0.iter_mut().zip(p) {
+                                *s += v;
+                            }
+                            e.1 += 1;
+                        }
+                    }
+                    Part { column: c0, row: r0, columns: cols, sums: part }
+                },
+            )
+            .collect();
+        for Part { column, row, columns, sums: part } in parts {
+            for (k, (s, n)) in part.into_iter().enumerate() {
+                let i = (row + k / columns) * ow + column + k % columns;
+                for (t, v) in sums[i].iter_mut().zip(s) {
+                    *t += f64::from(v);
+                }
+                counts[i] += n;
+            }
+        }
+    }
+    let pixels = sums.iter().zip(&counts).map(|(s, &n)| s.map(|v| (v / f64::from(n.max(1))) as f32)).collect();
+    Some(Downscaled { width: ow as u32, height: oh as u32, pixels })
+}
+
 /// One element of a level-0 cache key; see the module documentation.
 #[derive(Clone, Debug)]
 enum Token {
@@ -1996,6 +2087,28 @@ mod tests {
 
     fn close(a: PixelF32, b: PixelF32) -> bool {
         a.iter().zip(b).all(|(x, y)| (x - y).abs() < 2e-3)
+    }
+
+    #[test]
+    fn what_shows_is_made_smaller_each_pixel_the_mean_of_those_it_stands_for() {
+        let mut ids = IdGen::default();
+        // Red over the left 300 pixels of 1000 × 400, the rest nothing.
+        let mut d = Document::new(1000, 400);
+        add(&mut d, &mut ids, solid(IRect::new(0, 0, 300, 400), [1.0, 0.0, 0.0, 1.0]));
+        let go = || false;
+        let small = downscaled(&d.layers, &IRect::new(0, 0, 1000, 400), 100, &go).unwrap();
+        assert_eq!((small.width, small.height), (100, 40));
+        let at = |x: usize, y: usize| small.pixels[y * 100 + x];
+        assert!(close(at(10, 20), [1.0, 0.0, 0.0, 1.0]) && close(at(60, 20), [0.0; 4]));
+        // A rectangle across the edge, made no smaller than it is: half red, half nothing.
+        let across = downscaled(&d.layers, &IRect::new(290, 0, 310, 10), 100, &go).unwrap();
+        assert_eq!((across.width, across.height), (20, 10));
+        let edge = downscaled(&d.layers, &IRect::new(290, 0, 310, 10), 1, &go).unwrap();
+        assert_eq!((edge.width, edge.height, edge.pixels.len()), (1, 1, 1));
+        assert!(close(edge.pixels[0], [0.5, 0.0, 0.0, 0.5]), "{:?}", edge.pixels[0]);
+        // Nothing to look at, or stopped: none.
+        assert!(downscaled(&d.layers, &IRect::new(5, 5, 5, 9), 100, &go).is_none());
+        assert!(downscaled(&d.layers, &IRect::new(0, 0, 1000, 400), 100, &|| true).is_none());
     }
 
     #[test]

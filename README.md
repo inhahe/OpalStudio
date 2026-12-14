@@ -25,7 +25,8 @@ Free software under the GNU General Public License, version 3 or later (`LICENSE
 Windows builds are on the [releases page](https://github.com/inhahe/OpalStudio/releases):
 unzip one anywhere and run `opal-studio.exe` (`opal-studio.com` is the same program for a
 command prompt, which waits for it). The `python` folder in it is the `opal` package for
-scripts (see *Scripting* below).
+scripts (see *Scripting* below). It needs a 64-bit processor from 2013 or later (Intel's
+Haswell or later, any AMD Ryzen: x86-64-v3, which the ONNX Runtime built into it asks for).
 
 ## Building and running
 
@@ -174,6 +175,12 @@ cargo test --workspace                     # all tests, interface tests included
   a name in the image and its file; Load Selection brings it back, or adds it to what is
   selected, takes it away, or keeps what is in both, inverted if you like.
   Selections are part of history, and turn, flip and resize with the image.
+- **Select Subject** (Select tab) selects the main subject of the picture, hair and fur
+  soft at their edges, found by a model run on this computer (BiRefNet, or its lite or
+  portrait version: Preferences › AI models), on the graphics card if it can (DirectML),
+  else on the processor. With something selected, it looks within it. The model is
+  downloaded the first time, once you agree to it (490 MB; its license, MIT, allows any
+  use); Preferences › AI models lists the models, to download or delete them.
 - **Layers and groups.** Add, duplicate, delete, group, reorder (buttons or dragging,
   into and out of groups; Bring to Front and Send to Back within each group, Reverse),
   rename, hide, lock, change opacity; select several with Ctrl and Shift, or all of them

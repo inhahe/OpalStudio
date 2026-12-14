@@ -1049,6 +1049,9 @@ impl OpalApp {
         if self.shown_edit().is_some() {
             parts.push(StatusPart::Edit);
         }
+        if self.st.ai.download.is_some() {
+            parts.push(StatusPart::Download);
+        }
         if seen.tiles.on_disk > 0 {
             parts.push(StatusPart::Disk);
         }
@@ -1138,6 +1141,23 @@ impl OpalApp {
                     }
                 }
                 capped(ui, RichText::new(format!("{what}\u{2026}")).color(weak));
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+            }
+            // A model being downloaded: how much has come, and a way to stop it.
+            StatusPart::Download => {
+                let Some(d) = &self.st.ai.download else { return };
+                let (name, of) = (d.model.name, d.model.bytes);
+                let done = d.done.load(std::sync::atomic::Ordering::Relaxed);
+                let tip = "Stop the download; what came is kept, and the next download goes on from it.";
+                if ui.small_button("Stop").on_hover_text(tip).clicked() {
+                    self.st.stop_download();
+                    return;
+                }
+                let f = (done as f32 / of.max(1) as f32).clamp(0.0, 1.0);
+                let pct = format!("{}%", (f * 100.0).floor());
+                ui.add(egui::ProgressBar::new(f).desired_width(90.0).desired_height(14.0).text(pct));
+                let (done, of) = (crate::ai::megabytes(done), crate::ai::megabytes(of));
+                capped(ui, RichText::new(format!("Downloading {name}: {done} of {of}")).color(weak));
                 ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
             }
             // The write under way: how far it has got, and a way to stop it.
@@ -1274,6 +1294,7 @@ impl OpalApp {
 enum StatusPart {
     Scripts,
     Edit,
+    Download,
     Write,
     Disk,
     Gpu,
@@ -1286,7 +1307,7 @@ enum StatusPart {
 
 impl StatusPart {
     /// The order they are left out in where the bar is too short for all of them.
-    const LEAST_NEEDED_FIRST: [StatusPart; 10] = [
+    const LEAST_NEEDED_FIRST: [StatusPart; 11] = [
         StatusPart::Disk,
         StatusPart::Gpu,
         StatusPart::Pointer,
@@ -1296,6 +1317,7 @@ impl StatusPart {
         StatusPart::Zoom,
         StatusPart::Scripts,
         StatusPart::Write,
+        StatusPart::Download,
         StatusPart::Edit,
     ];
 }
@@ -1358,6 +1380,7 @@ impl eframe::App for OpalApp {
         self.handle_keys(&ctx);
         self.handle_dropped_files(&ctx);
         self.poll_gpu();
+        self.st.poll_download();
 
         // The screen mode: full screen, or not; the image alone, or with the rest. A window
         // seen full screen, then not, left it another way (the system's key): as usual again.

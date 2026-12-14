@@ -1,4 +1,4 @@
-//! The native `.opal` format, version 6 (see [`FORMAT_VERSION`]: each file is written as the
+//! The native `.opal` format, version 7 (see [`FORMAT_VERSION`]: each file is written as the
 //! lowest version what it holds needs).
 //!
 //! A zip archive holding:
@@ -27,6 +27,8 @@
 //! - A saved selection's feather step whose falloff is a curve of the user's own, written
 //!   `{"custom": {"points", "interpolation", "periodic"}}` (`Falloff::Custom`): a file holding
 //!   one is version 6, which the versions before refuse rather than misread.
+//! - A saved selection's mask step of the subject a model found (`"of": "subject"`, Select
+//!   Subject): a file holding one is version 7.
 //!
 //! Version 0 had only pixel objects, called `raster`, without offsets, and a canvas
 //! without a position; it is still read.
@@ -47,7 +49,7 @@ use opal_core::mask::Mask;
 use opal_core::modify::Falloff;
 use opal_core::raster::RasterImage;
 use opal_core::resample::Sampling;
-use opal_core::selection::{Selection, Step};
+use opal_core::selection::{MaskOf, Selection, Step};
 use opal_core::tile::{Pixel, TILE_PIXELS, Tile, TileCoord};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -63,8 +65,9 @@ pub const MIME_TYPE: &str = "application/x-opal-studio";
 /// Version 2 adds tiles kept at 8 bits (`tiles/<n>.srgb8`); version 3, selections saved in
 /// the image (`selections`, `masks/<n>.bin`); version 4, metadata (`metadata/…`); version 5,
 /// color samplers (`samplers`); version 6, a saved selection's feather of a custom falloff
-/// (a curve), which the versions before cannot read.
-pub const FORMAT_VERSION: u32 = 6;
+/// (a curve); version 7, a saved selection's subject a model found (a mask step `of`
+/// `subject`): each which the versions before cannot read.
+pub const FORMAT_VERSION: u32 = 7;
 /// The most color samplers a file is read with (more are a damaged or hostile file's, and
 /// left out).
 const MOST_PINNED: usize = 1000;
@@ -318,12 +321,11 @@ pub fn save(doc: &Document, ids: &IdGen, pinned: &[Pinned], path: &Path, progres
     });
     // A file holds nothing a version before it did not, and is written as that version: the
     // versions before what it holds open it.
-    let custom_falloff = doc.saved.iter().any(|s| {
-        let steps = s.kept.selection.steps();
-        steps.iter().any(|step| matches!(step, Step::Feather { falloff: Falloff::Custom(_), .. }))
-    });
-    let version = if custom_falloff {
+    let saved_step = |is: &dyn Fn(&Step) -> bool| doc.saved.iter().any(|s| s.kept.selection.steps().iter().any(is));
+    let version = if saved_step(&|s| matches!(s, Step::Mask { of: MaskOf::Subject, .. })) {
         FORMAT_VERSION
+    } else if saved_step(&|s| matches!(s, Step::Feather { falloff: Falloff::Custom(_), .. })) {
+        6
     } else if !pinned.is_empty() {
         5
     } else if metadata.is_some() {
@@ -1066,6 +1068,33 @@ mod tests {
         // Version 6, which the versions before refuse rather than misread; its curve read back.
         assert_eq!(file["version"], serde_json::json!(6));
         assert_eq!(*loaded.unwrap().doc.saved[0].kept.selection, feathered);
+    }
+
+    #[test]
+    fn a_saved_selection_of_the_subject_a_model_found_is_kept_in_a_version_7_file() {
+        use opal_core::mask::{Combine, Shape, ShapeKind};
+        let (mut doc, ids) = sample();
+        let found = Arc::new(Mask::of(&Shape {
+            kind: ShapeKind::Ellipse,
+            center: [60.0, 60.0],
+            size: [80.0, 50.0],
+            angle: 0.0,
+            smooth: true,
+        }));
+        let subject = Selection::new(Step::Mask { mask: found, combine: Combine::Replace, of: MaskOf::Subject });
+        doc.saved = vec![SavedSelection { name: "Dog".into(), kept: KeptSelection::new(Arc::new(subject.clone())) }];
+        let path = std::env::temp_dir().join(format!("opal-native-subject-{}.opal", std::process::id()));
+        save(&doc, &ids, &[], &path, &Progress::default()).unwrap();
+        let version = {
+            let mut zip = ZipArchive::new(std::fs::File::open(&path).unwrap()).unwrap();
+            let mut json = String::new();
+            zip.by_name("document.json").unwrap().read_to_string(&mut json).unwrap();
+            serde_json::from_str::<serde_json::Value>(&json).unwrap()["version"].clone()
+        };
+        let loaded = load(&path, None);
+        std::fs::remove_file(&path).ok();
+        assert_eq!(version, serde_json::json!(7));
+        assert_eq!(*loaded.unwrap().doc.saved[0].kept.selection, subject);
     }
 
     #[test]

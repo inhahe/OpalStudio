@@ -160,6 +160,9 @@ pub const LOAD_SELECTION: char = '\u{f1f5}';
 pub const SAVED_SELECTIONS: char = '\u{e193}';
 pub const OUTLINE: char = '\u{e756}';
 pub const LAYER_PIXELS: char = '\u{f697}';
+/// A picture with a sparkle: what a model finds in it (Select Subject).
+pub const SELECT_SUBJECT: char = '\u{f01f1}';
+pub const DOWNLOAD: char = '\u{f150}';
 pub const CUT: char = '\u{f33a}';
 pub const CLEAR: char = '\u{e5e4}';
 pub const RECTANGLE: char = '\u{ea09}';

@@ -3677,6 +3677,33 @@ fn a_feather_s_falloff_is_a_curve_drawn_in_its_dialog() {
     );
 }
 
+/// Select Subject without its model downloaded: a dialog says what the model is, how large,
+/// and what its license allows, and Cancel leaves all as it was. Preferences › AI models
+/// lists the models, to download or delete.
+#[test]
+fn select_subject_offers_its_model_and_the_preferences_list_the_models() {
+    use egui_kittest::kittest::by;
+    let _gpu = gpu_lock();
+    let mut h = harness();
+    image_of(&mut h, 400, 300);
+    h.state_mut().state_mut().queue.push(Cmd::SelectSubject);
+    h.run();
+    assert!(h.query(by().label_contains("Download BiRefNet?")).is_some(), "not offered");
+    assert!(h.query(by().label_contains("490 MB")).is_some(), "its size not said");
+    assert!(h.query(by().label("MIT")).is_some(), "its license not said");
+    render(&mut h, "model-offer");
+    h.get_by_label("Cancel").click();
+    h.run();
+    let st = h.state().state();
+    assert!(st.ai.offer.is_none() && st.ai.download.is_none() && st.active().unwrap().pixel_selection().is_none());
+    let st = h.state_mut().state_mut();
+    st.prefs_open = true;
+    st.prefs_section = crate::prefs::SECTIONS.iter().position(|s| *s == "AI models").expect("the section");
+    h.run();
+    assert!(h.query(by().label("BiRefNet lite")).is_some(), "the models not listed");
+    render(&mut h, "ai-models");
+}
+
 /// The toggle of the line saying what x and y measure, its stop for Tab, is read out as the
 /// line, and says whether it is open.
 #[test]

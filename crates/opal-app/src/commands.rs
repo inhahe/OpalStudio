@@ -73,6 +73,7 @@ pub enum Cmd {
     Reselect,
     InvertSelection,
     SelectLayerPixels,
+    SelectSubject,
     Clear,
     CropToSelection,
     GrowSelection,
@@ -162,7 +163,7 @@ const fn plain(key: Key) -> KeyboardShortcut {
 }
 
 impl Cmd {
-    pub const ALL: [Cmd; 117] = [
+    pub const ALL: [Cmd; 118] = [
         Cmd::New,
         Cmd::Open,
         Cmd::Save,
@@ -226,6 +227,7 @@ impl Cmd {
         Cmd::Reselect,
         Cmd::InvertSelection,
         Cmd::SelectLayerPixels,
+        Cmd::SelectSubject,
         Cmd::Clear,
         Cmd::CropToSelection,
         Cmd::GrowSelection,
@@ -850,6 +852,17 @@ impl Cmd {
                  to keep only what is in both.",
                 &[],
             ),
+            Cmd::SelectSubject => i(
+                "Select Subject",
+                icons::SELECT_SUBJECT,
+                "Select the main subject of the picture, found by a model run on this computer.",
+                "Looks at what the image shows and selects its subject, soft at its edges (hair and \
+                 fur partly). With something selected, it looks within it and keeps only what is in \
+                 both. The model, BiRefNet unless another is chosen in Preferences › AI models, is \
+                 downloaded the first time, once you agree to it; it runs on the graphics card if it \
+                 can.",
+                &[],
+            ),
             Cmd::InvertSelection => i(
                 "Invert Selection",
                 icons::INVERT_SELECTION,
@@ -1404,7 +1417,14 @@ pub static RIBBON: &[Tab] = &[
                               Select tool (M) draws rectangles and ellipses, and single rows and columns.",
                 large: 1,
                 icons: false,
-                cmds: &[Cmd::SelectAll, Cmd::Deselect, Cmd::Reselect, Cmd::InvertSelection, Cmd::SelectLayerPixels],
+                cmds: &[
+                    Cmd::SelectAll,
+                    Cmd::Deselect,
+                    Cmd::Reselect,
+                    Cmd::InvertSelection,
+                    Cmd::SelectLayerPixels,
+                    Cmd::SelectSubject,
+                ],
             },
             Group {
                 name: "Layers",
@@ -1730,6 +1750,7 @@ pub fn availability(st: &AppState, cmd: Cmd) -> Result<(), String> {
             d.deselected.as_ref().map(|_| ()).ok_or_else(|| "Nothing has been deselected in this image.".to_owned())
         }
         SelectLayerPixels => active_layer(st).map(|_| ()),
+        SelectSubject => st.active().map(|_| ()).ok_or_else(|| "Open or create an image first.".to_owned()),
         Paste | PasteInPlace => Ok(()),
         RunScript => match (&st.scripts_file, st.console.running()) {
             (None, _) => Err(st.scripts_unserved.clone().unwrap_or_else(|| crate::console::NOT_SERVING.to_owned())),

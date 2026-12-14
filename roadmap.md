@@ -166,6 +166,8 @@ comes first.
   live while adjustments are previewed; read by scripts.
 
 ## A. AI selection and extraction (right after milestones 2 and N)
+Under way. Done: ONNX Runtime with DirectML, the model manager but for the non-commercial
+models, and Select subject with BiRefNet (general, lite, portrait).
 - ONNX Runtime with DirectML; the model manager (download on first use, license shown,
   delete from Preferences). *(new)* Models under non-commercial terms offered beside the
   default where they do better (RMBG-2.0 for Select subject), marked so; *My use is

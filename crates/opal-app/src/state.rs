@@ -300,6 +300,8 @@ pub struct AppState {
     memory_total: Option<u64>,
     /// Whether tiles failing to go to disk has been said.
     told_store_trouble: bool,
+    /// The models: those downloaded, one offered or being downloaded, the one loaded.
+    pub ai: crate::ai::Ai,
 }
 
 /// How long the status bar shows a notice.
@@ -495,6 +497,13 @@ impl AppState {
             tile_budget: None,
             memory_total: crate::memory::total(),
             told_store_trouble: false,
+            // (Tests download nowhere but a folder of their own, which none makes unless it
+            // puts a model there.)
+            ai: crate::ai::Ai::new(if cfg!(test) {
+                std::env::temp_dir().join(format!("opal-test-models-{}", std::process::id()))
+            } else {
+                crate::ai::models_dir()
+            }),
         }
     }
 
@@ -538,7 +547,8 @@ impl AppState {
                 || self.save_selection.is_some()
                 || self.load_selection.is_some()
                 || self.modifying.is_some()
-                || self.file_info.is_some())
+                || self.file_info.is_some()
+                || self.ai.offer.is_some())
     }
 
     /// The color scheme in use: the chosen one, or the system's when following it.
@@ -743,6 +753,12 @@ impl AppState {
             Cmd::SelectLayerPixels => {
                 let layer = self.active().and_then(|d| d.active_layer()).expect("available");
                 self.select_layer_pixels(layer, opal_core::mask::Combine::Replace);
+            }
+            // Within what is selected, keeping only what is in both; else over the canvas.
+            Cmd::SelectSubject => {
+                use opal_core::mask::Combine;
+                let selected = self.active().is_some_and(|d| d.pixel_selection().is_some());
+                self.select_subject(if selected { Combine::Intersect } else { Combine::Replace });
             }
             Cmd::InvertSelection => self.invert_selection(),
             Cmd::TransformSelection => self.transform_selection(),

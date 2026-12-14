@@ -21,6 +21,8 @@ path = "src/console_launcher.rs"
 opal-color = { workspace = true }
 opal-core = { workspace = true }
 opal-io = { workspace = true }
+opal-ai = { workspace = true }
+image = { workspace = true }
 half = { workspace = true }
 bytemuck = { workspace = true }
 serde = { workspace = true }
@@ -57,5 +59,5 @@ windows = { version = "0.62", features = [
 
 [dev-dependencies]
 egui_kittest = { version = "0.37", features = ["wgpu", "eframe"] }
-image = { workspace = true }
 tempfile = "3.27"
+sha2 = "0.11"

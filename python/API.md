@@ -616,6 +616,15 @@ Select the active layer's pixels, each as much as it is opaque.
 | `layer` | layer | The layer, by id. Default: the active layer. |
 | `combine` | `replace`, `add`, `subtract`, `intersect` | How it combines with what is selected: in its place, added to it, taken away from it, or keeping only what is in both. Default: "replace". |
 
+### `select_subject`
+
+Select the main subject of the picture, found by a model run on this computer.
+
+| Parameter | Kind | |
+|---|---|---|
+| `document` | document | The image, by id. Default: the active image. |
+| `combine` | `replace`, `add`, `subtract`, `intersect` | How it combines with what is selected: in its place, added to it, taken away from it, or keeping only what is in both. Default: "replace". |
+
 ### `clear`
 
 Erase what is selected on the selected layers.

@@ -162,6 +162,7 @@ fn step_icon(step: &Step) -> char {
         Step::Smooth { .. } => icons::SMOOTH,
         Step::Border { .. } => icons::BORDER_SELECTION,
         Step::Mask { of: MaskOf::Saved, .. } => icons::SAVED_SELECTIONS,
+        Step::Mask { of: MaskOf::Subject, .. } => icons::SELECT_SUBJECT,
         Step::Mask { .. } => icons::LAYER_PIXELS,
     }
 }
@@ -226,6 +227,7 @@ fn describe(step: &Step, origin: [f64; 2], unit: Unit, ppi: f64) -> String {
         Step::Mask { of: MaskOf::LayerPixels, .. } => "A layer's pixels".to_owned(),
         Step::Mask { of: MaskOf::Carried, .. } => "The steps before, carried pixel by pixel".to_owned(),
         Step::Mask { of: MaskOf::Saved, .. } => "A saved selection".to_owned(),
+        Step::Mask { of: MaskOf::Subject, .. } => "The subject, found by a model".to_owned(),
     }
 }
 

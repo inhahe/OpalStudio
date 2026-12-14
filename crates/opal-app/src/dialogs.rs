@@ -46,6 +46,8 @@ pub fn show_all(ctx: &egui::Context, st: &mut AppState) {
         modifying(ctx, st);
     } else if st.file_info.is_some() {
         crate::file_info::dialog(ctx, st);
+    } else if st.ai.offer.is_some() {
+        model_offer(ctx, st);
     }
     preferences(ctx, st);
     about(ctx, st);
@@ -1020,6 +1022,101 @@ fn falloff_menu(ui: &mut egui::Ui, falloff: &mut opal_core::modify::Falloff, nam
     let _ = menu.response.labelled_by(named);
 }
 
+/// The offer to download a model a command needs, before anything is downloaded: what it is
+/// and what it is for, how large, what its license allows, and where it will be kept.
+fn model_offer(ctx: &egui::Context, st: &mut AppState) {
+    use crate::ai::megabytes;
+    let Some(offer) = st.ai.offer else { return };
+    let (m, weak) = (offer.model, st.palette.weak_text);
+    let begun = st.ai.store.begun(m);
+    let dir = st.ai.store.dir().display().to_string();
+    let mut answer = None;
+    egui::Modal::new(egui::Id::unique("model-offer")).show(ctx, |ui| {
+        ui.set_max_width(480.0);
+        ui.heading(format!("{}  Download {}?", icons::DOWNLOAD, m.name));
+        ui.add_space(4.0);
+        ui.label(format!("{} uses {}, a model that runs on this computer. {}", m.task.name(), m.name, m.about));
+        let rest = if begun > 0 {
+            format!(" ({} of it came before: the rest is fetched)", megabytes(begun))
+        } else {
+            String::new()
+        };
+        ui.label(format!("It is downloaded once: {}{rest}.", megabytes(m.bytes)));
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Its license,");
+            ui.hyperlink_to(m.license.name, m.license.url);
+            ui.label(format!("allows {}.", m.license.allows));
+        });
+        ui.label(
+            RichText::new(format!(
+                "It is kept in {dir} until you delete it (Preferences › AI models). From {}.",
+                m.source
+            ))
+            .small()
+            .color(weak),
+        );
+        answer = ok_cancel(ui, "Download");
+    });
+    match answer {
+        Some(true) => {
+            st.ai.offer = None;
+            st.download_model(m, offer.then);
+        }
+        Some(false) => st.ai.offer = None,
+        None => {}
+    }
+}
+
+/// The models (Preferences › AI models): each with what it is for, its size and license, and
+/// whether it is downloaded (or being), to download or delete; and where they are kept.
+fn models_ui(ui: &mut egui::Ui, st: &mut AppState) {
+    use crate::ai::megabytes;
+    let weak = st.palette.weak_text;
+    ui.add_space(12.0);
+    ui.label(RichText::new("Models").strong());
+    let mut asked: Option<(&'static opal_ai::catalog::Model, bool)> = None;
+    // One after another, each's words wrapped at the page's width.
+    for m in opal_ai::catalog::MODELS {
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(m.name).strong());
+            ui.label(RichText::new(format!("({})", m.task.name())).color(weak));
+        });
+        ui.label(RichText::new(m.about).small().color(weak));
+        ui.horizontal_wrapped(|ui| {
+            ui.hyperlink_to(RichText::new(format!("{} license", m.license.name)).small(), m.license.url);
+            ui.label(RichText::new(format!("(allows {})", m.license.allows)).small().color(weak));
+        });
+        let downloading = st.ai.download.as_ref().filter(|d| std::ptr::eq(d.model, m));
+        ui.horizontal(|ui| match downloading {
+            Some(d) => {
+                let done = d.done.load(std::sync::atomic::Ordering::Relaxed);
+                ui.label(format!("Downloading: {} of {}", megabytes(done), megabytes(m.bytes)));
+            }
+            None if st.ai.store.has(m) => {
+                ui.label(format!("Downloaded, {}", megabytes(m.bytes)));
+                let tip = "Take it off this computer; it can be downloaded again.";
+                if ui.button("Delete").on_hover_text(tip).clicked() {
+                    asked = Some((m, false));
+                }
+            }
+            None => {
+                ui.label(RichText::new(format!("{}, not downloaded", megabytes(m.bytes))).color(weak));
+                if ui.button(format!("{}  Download", icons::DOWNLOAD)).clicked() {
+                    asked = Some((m, true));
+                }
+            }
+        });
+        ui.separator();
+    }
+    ui.label(RichText::new(format!("Kept in {}", st.ai.store.dir().display())).small().color(weak));
+    match asked {
+        Some((m, true)) => st.download_model(m, crate::ai::Then::Nothing),
+        Some((m, false)) => st.delete_model(m),
+        None => {}
+    }
+}
+
 fn preferences(ctx: &egui::Context, st: &mut AppState) {
     if !st.prefs_open {
         return;
@@ -1055,6 +1152,9 @@ fn preferences(ctx: &egui::Context, st: &mut AppState) {
                     ui.heading(section);
                     egui::ScrollArea::vertical().show(ui, |ui| {
                         changed |= settings::settings_ui(ui, &mut st.prefs, Show::Section(section), &palette, section);
+                        if section == "AI models" {
+                            models_ui(ui, st);
+                        }
                     });
                 });
             });

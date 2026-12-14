@@ -130,6 +130,7 @@ pub static KEYTIPS: &[TabKeytips] = &[
             (Cmd::Reselect, 'R'),
             (Cmd::InvertSelection, 'I'),
             (Cmd::SelectLayerPixels, 'L'),
+            (Cmd::SelectSubject, 'U'),
             (Cmd::SelectAllLayers, 'E'),
             (Cmd::DeselectLayers, 'Y'),
             (Cmd::GrowSelection, 'G'),

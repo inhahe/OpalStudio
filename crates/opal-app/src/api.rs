@@ -472,6 +472,7 @@ pub fn params(cmd: Cmd) -> Option<&'static [Param]> {
         | RotateCw | RotateCcw | Rotate180 | FlipHorizontal | FlipVertical | ReapplyAllPlacements | SelectAll
         | Deselect | Reselect | InvertSelection | CropToSelection => &[DOCUMENT],
         SelectLayerPixels => &[DOCUMENT, LAYER, COMBINE],
+        SelectSubject => &[DOCUMENT, COMBINE],
         Clear | Cut => &[DOCUMENT, LAYERS],
         GrowSelection => &[
             DOCUMENT,
@@ -3004,6 +3005,21 @@ impl AppState {
                 let layer = self.active().and_then(|d| d.active_layer()).expect("available");
                 self.select_layer_pixels(layer, combine);
                 self.reply_when_done(|st, id| selection_json(st.doc(id).expect("open")))
+            }
+            // A model is downloaded only when the user agrees to it, not by a call.
+            Cmd::SelectSubject => {
+                let model = self.model_for(opal_ai::catalog::Task::Subject);
+                if !self.ai.store.has(model) {
+                    return now(Err(format!(
+                        "{} ({}), Select Subject's model, is not downloaded: choose Select Subject, or Preferences \
+                         › AI models, to download it.",
+                        model.name,
+                        crate::ai::megabytes(model.bytes)
+                    )));
+                }
+                let combine = args.text("combine").and_then(opal_core::mask::Combine::named).unwrap_or_default();
+                self.select_subject(combine);
+                self.reply_when_done(|st, id| selection_json(st.doc(id).expect("its edit was applied")))
             }
             Cmd::SelectAll | Cmd::Deselect | Cmd::InvertSelection => {
                 self.run(cmd, ctx);

@@ -791,10 +791,14 @@ documents: the app gives it pictures and takes back what a model found.
   *Prebuilt binaries*), which ask for a processor of x86-64-v3 (Intel's since 2013, any
   Ryzen). On Windows its DirectML provider runs a model on the graphics card DirectML
   prefers for speed (`PerformancePreference::HighPerformance`: on a computer with an
-  integrated GPU beside a card, the card, which DirectML's adapter 0 is not); `DirectML.dll`
-  goes beside the program (an import loaded only when first used, so the program starts
-  without it, and finds Windows' own copy, or runs the model on the processor). A model the
-  card cannot take runs on the processor, which is said (`runtime::load`). Measured in
+  integrated GPU beside a card, the card, which DirectML's adapter 0 is not). `DirectML.dll`
+  is an import loaded only when first used, so the program starts without it, and it is not
+  shipped: Windows carries its own (1.15.6 on Windows 11 in December 2026, newer than the
+  1.15.4 `ort` would copy), and Microsoft's redistributable is under Microsoft's own terms,
+  not a free license, beside a program under the GPL. A model the card cannot take, or an
+  older Windows whose DirectML is too old, runs on the processor, which is said
+  (`runtime::load`). The releases carry ONNX Runtime's license and third-party notices
+  (`assets/licenses`), as it is linked into the program. Measured in
   December 2026, BiRefNet general (fp16, 1024²): 6 s on an RTX 4090 through DirectML, 8.5 s
   on a Ryzen 9 9950X's sixteen cores; BiRefNet lite, 2.7 s and 4 s; loading one, 3 to 5 s,
   so that a model loaded is kept loaded. (DirectML is slower than CUDA for models of this
@@ -818,6 +822,44 @@ documents: the app gives it pictures and takes back what a model found.
 - **Tests** need no download: `tests/fixtures/subject-fixture.onnx` is a stand-in of 240
   bytes with BiRefNet's input and output, which finds white (made by `make_fixture.py`, with
   the onnx package); fetching is tested against a server on a local port.
+
+### Select Subject
+
+Select › Select Subject (keytip U) selects the main subject of what the image shows, soft at
+its edges, as a step of the recipe (`Step::Mask`, `of: subject`, *The subject, found by a
+model*), one history state, *Select subject*: an edit off the interface thread, which the
+status bar shows under way and can cancel (`ai::run_subject`). With something selected, the
+model looks within the selection's bounds and keeps only what is in both (as the makers that
+look at the pixels do); else it looks at the whole canvas, and replaces. Scripts call
+`select_subject` (`combine`; replacing unless told, within the selection's bounds when it
+keeps what is in both).
+
+- **What the model sees:** what the layers show within the rectangle it looks at,
+  composited a row of tiles at a time and averaged down in linear light to 2048 pixels on
+  its longer side at most (`composite::downscaled`: a huge image is never composited whole),
+  then over white, in sRGB (what is transparent shows as on a white page).
+- **What it selects:** each pixel of the rectangle as likely as the model found its middle
+  to be the subject's (`Found::at`, read between the model's 1024² levels;
+  `Mask::of_levels_within`, its tiles kept as compactly as they may be, within the memory
+  free). Nothing found selects nothing, which is refused ("found no subject"), the
+  selection kept.
+- **The model** is the one chosen in Preferences › AI models (*Select Subject's model*:
+  BiRefNet, its lite version or its portrait one), run where *Run models on* says (the
+  graphics card if it can, else the processor). It stays loaded once run (loading takes
+  seconds), until another is chosen, it is deleted, or the editor ends; run on the processor
+  though the card was asked for, the reason is said once.
+- **First use:** a model not downloaded is offered first, in a dialog that says what it is
+  and what it is for, its size, what its license allows (a link to its text), where it will
+  be kept and where it comes from; nothing is downloaded until the user agrees. The download
+  runs on a thread of its own, shown in the status bar with how much has come and a way to
+  stop it (what came is kept, and the next goes on from it); once in place, Select Subject
+  runs on the image it was chosen for, if still open. A call is refused instead, saying how
+  to download it: a script never downloads 490 MB unasked.
+- **Preferences › AI models** lists every model of the catalog: what it is for, its size,
+  its license, and whether it is downloaded (to delete) or not (to download); and where
+  they are kept: `%LOCALAPPDATA%\Opal Studio\data\models` (`OPAL_STUDIO_MODELS` names
+  another).
+- A saved selection holding such a step is format version 7.
 
 ### Extracting objects
 
@@ -3067,10 +3109,11 @@ server. Both rest on one language-neutral API.
 
 ## Native file format
 
-`.opal`, version 6 (each file written as the lowest version what it holds needs, which the
+`.opal`, version 7 (each file written as the lowest version what it holds needs, which the
 versions before read: 2 without saved selections, 3 with them, 4 with metadata, 5 with color
 samplers, 6 with a saved selection feathered along a curve of the user's own, which a step's
-falloff names as `{"custom": {"points", "interpolation", "periodic"}}`): a zip archive holding `mimetype` (stored first, uncompressed:
+falloff names as `{"custom": {"points", "interpolation", "periodic"}}`, 7 with one of the
+subject a model found, a mask step `"of": "subject"`): a zip archive holding `mimetype` (stored first, uncompressed:
 `application/x-opal-studio`), `document.json` (the canvas rectangle, the resolution, the
 layer tree and the next free identifier; a file without a resolution, as files before it
 are, has 72 ppi, and versions before it ignore it, so it needed no new version; a layer's

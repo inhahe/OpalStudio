@@ -2,6 +2,7 @@
 
 //! Opal Studio, a 2D graphics editor. See `design.md` for the architecture.
 
+mod ai;
 mod api;
 mod app;
 mod arrange;
