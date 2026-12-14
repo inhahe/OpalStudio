@@ -3,15 +3,10 @@
 
 use crate::runtime::RunError;
 use ort::session::Session;
-use ort::value::Tensor;
 
 /// The side of the square BiRefNet looks at: a picture is scaled to it, and what it finds is
 /// at that size.
 pub const SIDE: u32 = 1024;
-
-/// ImageNet's channel means and deviations, which BiRefNet's input is normalized by.
-const MEAN: [f32; 3] = [0.485, 0.456, 0.406];
-const STD: [f32; 3] = [0.229, 0.224, 0.225];
 
 /// What BiRefNet found in a picture: how likely each pixel of a [`SIDE`] × [`SIDE`] square,
 /// the picture stretched to it, is to be the subject's, from 0 to 1, row after row.
@@ -24,18 +19,7 @@ impl Found {
     /// How likely the point `(u, v)` of the picture is to be the subject's: `u` across it, `v`
     /// down, each from 0 at one edge to 1 at the other; read between the square's pixels.
     pub fn at(&self, u: f64, v: f64) -> f32 {
-        let side = f64::from(SIDE);
-        let read = |w: f64| {
-            let p = (w * side - 0.5).clamp(0.0, side - 1.0);
-            let i = (p.floor() as usize).min(SIDE as usize - 2);
-            (i, (p - i as f64) as f32)
-        };
-        let ((x, fx), (y, fy)) = (read(u), read(v));
-        let s = SIDE as usize;
-        let l = |x: usize, y: usize| self.likely[y * s + x];
-        let top = l(x, y) + (l(x + 1, y) - l(x, y)) * fx;
-        let bottom = l(x, y + 1) + (l(x + 1, y + 1) - l(x, y + 1)) * fx;
-        top + (bottom - top) * fy
+        crate::picture::between(&self.likely, SIDE as usize, u, v)
     }
 }
 
@@ -49,16 +33,8 @@ pub fn find(
     if picture.width() == 0 || picture.height() == 0 {
         return Err(RunError::Failed("there is no picture to look at".into()));
     }
-    let square = image::imageops::resize(picture, SIDE, SIDE, image::imageops::FilterType::Triangle);
     let n = (SIDE * SIDE) as usize;
-    let mut planes = vec![0f32; 3 * n];
-    for (i, p) in square.pixels().enumerate() {
-        for c in 0..3 {
-            planes[c * n + i] = (f32::from(p[c]) / 255.0 - MEAN[c]) / STD[c];
-        }
-    }
-    let shape = [1usize, 3, SIDE as usize, SIDE as usize];
-    let input = Tensor::from_array((shape, planes))?;
+    let input = crate::picture::input(picture, SIDE)?;
     let likely = crate::runtime::stoppable(stop, |options| {
         let outputs = session.run_with_options(ort::inputs![input], options)?;
         // (BiRefNet's exports give one output: the finest of its maps.)

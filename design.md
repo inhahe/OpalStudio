@@ -838,16 +838,40 @@ documents: the app gives it pictures and takes back what a model found.
   files keeps them in a folder of its own, each named as the file it is downloaded from (a
   graph names the file its weights are in). A download fetches its files one after another,
   those there already (whole and checked) not again.
-- **Select Subject** (`subject`): BiRefNet, given the picture (sRGB) scaled to 1024 × 1024
-  (a triangle filter), normalized by ImageNet's means and deviations; its one output is a
+- **Pictures** (`picture`): what a model is given, the picture (sRGB) stretched to its square
+  (a triangle filter), normalized by ImageNet's means and deviations; and a square of values
+  read between its points (each at its square's middle, held past the outer ones).
+- **Select Subject** (`subject`): BiRefNet, given the picture at 1024 × 1024; its one output is a
   logit for each pixel, which the logistic function makes how likely the pixel is to be the
   subject's. `Found::at` reads that between the pixels for any point of the picture. A run
   is stopped as it goes once asked to (`runtime::stoppable`: ONNX Runtime's
   `RunOptions::terminate`, from a watch of its own that looks before the run begins and every
   20 ms after), so that cancelling Select Subject does not wait out the model.
+- **AI Object** (`object`): SAM 2.1, two graphs (onnx-community's fp16 exports, each with
+  its weights in a file beside it). The image encoder runs once for a picture (at 1024 ×
+  1024): `encode` keeps its three outputs (16 MB), the `Embedding`. The prompt decoder then
+  answers what is pointed at (`Prompt`: points, each in the object or not, and a box, in the
+  picture from 0 to 1, given to it in the square's pixels; none of either an empty tensor):
+  of the three masks it gives (logits at 256 × 256), `decode` keeps the one it scores best.
+  `Found::coverage` says how much of a pixel of the picture is in the object: where the edge
+  (the logit's 0, read between the mask's points) crosses it, from the logit at its middle
+  and how fast it changes across it, so the edge is smooth, a pixel wide, however far the mask
+  is stretched. Measured on the dog photograph (December 2026, RTX 4090 and Ryzen 9 9950X):
+  on the card every size encodes in 60 to 80 ms (0.26 to 0.38 s the first time) and answers a
+  point in 11 ms; on the processor, 1.7 s (tiny, small), 3.3 s (base+) and 6.4 s (large),
+  answering in 73 ms; at most 0.5 GB in use on the card (1.4 to 2.4 GB committed), 0.8 to
+  2.2 GB on the processor. fp32 encodes faster on the processor (0.85 s for tiny) but is twice
+  the download; its masks and fp16's on the card are the same.
 - **Tests** need no download: `tests/fixtures/subject-fixture.onnx` is a stand-in of 240
   bytes with BiRefNet's input and output, which finds white (made by `make_fixture.py`, with
-  the onnx package); fetching is tested against a server on a local port.
+  the onnx package); `object-encoder.onnx` and `object-decoder.onnx` stand in for SAM's two
+  graphs, with their inputs and outputs (the decoder's weights in a file beside it, as SAM's
+  are), finding what is brighter than mid grey whatever is pointed at, the second of its
+  three masks scored best (made by `make_object_fixture.py`); fetching is tested against a
+  server on a local port.
+- **Measuring** a model: the examples `measure_subject` and `measure_object` load and run one
+  as the editor does, saying how long each takes and the most memory in use and committed
+  (`measure_object` writes the mask it found over the picture beside it, too).
 
 ### Select Subject
 
