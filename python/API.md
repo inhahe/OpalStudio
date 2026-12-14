@@ -653,7 +653,7 @@ Soften the selection's edge over a width.
 | `document` | document | The image, by id. Default: the active image. |
 | `width` (required) | length | How wide the falloff from fully selected to not at all is. From 0.0 to 1000.0 pixels. |
 | `side` | `inward`, `outward`, `centered` | Where the falloff lies: inside the outline, outside it, or half each way. Default: "centered". |
-| `falloff` | `gaussian`, `linear` | Its shape: as a Gaussian blur's edge, or straight. Default: "gaussian". |
+| `falloff` | `gaussian`, `linear`, or a curve | "gaussian" (as a Gaussian blur's edge), "linear" (straight), or a curve of its own, {"custom": {"points": [[x, y], ...]}}: x across the falloff from its outer edge (0) to its inner (1), y how selected a pixel there is (0 to 1); 256 points at most, joined smoothly unless "interpolation" says "linear" or "spline". Default: "gaussian". |
 | `unit` | `px`, `pt`, `pc`, `in`, `ft`, `yd`, `mm`, `cm`, `m` | What the lengths given as plain numbers are in: pixels, points, picas, inches, feet, yards, millimeters, centimeters or meters, converted at the image's resolution. A length can also be given as text with a unit of its own: "8.5in", "21 cm". Default: "px". |
 
 ### `smooth_selection`
@@ -991,7 +991,7 @@ Changes a step of the recipe of what is selected, by its number among the select
 | `corners` | `round`, `square`, `diamond` | A grow's: how its corners grow. Default: as it is. |
 | `width` | length | A feather's or a border's: how wide its falloff or its band is. From 0.0 to 1000.0 pixels. Default: as it is. |
 | `side` | `inward`, `outward`, `centered` | A feather's or a border's: on which side of the outline it lies. Default: as it is. |
-| `falloff` | `gaussian`, `linear` | A feather's: the shape of its falloff. Default: as it is. |
+| `falloff` | `gaussian`, `linear`, or a curve | A feather's: the shape of its falloff, as feather_selection takes it. Default: as it is. |
 | `radius` | length | A smooth's: the radius it smooths over. From 0.0 to 1000.0 pixels. Default: as it is. |
 | `unit` | `px`, `pt`, `pc`, `in`, `ft`, `yd`, `mm`, `cm`, `m` | What the lengths given as plain numbers are in: pixels, points, picas, inches, feet, yards, millimeters, centimeters or meters, converted at the image's resolution. A length can also be given as text with a unit of its own: "8.5in", "21 cm". Default: "px". |
 

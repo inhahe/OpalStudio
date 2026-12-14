@@ -40,6 +40,7 @@ use opal_core::document::{
 };
 use opal_core::geom::{Affine, IRect};
 use opal_core::mask::Mask;
+use opal_core::modify::Falloff;
 use opal_core::raster::RasterImage;
 use opal_core::resample::Sampling;
 use opal_core::selection::{Selection, Step};
@@ -57,8 +58,9 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter};
 pub const MIME_TYPE: &str = "application/x-opal-studio";
 /// Version 2 adds tiles kept at 8 bits (`tiles/<n>.srgb8`); version 3, selections saved in
 /// the image (`selections`, `masks/<n>.bin`); version 4, metadata (`metadata/…`); version 5,
-/// color samplers (`samplers`).
-pub const FORMAT_VERSION: u32 = 5;
+/// color samplers (`samplers`); version 6, a saved selection's feather of a custom falloff
+/// (a curve), which the versions before cannot read.
+pub const FORMAT_VERSION: u32 = 6;
 /// The most color samplers a file is read with (more are a damaged or hostile file's, and
 /// left out).
 const MOST_PINNED: usize = 1000;
@@ -312,8 +314,14 @@ pub fn save(doc: &Document, ids: &IdGen, pinned: &[Pinned], path: &Path, progres
     });
     // A file holds nothing a version before it did not, and is written as that version: the
     // versions before what it holds open it.
-    let version = if !pinned.is_empty() {
+    let custom_falloff = doc.saved.iter().any(|s| {
+        let steps = s.kept.selection.steps();
+        steps.iter().any(|step| matches!(step, Step::Feather { falloff: Falloff::Custom(_), .. }))
+    });
+    let version = if custom_falloff {
         FORMAT_VERSION
+    } else if !pinned.is_empty() {
+        5
     } else if metadata.is_some() {
         4
     } else if !selections.is_empty() {
@@ -1024,6 +1032,36 @@ mod tests {
         zip.write_all(b"levels").unwrap();
         let mut zip = ZipArchive::new(zip.finish().unwrap()).unwrap();
         assert_eq!(read_entry(&mut zip, "masks/0.bin", usize::MAX, Path::new("x.opal")).unwrap(), b"levels");
+    }
+
+    #[test]
+    fn a_saved_selection_feathered_along_a_curve_is_kept_in_a_version_6_file() {
+        use opal_core::curve::{Curve, Interpolation};
+        use opal_core::mask::{Combine, Shape, ShapeKind};
+        use opal_core::modify::Side;
+        let (mut doc, ids) = sample();
+        let square =
+            Shape { kind: ShapeKind::Rectangle, center: [60.0, 60.0], size: [80.0, 80.0], angle: 0.0, smooth: true };
+        let curve = Curve::new(&[[0.0, 0.0], [0.3, 0.7], [1.0, 1.0]], Interpolation::Smooth, false);
+        let feathered = Selection::new(Step::Shape { shape: square, combine: Combine::Replace }).then(Step::Feather {
+            width: 12.0,
+            side: Side::Inward,
+            falloff: Falloff::Custom(curve),
+        });
+        doc.saved = vec![SavedSelection { name: "Soft".into(), kept: KeptSelection::new(Arc::new(feathered.clone())) }];
+        let path = std::env::temp_dir().join(format!("opal-native-curve-{}.opal", std::process::id()));
+        save(&doc, &ids, &[], &path, &Progress::default()).unwrap();
+        let file = {
+            let mut zip = ZipArchive::new(std::fs::File::open(&path).unwrap()).unwrap();
+            let mut json = String::new();
+            zip.by_name("document.json").unwrap().read_to_string(&mut json).unwrap();
+            serde_json::from_str::<serde_json::Value>(&json).unwrap()
+        };
+        let loaded = load(&path, None);
+        std::fs::remove_file(&path).ok();
+        // Version 6, which the versions before refuse rather than misread; its curve read back.
+        assert_eq!(file["version"], serde_json::json!(6));
+        assert_eq!(*loaded.unwrap().doc.saved[0].kept.selection, feathered);
     }
 
     #[test]

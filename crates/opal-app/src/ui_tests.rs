@@ -3612,6 +3612,62 @@ fn a_number_typed_for_a_sheared_box_outlines_what_enter_makes() {
     assert!(near, "outlined {outlined:?}, but Enter made {made:?}");
 }
 
+/// A feather's falloff may be a curve of the user's own: chosen from the Feather dialog's
+/// menu, it starts as the shape chosen before it; a point dragged on it changes it; OK keeps
+/// it as the feather's.
+#[test]
+fn a_feather_s_falloff_is_a_curve_drawn_in_its_dialog() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::by;
+    use opal_core::modify::Falloff;
+    use opal_core::selection::Step;
+    let _gpu = gpu_lock();
+    let mut h = harness();
+    image_of(&mut h, 400, 300);
+    let none = egui::Modifiers::NONE;
+    select_drag(&mut h, [100.0, 50.0], [300.0, 250.0], none, none);
+    h.state_mut().state_mut().queue.push(Cmd::FeatherSelection);
+    h.run();
+    h.get(by().label("Falloff").role(Role::ComboBox)).click();
+    h.run();
+    h.get_by_label(crate::dialogs::CUSTOM_FALLOFF).click();
+    h.run();
+    let falloff = |h: &Harness<'static, OpalApp>| match &h.state().state().modifying.as_ref().unwrap().step {
+        Step::Feather { falloff, .. } => falloff.clone(),
+        other => panic!("not a feather: {other:?}"),
+    };
+    assert_eq!(falloff(&h), Falloff::Custom(Falloff::Gaussian.curve()), "not started as the Gaussian");
+    // A point at the middle of its width, put in and dragged down to nothing.
+    let editor = h.get(by().label(crate::dialogs::FALLOFF_CURVE).role(Role::Canvas)).rect().shrink(4.0);
+    let at = |x: f32, y: f32| egui::pos2(editor.left() + x * editor.width(), editor.bottom() - y * editor.height());
+    h.drag_at(at(0.5, 0.5));
+    h.run();
+    for y in [0.4, 0.2, 0.0] {
+        h.hover_at(at(0.5, y));
+        h.run();
+    }
+    h.drop_at(at(0.5, 0.0));
+    h.run();
+    let Falloff::Custom(curve) = falloff(&h) else { panic!("no longer a curve") };
+    assert_eq!(curve.points().len(), 7, "{:?}", curve.points());
+    assert!(curve.eval(0.5) < 0.01, "{}", curve.eval(0.5));
+    render(&mut h, "feather-curve");
+    // OK: the feather's, once what it makes is shown.
+    h.get_by_label("OK").click();
+    for _ in 0..20 {
+        h.run();
+        if h.state().state().modifying.is_none() {
+            break;
+        }
+    }
+    let d = h.state().state().active().unwrap();
+    let steps = d.pixel_selection().unwrap().steps().to_vec();
+    assert!(
+        matches!(steps.last(), Some(Step::Feather { falloff: Falloff::Custom(c), .. }) if *c == curve),
+        "{steps:?}"
+    );
+}
+
 /// The toggle of the line saying what x and y measure, its stop for Tab, is read out as the
 /// line, and says whether it is open.
 #[test]

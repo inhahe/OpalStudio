@@ -167,7 +167,7 @@ cargo test --workspace                     # all tests, interface tests included
   in any unit, measured and aligned as a paste's are; scripts select shapes so too (`select_rectangle`, `select_ellipse`). View ›
   Selection Overlay shows what is not selected under red, fading with a soft selection. Grow
   or Shrink (round, square or diamond corners), Feather (inward, outward or centered;
-  Gaussian or straight), Smooth (pinholes, specks and jagged corners gone) and Border (a band
+  Gaussian, straight, or a curve you draw), Smooth (pinholes, specks and jagged corners gone) and Border (a band
   along the outline) change its edge, shown as you set them. The Selection panel lists the
   steps that made the selection: change a modifier's settings, how a shape combines, or take a
   step away, and the selection is worked out again from them. Save Selection keeps one under

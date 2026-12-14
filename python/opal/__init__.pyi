@@ -453,13 +453,13 @@ class Editor:
         corners: How its corners grow: round, square, or to a point as a diamond's. Default: "round".
         unit: What the lengths given as plain numbers are in: pixels, points, picas, inches, feet, yards, millimeters, centimeters or meters, converted at the image's resolution. A length can also be given as text with a unit of its own: "8.5in", "21 cm". Default: "px".
         """
-    def feather_selection(self, *, document: int | None = None, width: float | str | Expr, side: Literal["inward", "outward", "centered"] = "centered", falloff: Literal["gaussian", "linear"] = "gaussian", unit: Literal["px", "pt", "pc", "in", "ft", "yd", "mm", "cm", "m"] = "px") -> Any:
+    def feather_selection(self, *, document: int | None = None, width: float | str | Expr, side: Literal["inward", "outward", "centered"] = "centered", falloff: Literal["gaussian", "linear"] | dict[str, Any] = "gaussian", unit: Literal["px", "pt", "pc", "in", "ft", "yd", "mm", "cm", "m"] = "px") -> Any:
         """Soften the selection's edge over a width.
 
         document: The image, by id. Default: the active image.
         width: How wide the falloff from fully selected to not at all is. From 0.0 to 1000.0 pixels.
         side: Where the falloff lies: inside the outline, outside it, or half each way. Default: "centered".
-        falloff: Its shape: as a Gaussian blur's edge, or straight. Default: "gaussian".
+        falloff: "gaussian" (as a Gaussian blur's edge), "linear" (straight), or a curve of its own, {"custom": {"points": [[x, y], ...]}}: x across the falloff from its outer edge (0) to its inner (1), y how selected a pixel there is (0 to 1); 256 points at most, joined smoothly unless "interpolation" says "linear" or "spline". Default: "gaussian".
         unit: What the lengths given as plain numbers are in: pixels, points, picas, inches, feet, yards, millimeters, centimeters or meters, converted at the image's resolution. A length can also be given as text with a unit of its own: "8.5in", "21 cm". Default: "px".
         """
     def smooth_selection(self, *, document: int | None = None, radius: float | str | Expr, unit: Literal["px", "pt", "pc", "in", "ft", "yd", "mm", "cm", "m"] = "px") -> Any:
@@ -747,7 +747,7 @@ class Editor:
         document: The image, by id. Default: the active image.
         index: Which step: its number among the selection query's steps, from 0. From 0 to 1048576.
         """
-    def edit_selection_step(self, *, document: int | None = None, index: int | str | Expr, combine: Literal["replace", "add", "subtract", "intersect"] | None = None, outline: dict[str, Any] | None = None, by: float | str | Expr | None = None, corners: Literal["round", "square", "diamond"] | None = None, width: float | str | Expr | None = None, side: Literal["inward", "outward", "centered"] | None = None, falloff: Literal["gaussian", "linear"] | None = None, radius: float | str | Expr | None = None, unit: Literal["px", "pt", "pc", "in", "ft", "yd", "mm", "cm", "m"] = "px") -> Any:
+    def edit_selection_step(self, *, document: int | None = None, index: int | str | Expr, combine: Literal["replace", "add", "subtract", "intersect"] | None = None, outline: dict[str, Any] | None = None, by: float | str | Expr | None = None, corners: Literal["round", "square", "diamond"] | None = None, width: float | str | Expr | None = None, side: Literal["inward", "outward", "centered"] | None = None, falloff: Literal["gaussian", "linear"] | dict[str, Any] | None = None, radius: float | str | Expr | None = None, unit: Literal["px", "pt", "pc", "in", "ft", "yd", "mm", "cm", "m"] = "px") -> Any:
         """Changes a step of the recipe of what is selected, by its number among the selection query's steps: a shape's or a mask's combine; an outline's combine and outline (its points, curves and joins); a grow's by and corners; a feather's width, side and falloff; a smooth's radius; a border's width and side (what is not given stays as it is; what the step does not take is refused). The selection is worked out again with it changed (as the selection panel does). Answers with what is selected then.
 
         document: The image, by id. Default: the active image.
@@ -758,7 +758,7 @@ class Editor:
         corners: A grow's: how its corners grow. Default: as it is.
         width: A feather's or a border's: how wide its falloff or its band is. From 0.0 to 1000.0 pixels. Default: as it is.
         side: A feather's or a border's: on which side of the outline it lies. Default: as it is.
-        falloff: A feather's: the shape of its falloff. Default: as it is.
+        falloff: A feather's: the shape of its falloff, as feather_selection takes it. Default: as it is.
         radius: A smooth's: the radius it smooths over. From 0.0 to 1000.0 pixels. Default: as it is.
         unit: What the lengths given as plain numbers are in: pixels, points, picas, inches, feet, yards, millimeters, centimeters or meters, converted at the image's resolution. A length can also be given as text with a unit of its own: "8.5in", "21 cm". Default: "px".
         """

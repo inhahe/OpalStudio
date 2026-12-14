@@ -265,6 +265,33 @@ fn made_tools() -> Value {
                             "required": ["start", "segments"],
                         })
                     }
+                    "falloff" => {
+                        let point = json!({
+                            "type": "array",
+                            "items": { "type": "number", "minimum": 0, "maximum": 1 },
+                            "minItems": 2,
+                            "maxItems": 2,
+                        });
+                        let curve = json!({
+                            "type": "object",
+                            "properties": {
+                                "points": {
+                                    "type": "array",
+                                    "items": point,
+                                    "minItems": 1,
+                                    "maxItems": opal_core::modify::MOST_FALLOFF_POINTS,
+                                },
+                                "interpolation": { "type": "string", "enum": ["linear", "smooth", "spline"] },
+                            },
+                            "required": ["points"],
+                        });
+                        json!({
+                            "oneOf": [
+                                { "type": "string", "enum": p["choices"] },
+                                { "type": "object", "properties": { "custom": curve }, "required": ["custom"] },
+                            ],
+                        })
+                    }
                     other => unreachable!("a parameter of kind {other}"),
                 };
                 let mut help = p["help"].as_str().expect("helped").to_owned();

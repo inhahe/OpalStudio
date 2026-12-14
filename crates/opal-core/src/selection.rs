@@ -70,7 +70,7 @@ impl Step {
             }
             Step::Invert => before.inverted(),
             Step::Grow { by, corners } => before.grown_within(*by, *corners, bounds)?,
-            Step::Feather { width, side, falloff } => before.feathered_within(*width, *side, *falloff, bounds)?,
+            Step::Feather { width, side, falloff } => before.feathered_within(*width, *side, falloff, bounds)?,
             Step::Smooth { radius } => before.smoothed_within(*radius, bounds)?,
             Step::Border { width, side } => before.bordered_within(*width, *side, bounds)?,
             Step::Mask { mask, combine, .. } => before.combined(mask, *combine),
@@ -145,7 +145,7 @@ impl Step {
                 Step::Grow { by: distance(*by, *corners != Reach::Round)?, corners: *corners }
             }
             Step::Feather { width, side, falloff } => {
-                Step::Feather { width: distance(*width, false)?, side: *side, falloff: *falloff }
+                Step::Feather { width: distance(*width, false)?, side: *side, falloff: falloff.clone() }
             }
             Step::Smooth { radius } => Step::Smooth { radius: distance(*radius, false)? },
             Step::Border { width, side } => Step::Border { width: distance(*width, false)?, side: *side },

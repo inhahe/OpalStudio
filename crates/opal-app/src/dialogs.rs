@@ -914,14 +914,26 @@ fn modifier_fields(
                 ui.end_row();
                 let sides = [(Side::Inward, "Inward"), (Side::Outward, "Outward"), (Side::Centered, "Centered")];
                 choice(ui, "Falls off", "feather-side", side, &sides);
-                choice(
-                    ui,
-                    "Falloff",
-                    "feather-falloff",
-                    falloff,
-                    &[(Falloff::Gaussian, "Gaussian"), (Falloff::Linear, "Linear")],
-                );
+                ui.label("Falloff");
+                falloff_menu(ui, falloff);
+                ui.end_row();
             });
+            if let Falloff::Custom(curve) = falloff {
+                ui.add_space(4.0);
+                crate::curve_editor::curve_editor(
+                    ui,
+                    curve,
+                    &crate::curve_editor::Options::large("feather-curve", FALLOFF_CURVE),
+                );
+                ui.label(
+                    RichText::new(
+                        "Across the falloff, from its outer edge (left) to its inner edge (right): how selected \
+                         each pixel is (up).",
+                    )
+                    .small()
+                    .color(palette.weak_text),
+                );
+            }
         }
         Step::Smooth { radius } => {
             ui.heading("Smooth the selection");
@@ -950,6 +962,35 @@ fn modifier_fields(
         }
         _ => {}
     }
+}
+
+/// What a feather's falloff of the user's own is called in its menu.
+pub const CUSTOM_FALLOFF: &str = "Custom curve";
+
+/// What the editor of a feather's falloff curve is read out as.
+pub const FALLOFF_CURVE: &str = "Falloff curve";
+
+/// A menu of a feather's falloffs: Gaussian, linear, or a curve of the user's own, which
+/// starts as the shape chosen before it.
+fn falloff_menu(ui: &mut egui::Ui, falloff: &mut opal_core::modify::Falloff) {
+    use opal_core::modify::Falloff;
+    let shown = match falloff {
+        Falloff::Gaussian => "Gaussian",
+        Falloff::Linear => "Linear",
+        Falloff::Custom(_) => CUSTOM_FALLOFF,
+    };
+    let menu = egui::ComboBox::from_id_salt("feather-falloff").selected_text(shown).show_ui(ui, |ui| {
+        for (f, name) in [(Falloff::Gaussian, "Gaussian"), (Falloff::Linear, "Linear")] {
+            if ui.selectable_label(*falloff == f, name).clicked() {
+                *falloff = f;
+            }
+        }
+        let custom = matches!(falloff, Falloff::Custom(_));
+        if ui.selectable_label(custom, CUSTOM_FALLOFF).clicked() && !custom {
+            *falloff = Falloff::Custom(falloff.curve());
+        }
+    });
+    menu.response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, "Falloff"));
 }
 
 fn preferences(ctx: &egui::Context, st: &mut AppState) {

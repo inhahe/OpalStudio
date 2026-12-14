@@ -6,17 +6,21 @@
 
 use serde::{Deserialize, Serialize};
 
-/// How a curve passes between its control points.
+/// How a curve passes between its control points. (Read in lower case too, as scripts name
+/// things.)
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum Interpolation {
     /// Straight lines.
+    #[serde(alias = "linear")]
     Linear,
     /// A smooth curve that never overshoots its points (monotone cubic, Fritsch–Carlson):
     /// between two points it stays within their values.
     #[default]
+    #[serde(alias = "smooth")]
     Smooth,
     /// A smooth curve through the points (Catmull–Rom) that may overshoot between them; the
     /// result is kept within 0–1.
+    #[serde(alias = "spline")]
     Spline,
 }
 
@@ -33,11 +37,14 @@ pub struct Curve {
     periodic: bool,
 }
 
-/// A curve as stored, checked before it becomes a [`Curve`].
+/// A curve as stored, checked before it becomes a [`Curve`]: smooth and not periodic unless
+/// it says.
 #[derive(Deserialize)]
 struct CurveData {
     points: Vec<[f64; 2]>,
+    #[serde(default)]
     interpolation: Interpolation,
+    #[serde(default)]
     periodic: bool,
 }
 

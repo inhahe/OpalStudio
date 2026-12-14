@@ -60,7 +60,9 @@ channels of a color model.
 - Presets, and reset.
 
 The same component, without a color model, edits every other curve: brush dynamics, tip
-falloff, feather falloff, and the falloff of distance-based color matching.
+falloff, feather falloff, and the falloff of distance-based color matching. Each editor is
+read out by what its curve is (`curve_editor::Options::label`: "Falloff curve"), and its menu
+of how the points are joined by the same.
 
 ## Tech stack
 
@@ -596,7 +598,20 @@ OK keeps nothing until another is set. A save applies an open box. Scripts call 
 Flip and Resize Image carry them when they scale every length alike, their distances
 scaled, up to the farthest a step may reach; square and diamond corners, measured along the
 pixel grid, only by quarter turns and flips. Otherwise the selection up to them is taken as
-its mask. Custom falloff curves, and editing them later in the selection panel, are to come.
+its mask.
+
+A feather's falloff may be a curve of the user's own (`Falloff::Custom`): *Custom curve* in
+the Feather dialog's menu shows the curve editor, starting as the shape chosen before it
+(`Falloff::curve`: Linear's straight line, the Gaussian's through six points of it); x runs
+across the falloff from its outer edge to its inner, y is how selected a pixel there is. It
+need not reach 0 or 1 at its ends: what lies beyond the falloff, inside or out, is as
+selected as its end there says, far off too. The selection panel's button opens it as it
+was, to change. Its curve is prepared once for a feather (`curve::Sampler`), not at each
+pixel. Scripts give it as `{"custom": {"points": [[x, y], …]}}` (`interpolation` "linear",
+"smooth" or "spline", smooth if not given), as the `selection` query tells it. A curve that
+wraps round, or of more than 256 points (`MOST_FALLOFF_POINTS`), is refused, by a call or in
+a file; one with a point outside 0 to 1, by a call (a file's is moved within, as any curve
+read is).
 
 ### The outline tool
 
@@ -3011,9 +3026,10 @@ server. Both rest on one language-neutral API.
 
 ## Native file format
 
-`.opal`, version 5 (each file written as the lowest version what it holds needs, which the
+`.opal`, version 6 (each file written as the lowest version what it holds needs, which the
 versions before read: 2 without saved selections, 3 with them, 4 with metadata, 5 with color
-samplers): a zip archive holding `mimetype` (stored first, uncompressed:
+samplers, 6 with a saved selection feathered along a curve of the user's own, which a step's
+falloff names as `{"custom": {"points", "interpolation", "periodic"}}`): a zip archive holding `mimetype` (stored first, uncompressed:
 `application/x-opal-studio`), `document.json` (the canvas rectangle, the resolution, the
 layer tree and the next free identifier; a file without a resolution, as files before it
 are, has 72 ppi, and versions before it ignore it, so it needed no new version; a layer's

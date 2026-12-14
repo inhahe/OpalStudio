@@ -217,6 +217,7 @@ fn describe(step: &Step, origin: [f64; 2], unit: Unit, ppi: f64) -> String {
             let falloff = match falloff {
                 Falloff::Gaussian => "Gaussian",
                 Falloff::Linear => "linear",
+                Falloff::Custom(_) => "along a curve",
             };
             format!("Feathered {}, {}, {falloff}", len(*width), side(s))
         }

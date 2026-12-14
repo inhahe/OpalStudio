@@ -78,8 +78,22 @@ pub enum Kind {
     },
     /// An outline, as the `selection` query tells an outline step (see [`given_outline`]).
     Outline,
+    /// A feather's falloff: one of its names, or a curve of the caller's own, as the
+    /// `selection` query tells a feather's (`opal_core::modify::Falloff`).
+    Falloff,
     /// Any value: one a preference takes.
     Any,
+}
+
+/// The help on a falloff given to a call, what a curve of its own is included.
+const FALLOFF_HELP: &str = "\"gaussian\" (as a Gaussian blur's edge), \"linear\" (straight), or a curve of its own, \
+                            {\"custom\": {\"points\": [[x, y], ...]}}: x across the falloff from its outer edge (0) to \
+                            its inner (1), y how selected a pixel there is (0 to 1); 256 points at most, joined smoothly \
+                            unless \"interpolation\" says \"linear\" or \"spline\".";
+
+/// The falloff given as `falloff` (checked: see [`Kind::Falloff`]), if one is.
+fn given_falloff(args: &Args) -> Option<opal_core::modify::Falloff> {
+    args.get("falloff").map(|v| serde_json::from_value(v.clone()).expect("checked as a falloff"))
 }
 
 /// What a parameter left out stands for.
@@ -516,8 +530,8 @@ pub fn params(cmd: Cmd) -> Option<&'static [Param]> {
             },
             Param {
                 name: "falloff",
-                kind: Kind::Choice(&opal_core::modify::Falloff::NAMES),
-                help: "Its shape: as a Gaussian blur's edge, or straight.",
+                kind: Kind::Falloff,
+                help: FALLOFF_HELP,
                 otherwise: Otherwise::Value("\"gaussian\""),
             },
             UNIT,
@@ -1164,8 +1178,8 @@ const STEP_SETTINGS: &[Param] = &[
     },
     Param {
         name: "falloff",
-        kind: Kind::Choice(&opal_core::modify::Falloff::NAMES),
-        help: "A feather's: the shape of its falloff.",
+        kind: Kind::Falloff,
+        help: "A feather's: the shape of its falloff, as feather_selection takes it.",
         otherwise: Otherwise::Now("as it is"),
     },
     Param {
@@ -2303,6 +2317,20 @@ fn check_value(p: &Param, value: &Value) -> Result<(), String> {
             (min..=opal_core::selection::MOST_POINTS).contains(&a.len()) && a.iter().all(point)
         }),
         Kind::Outline => given_outline(value, true).is_some(),
+        Kind::Falloff => match serde_json::from_value::<opal_core::modify::Falloff>(value.clone()) {
+            // (A curve's points out of 0 to 1 would be moved there: refused instead.)
+            Ok(_) => {
+                let points = value.pointer("/custom/points").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
+                let within = |v: &Value| v.as_f64().is_some_and(|v| (0.0..=1.0).contains(&v));
+                if !points.iter().all(|p| p.as_array().is_some_and(|xy| xy.iter().all(within))) {
+                    return Err(format!("\"{name}\"'s curve must have its points within 0 to 1"));
+                }
+                true
+            }
+            // A name not one of them, or a curve not right: said so.
+            Err(why) if value.is_object() => return Err(format!("\"{name}\" is not a falloff's curve: {why}")),
+            Err(_) => false,
+        },
     };
     if ok { Ok(()) } else { Err(format!("\"{name}\" must be {}, not {value}", kind_text(p.kind))) }
 }
@@ -2318,6 +2346,7 @@ pub fn kind_text(kind: Kind) -> std::borrow::Cow<'static, str> {
              of 3 to a million points (a symmetric outline's slice, 2), each [x, y] within 1e7 pixels, a join for \
              each point if any"
         }
+        Kind::Falloff => "\"gaussian\" or \"linear\", or {\"custom\": {\"points\": [[x, y], ...]}}, each within 0 to 1",
         Kind::Bool => "true or false",
         Kind::Int { .. } => "a whole number, or an expression",
         Kind::Number { .. } => "a number, or an expression",
@@ -2930,7 +2959,7 @@ impl AppState {
                 now(Ok(json!({ "layer": id.0 })))
             }
             Cmd::GrowSelection | Cmd::FeatherSelection | Cmd::SmoothSelection | Cmd::BorderSelection => {
-                use opal_core::modify::{Falloff, Reach, Side};
+                use opal_core::modify::{Reach, Side};
                 use opal_core::selection::Step;
                 // Each a name its choice allows (checked), or its default.
                 let step = match cmd {
@@ -2946,7 +2975,7 @@ impl AppState {
                     _ => Step::Feather {
                         width: args.number("width"),
                         side: args.text("side").and_then(Side::named).unwrap_or_default(),
-                        falloff: args.text("falloff").and_then(Falloff::named).unwrap_or_default(),
+                        falloff: given_falloff(args).unwrap_or_default(),
                     },
                 };
                 self.add_modifier(step);
@@ -3741,7 +3770,7 @@ fn changed_step(
     canvas: opal_core::document::Canvas,
 ) -> Result<opal_core::selection::Step, String> {
     use opal_core::mask::Combine;
-    use opal_core::modify::{Falloff, Reach, Side};
+    use opal_core::modify::{Reach, Side};
     use opal_core::selection::Step;
     let (kind, takes): (&str, &[&str]) = match &step {
         Step::Shape { .. } => ("A shape", &["combine"]),
@@ -3781,7 +3810,7 @@ fn changed_step(
         Step::Feather { width, side: s, falloff } => Step::Feather {
             width: args.opt_number("width").unwrap_or(width),
             side: side(s),
-            falloff: args.text("falloff").and_then(Falloff::named).unwrap_or(falloff),
+            falloff: given_falloff(args).unwrap_or(falloff),
         },
         Step::Smooth { radius } => Step::Smooth { radius: args.opt_number("radius").unwrap_or(radius) },
         Step::Border { width, side: s } => {
@@ -3967,6 +3996,7 @@ pub fn describe() -> Value {
                                 (v["min"], v["max"]) = (json!(min), json!(max))
                             }
                             Kind::Choice(words) => v["choices"] = json!(words),
+                            Kind::Falloff => v["choices"] = json!(opal_core::modify::Falloff::NAMES),
                             Kind::Points { min } => v["min"] = json!(min),
                             _ => {}
                         }
@@ -4005,6 +4035,7 @@ fn kind_name(kind: Kind) -> &'static str {
         Kind::Layers => "layers",
         Kind::Points { .. } => "points",
         Kind::Outline => "outline",
+        Kind::Falloff => "falloff",
     }
 }
 
@@ -4032,6 +4063,10 @@ mod tests {
             "layers" => "list[int]".into(),
             "points" => "list[tuple[float, float]]".into(),
             "outline" => "dict[str, Any]".into(),
+            "falloff" => {
+                let words: Vec<String> = p["choices"].as_array().unwrap().iter().map(|w| format!("{w}")).collect();
+                format!("Literal[{}] | dict[str, Any]", words.join(", "))
+            }
             "choice" => {
                 let words: Vec<String> = p["choices"].as_array().unwrap().iter().map(|w| format!("{w}")).collect();
                 format!("Literal[{}]", words.join(", "))
@@ -4186,6 +4221,7 @@ mod tests {
                                     .collect();
                                 words.join(", ")
                             }
+                            "falloff" => "`gaussian`, `linear`, or a curve".to_owned(),
                             k => k.to_owned(),
                         };
                         let required = if p.get("required").is_some() { " (required)" } else { "" };
@@ -4319,6 +4355,39 @@ mod tests {
         let why = now(&mut st, "grow_selection", json!({ "by": 5 })).unwrap_err();
         assert!(why.starts_with("grow_selection: This would need about"), "{why}");
         assert_eq!(st.active().unwrap().history.nodes().count(), states);
+    }
+
+    #[test]
+    fn a_feather_falls_off_along_a_curve_a_script_gives() {
+        let _turn = crate::background::testing::turn();
+        let mut st = AppState::new();
+        now(&mut st, "new", json!({ "width": 300, "height": 200 })).unwrap();
+        now(&mut st, "select_rectangle", json!({ "x": 100, "y": 50, "width": 100, "height": 100, "smooth": false }))
+            .unwrap();
+        // Nothing for the outer half of 20 pixels centered on the side, then all: a hard edge
+        // at the side.
+        let curve =
+            json!({ "custom": { "points": [[0, 0], [0.49, 0], [0.51, 1], [1, 1]], "interpolation": "linear" } });
+        let s = now(&mut st, "feather_selection", json!({ "width": 20, "falloff": curve })).unwrap();
+        let told = &s["steps"][1]["falloff"]["custom"];
+        assert_eq!(told["points"], json!([[0.0, 0.0], [0.49, 0.0], [0.51, 1.0], [1.0, 1.0]]), "{s}");
+        let level = |st: &AppState, x| st.active().unwrap().pixel_selection().unwrap().mask().level_at(x, 100);
+        assert_eq!([level(&st, 95), level(&st, 104)], [0, opal_core::mask::FULL]);
+        // As the query tells it, a call takes it back; changed to a name, and to a curve again.
+        let s = now(&mut st, "edit_selection_step", json!({ "index": 1, "falloff": "linear" })).unwrap();
+        assert_eq!(s["steps"][1]["falloff"], json!("linear"));
+        let s = now(&mut st, "edit_selection_step", json!({ "index": 1, "falloff": { "custom": told } })).unwrap();
+        assert_eq!(s["steps"][1]["falloff"]["custom"], *told);
+        // Refused, saying why: a curve that wraps round, a point not within 0 to 1 (not moved
+        // there quietly), a name not one of them.
+        let wraps = json!({ "custom": { "points": [[0, 0], [0.5, 1]], "periodic": true } });
+        let why = now(&mut st, "feather_selection", json!({ "width": 4, "falloff": wraps })).unwrap_err();
+        assert!(why.contains("not a falloff's curve") && why.contains("wrap"), "{why}");
+        let beyond = json!({ "custom": { "points": [[0, 0], [1, 1.5]] } });
+        let why = now(&mut st, "feather_selection", json!({ "width": 4, "falloff": beyond })).unwrap_err();
+        assert!(why.contains("within 0 to 1"), "{why}");
+        let why = now(&mut st, "feather_selection", json!({ "width": 4, "falloff": "steep" })).unwrap_err();
+        assert!(why.contains("\"gaussian\" or \"linear\""), "{why}");
     }
 
     #[test]

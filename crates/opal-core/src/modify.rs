@@ -7,6 +7,7 @@
 //! Each works from the outline alone: a pixel selected less than half counts as out, at least
 //! half as in, so a soft selection grown or feathered loses its own softness.
 
+use crate::curve::{Curve, Interpolation, Sampler};
 use crate::geom::IRect;
 use crate::mask::{FULL, HALF, Mask, MaskTile, level};
 use crate::tile::{TILE_PIXELS, TILE_SIZE, TileCoord};
@@ -29,7 +30,6 @@ const MOST_BLOCK: i32 = 8;
 
 named!(Reach: Round = "round", Square = "square", Diamond = "diamond");
 named!(Side: Inward = "inward", Outward = "outward", Centered = "centered");
-named!(Falloff: Gaussian = "gaussian", Linear = "linear");
 
 /// How far a pixel is from the outline, so what shape growing gives a corner.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -68,30 +68,107 @@ pub enum Side {
 }
 
 /// The shape of a feather's falloff across its width.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case", try_from = "FalloffData")]
 pub enum Falloff {
     /// As a Gaussian blur's edge: gentle at both ends.
     #[default]
     Gaussian,
     /// Straight.
     Linear,
+    /// The user's own: how selected a pixel `x` of the way across the falloff is, from its
+    /// outer edge (0) to its inner (1). Not periodic, and of [`MOST_FALLOFF_POINTS`] points at
+    /// most.
+    Custom(Curve),
+}
+
+/// The most points a custom falloff's curve may have (more are a damaged or hostile file's,
+/// or call's).
+pub const MOST_FALLOFF_POINTS: usize = 256;
+
+/// A falloff as stored or given, checked before it becomes a [`Falloff`].
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum FalloffData {
+    Gaussian,
+    Linear,
+    Custom(Curve),
+}
+
+impl TryFrom<FalloffData> for Falloff {
+    type Error = String;
+
+    fn try_from(d: FalloffData) -> Result<Falloff, String> {
+        Ok(match d {
+            FalloffData::Gaussian => Falloff::Gaussian,
+            FalloffData::Linear => Falloff::Linear,
+            FalloffData::Custom(c) if c.is_periodic() => return Err("a falloff's curve does not wrap round".into()),
+            FalloffData::Custom(c) if c.points().len() > MOST_FALLOFF_POINTS => {
+                return Err(format!("a falloff's curve has {MOST_FALLOFF_POINTS} points at most"));
+            }
+            FalloffData::Custom(c) => Falloff::Custom(c),
+        })
+    }
 }
 
 impl Falloff {
-    /// How selected a pixel `u` of the way across the falloff is (0 at its outer edge, 1 at
-    /// its inner), from 0 to 1.
-    fn at(self, u: f64) -> f64 {
-        let u = u.clamp(0.0, 1.0);
+    /// The falloffs that have names, and their names: as the recipe and scripts name them.
+    pub const ALL: [Falloff; 2] = [Falloff::Gaussian, Falloff::Linear];
+    pub const NAMES: [&'static str; 2] = ["gaussian", "linear"];
+
+    /// The one named `name` (see [`NAMES`](Self::NAMES)).
+    pub fn named(name: &str) -> Option<Falloff> {
+        Falloff::NAMES.iter().position(|n| *n == name).map(|i| Falloff::ALL[i].clone())
+    }
+
+    /// A curve of this falloff's shape: itself, if it is one; else through points along it,
+    /// to start a curve of the user's own from.
+    pub fn curve(&self) -> Curve {
         match self {
-            Falloff::Linear => u,
-            // The normal distribution's, from two deviations out to two in, stretched to 0..1.
+            Falloff::Custom(c) => c.clone(),
+            Falloff::Linear => Curve::new(&[[0.0, 0.0], [1.0, 1.0]], Interpolation::Smooth, false),
             Falloff::Gaussian => {
-                let k = 2.0 / std::f64::consts::SQRT_2;
-                (erf(k * (2.0 * u - 1.0)) / erf(k) + 1.0) / 2.0
+                let points = [0.0, 0.2, 0.4, 0.6, 0.8, 1.0].map(|u| [u, gaussian(u)]);
+                Curve::new(&points, Interpolation::Smooth, false)
             }
         }
     }
+
+    /// The falloff made ready to be worked out at every pixel (a curve prepared once).
+    fn prepared(&self) -> Prepared {
+        match self {
+            Falloff::Gaussian => Prepared::Gaussian,
+            Falloff::Linear => Prepared::Linear,
+            Falloff::Custom(c) => Prepared::Curve(c.sampler()),
+        }
+    }
+}
+
+/// A [`Falloff`] made ready to be worked out at every pixel.
+enum Prepared {
+    Gaussian,
+    Linear,
+    Curve(Sampler),
+}
+
+impl Prepared {
+    /// How selected a pixel `u` of the way across the falloff is (0 at its outer edge, 1 at
+    /// its inner), from 0 to 1.
+    fn at(&self, u: f64) -> f64 {
+        let u = u.clamp(0.0, 1.0);
+        match self {
+            Prepared::Linear => u,
+            Prepared::Gaussian => gaussian(u),
+            Prepared::Curve(s) => s.eval(u).clamp(0.0, 1.0),
+        }
+    }
+}
+
+/// The normal distribution's falloff, from two deviations out (`u` = 0) to two in (1),
+/// stretched to 0–1.
+fn gaussian(u: f64) -> f64 {
+    let k = 2.0 / std::f64::consts::SQRT_2;
+    (erf(k * (2.0 * u - 1.0)) / erf(k) + 1.0) / 2.0
 }
 
 /// The error function, to within 1.5 × 10⁻⁷ (Abramowitz and Stegun, 7.1.26).
@@ -151,7 +228,7 @@ impl Mask {
 
     /// The mask feathered: its edge falling off over `width` pixels, on the `side` of its
     /// outline, along `falloff`.
-    pub fn feathered(&self, width: f64, side: Side, falloff: Falloff) -> Mask {
+    pub fn feathered(&self, width: f64, side: Side, falloff: &Falloff) -> Mask {
         self.feathered_within(width, side, falloff, UNBOUNDED).expect("unbounded")
     }
 
@@ -203,16 +280,17 @@ impl Mask {
     }
 
     /// [`feathered`](Self::feathered), unless `bounds` hold it back.
-    pub fn feathered_within(&self, width: f64, side: Side, falloff: Falloff, bounds: Bounds) -> Result<Mask, Halt> {
+    pub fn feathered_within(&self, width: f64, side: Side, falloff: &Falloff, bounds: Bounds) -> Result<Mask, Halt> {
         if width <= 0.0 {
             return Ok(self.clone());
         }
         let outer = feather_outer(width, side);
+        let falloff = falloff.prepared();
         by_distance(
             self,
             feather_band(width, side),
             Reach::Round,
-            move |d| level(falloff.at((outer - d) / width) as f32),
+            |d| level(falloff.at((outer - d) / width) as f32),
             bounds,
         )
     }
@@ -580,31 +658,85 @@ mod tests {
         let m = rect(100.0, 0.0, 400.0, 100.0);
         let at = |m: &Mask, x: i64| f64::from(m.level_at(x, 50)) / f64::from(FULL);
         // Centered on the left side (x = 100), 20 wide: half at the side, nothing 10 out, all 10 in.
-        let centered = m.feathered(20.0, Side::Centered, Falloff::Linear);
+        let centered = m.feathered(20.0, Side::Centered, &Falloff::Linear);
         assert!((at(&centered, 100) - 0.525).abs() < 0.05, "{}", at(&centered, 100));
         assert_eq!([at(&centered, 89), at(&centered, 111)], [0.0, 1.0]);
         // Inward: nothing outside, all 20 in; outward: all inside, nothing 20 out.
-        let inward = m.feathered(20.0, Side::Inward, Falloff::Linear);
+        let inward = m.feathered(20.0, Side::Inward, &Falloff::Linear);
         assert_eq!([at(&inward, 99), at(&inward, 121)], [0.0, 1.0]);
-        let outward = m.feathered(20.0, Side::Outward, Falloff::Gaussian);
+        let outward = m.feathered(20.0, Side::Outward, &Falloff::Gaussian);
         assert_eq!([at(&outward, 100), at(&outward, 79)], [1.0, 0.0]);
         // Gaussian: gentler near the ends than straight.
-        let g = m.feathered(20.0, Side::Centered, Falloff::Gaussian);
+        let g = m.feathered(20.0, Side::Centered, &Falloff::Gaussian);
         assert!(at(&g, 92) < at(&centered, 92), "{} against {}", at(&g, 92), at(&centered, 92));
         // Far from its outline, as it was.
         assert_eq!([centered.level_at(250, 50), centered.level_at(1000, 1000)], [FULL, 0]);
     }
 
     #[test]
+    fn a_feather_falls_off_along_a_curve_of_the_user_s_own() {
+        let m = rect(100.0, 0.0, 400.0, 100.0);
+        let at = |m: &Mask, x: i64| m.level_at(x, 50);
+        // The straight curve, as Linear.
+        let straight = Curve::new(&[[0.0, 0.0], [1.0, 1.0]], Interpolation::Linear, false);
+        let custom = m.feathered(20.0, Side::Centered, &Falloff::Custom(straight));
+        let linear = m.feathered(20.0, Side::Centered, &Falloff::Linear);
+        assert!((80..120).all(|x| at(&custom, x) == at(&linear, x)), "not as Linear");
+        // Nothing for the outer half of its width, then all: an edge 10 in from where the
+        // centered falloff begins, at the outline (x = 100).
+        let step = Curve::new(&[[0.0, 0.0], [0.49, 0.0], [0.51, 1.0], [1.0, 1.0]], Interpolation::Linear, false);
+        let hard = m.feathered(20.0, Side::Centered, &Falloff::Custom(step));
+        assert_eq!([at(&hard, 95), at(&hard, 104)], [0, FULL]);
+        // A curve that ends half way up leaves everything inside half selected; one that
+        // starts half way up, everything outside, far off too.
+        let half_in = Curve::new(&[[0.0, 0.0], [1.0, 0.5]], Interpolation::Linear, false);
+        let half_out = Curve::new(&[[0.0, 0.5], [1.0, 1.0]], Interpolation::Linear, false);
+        let near_half = |l: u16| (f64::from(l) / f64::from(FULL) - 0.5).abs() < 0.01;
+        assert!(near_half(at(&m.feathered(20.0, Side::Centered, &Falloff::Custom(half_in)), 250)));
+        let out = m.feathered(20.0, Side::Centered, &Falloff::Custom(half_out));
+        assert!(near_half(out.level_at(5000, -5000)), "{}", out.level_at(5000, -5000));
+        // Each named falloff starts a curve of its own shape.
+        for f in Falloff::ALL {
+            let c = f.curve();
+            for u in [0.0, 0.1, 0.3, 0.5, 0.7, 0.9, 1.0] {
+                assert!((c.eval(u) - f.prepared().at(u)).abs() < 0.03, "{f:?} at {u}: {}", c.eval(u));
+            }
+        }
+    }
+
+    #[test]
+    fn a_custom_falloff_is_kept_as_a_curve_and_checked_when_read() {
+        let curve = Curve::new(&[[0.0, 0.0], [0.3, 0.6], [1.0, 1.0]], Interpolation::Smooth, false);
+        let f = Falloff::Custom(curve);
+        let json = serde_json::to_value(&f).unwrap();
+        assert_eq!(serde_json::from_value::<Falloff>(json).unwrap(), f);
+        // As a script may give it: the points alone, the way of joining them in lower case.
+        let given: Falloff = serde_json::from_value(serde_json::json!({ "custom": { "points": [[0, 0], [1, 1]] } }))
+            .expect("points alone");
+        assert_eq!(given.curve().interpolation, Interpolation::Smooth);
+        let linear: Falloff = serde_json::from_value(
+            serde_json::json!({ "custom": { "points": [[0, 0], [1, 1]], "interpolation": "linear" } }),
+        )
+        .unwrap();
+        assert_eq!(linear.curve().interpolation, Interpolation::Linear);
+        // Refused: a curve that wraps round, one of too many points, none at all.
+        let wraps = serde_json::json!({ "custom": { "points": [[0, 0], [0.5, 1]], "periodic": true } });
+        assert!(serde_json::from_value::<Falloff>(wraps).is_err());
+        let many: Vec<[f64; 2]> = (0..=MOST_FALLOFF_POINTS).map(|i| [i as f64 / 300.0, 0.5]).collect();
+        assert!(serde_json::from_value::<Falloff>(serde_json::json!({ "custom": { "points": many } })).is_err());
+        assert!(serde_json::from_value::<Falloff>(serde_json::json!({ "custom": { "points": [] } })).is_err());
+    }
+
+    #[test]
     fn the_modifiers_ways_are_named_as_the_recipe_names_them() {
-        fn check<T: serde::Serialize + PartialEq + std::fmt::Debug + Copy>(
+        fn check<T: serde::Serialize + PartialEq + std::fmt::Debug + Clone>(
             all: &[T],
             names: &[&str],
             named: fn(&str) -> Option<T>,
         ) {
             for (v, n) in all.iter().zip(names) {
                 assert_eq!(serde_json::to_value(v).unwrap(), serde_json::json!(n));
-                assert_eq!(named(n), Some(*v));
+                assert_eq!(named(n), Some(v.clone()));
             }
         }
         check(&Reach::ALL, &Reach::NAMES, Reach::named);
