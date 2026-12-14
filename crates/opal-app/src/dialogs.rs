@@ -884,11 +884,12 @@ fn modifier_fields(
     fn choice<T: PartialEq + Copy>(ui: &mut egui::Ui, label: &str, salt: &str, value: &mut T, options: &[(T, &str)]) {
         ui.label(label);
         let shown = options.iter().find(|(v, _)| v == value).map_or("", |(_, name)| *name);
-        egui::ComboBox::from_id_salt(salt).selected_text(shown).show_ui(ui, |ui| {
+        let menu = egui::ComboBox::from_id_salt(salt).selected_text(shown).show_ui(ui, |ui| {
             for (v, name) in options {
                 ui.selectable_value(value, *v, *name);
             }
         });
+        menu.response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, label));
         ui.end_row();
     }
     match step {

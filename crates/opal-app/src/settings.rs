@@ -330,7 +330,9 @@ fn setting_row(ui: &mut egui::Ui, settings: &mut Settings, def: &'static Def, pa
             *rgba = c.to_srgba_unmultiplied();
             r
         }
-        (Value::Curve(curve), _) => curve_editor::curve_editor(ui, curve, &curve_editor::Options::small(def.key)),
+        (Value::Curve(curve), _) => {
+            curve_editor::curve_editor(ui, curve, &curve_editor::Options::small(def.key, def.label))
+        }
         (Value::Text(t), Kind::Text { hint }) => {
             // Typed into a copy kept while the box has the focus: the setting takes it whenever
             // it is not empty, so clearing the box to type anew leaves the setting as it was,

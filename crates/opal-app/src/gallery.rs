@@ -30,7 +30,7 @@ impl Gallery {
         ui.heading("Curve editor");
         ui.label("Drag to add or move points; right-click or double-click a point to remove it.");
         let hist: Vec<f32> = (0..64).map(|i| ((i as f32 / 10.0).sin() * 0.4 + 0.5).abs()).collect();
-        let opts = Options { histogram: Some(&hist), ..Options::large("gallery-curve") };
+        let opts = Options { histogram: Some(&hist), ..Options::large("gallery-curve", "Curve") };
         curve_editor::curve_editor(ui, &mut self.curve, &opts);
         ui.add_space(12.0);
         ui.heading("Channel curve editor");

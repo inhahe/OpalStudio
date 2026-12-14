@@ -11,6 +11,8 @@ use opal_core::curve::{Curve, Interpolation};
 pub struct Options<'a> {
     /// Distinguishes this editor's interaction state from other editors'.
     pub id_salt: &'a str,
+    /// What the curve is, as it is read out ("Falloff curve").
+    pub label: &'a str,
     pub size: Vec2,
     /// Bar heights (0–1) drawn behind the curve, evenly spaced from x = 0 to 1.
     pub histogram: Option<&'a [f32]>,
@@ -21,14 +23,15 @@ pub struct Options<'a> {
 }
 
 impl<'a> Options<'a> {
-    /// A compact editor, as in a settings row.
-    pub fn small(id_salt: &'a str) -> Options<'a> {
-        Options { id_salt, size: egui::vec2(180.0, 120.0), histogram: None, x_gradient: None, show_interpolation: true }
+    /// A compact editor, as in a settings row, of the curve read out as `label`.
+    pub fn small(id_salt: &'a str, label: &'a str) -> Options<'a> {
+        let size = egui::vec2(180.0, 120.0);
+        Options { id_salt, label, size, histogram: None, x_gradient: None, show_interpolation: true }
     }
 
-    /// A roomy editor, as in a dialog.
-    pub fn large(id_salt: &'a str) -> Options<'a> {
-        Options { size: egui::vec2(300.0, 220.0), ..Options::small(id_salt) }
+    /// A roomy editor, as in a dialog, of the curve read out as `label`.
+    pub fn large(id_salt: &'a str, label: &'a str) -> Options<'a> {
+        Options { size: egui::vec2(300.0, 220.0), ..Options::small(id_salt, label) }
     }
 }
 
@@ -41,6 +44,7 @@ pub fn curve_editor(ui: &mut egui::Ui, curve: &mut Curve, opts: &Options<'_>) ->
     let inner = ui.vertical(|ui| {
         let extra = if opts.x_gradient.is_some() { GRADIENT_HEIGHT + 2.0 } else { 0.0 };
         let (outer, response) = ui.allocate_exact_size(opts.size + egui::vec2(0.0, extra), Sense::click_and_drag());
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Canvas, true, opts.label));
         let rect = Rect::from_min_size(outer.min, opts.size).shrink(4.0);
         let id = response.id;
         let to_screen = |p: [f64; 2]| {
@@ -173,9 +177,9 @@ pub fn curve_editor(ui: &mut egui::Ui, curve: &mut Curve, opts: &Options<'_>) ->
                 Interpolation::Smooth => "Smooth (no overshoot)",
                 Interpolation::Spline => "Spline (may overshoot)",
             };
-            egui::ComboBox::from_id_salt(("interp", opts.id_salt)).selected_text(label(curve.interpolation)).show_ui(
-                ui,
-                |ui| {
+            let menu = egui::ComboBox::from_id_salt(("interp", opts.id_salt))
+                .selected_text(label(curve.interpolation))
+                .show_ui(ui, |ui| {
                     for i in [Interpolation::Smooth, Interpolation::Linear, Interpolation::Spline] {
                         if ui.selectable_label(curve.interpolation == i, label(i)).clicked() && curve.interpolation != i
                         {
@@ -183,8 +187,9 @@ pub fn curve_editor(ui: &mut egui::Ui, curve: &mut Curve, opts: &Options<'_>) ->
                             changed = true;
                         }
                     }
-                },
-            );
+                });
+            let named = format!("{}: how its points are joined", opts.label);
+            menu.response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, &named));
         }
         response
     });
@@ -259,7 +264,7 @@ pub fn channel_curves(
     let m = *model;
     let ramp = move |x: f64| channel_ramp(m, c, x);
     let salt = format!("{id_salt}-{}-{c}", m.id());
-    let opts = Options { x_gradient: Some(&ramp), ..Options::large(&salt) };
+    let opts = Options { x_gradient: Some(&ramp), ..Options::large(&salt, chans[c].name) };
     if curve_editor(ui, &mut curves[c], &opts).changed() {
         changed = true;
     }
