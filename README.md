@@ -84,13 +84,15 @@ cargo test --workspace                     # all tests, interface tests included
   image file copied in Explorer) into a box that moves, scales and rotates it, snapping to
   the canvas and other layers; Enter places it. A pasted image keeps its own pixels, so it
   can be resized again later without losing quality. The numbers button by the box (and
-  the tool settings) gives its exact position, size and angle, in any unit: the position of
-  any of nine points of the box (*Box point*), measured from any of nine points of the
-  canvas or of another layer (*Measured from*), both marked on the canvas while you use the
-  numbers. Choosing a point changes what the numbers measure, not where the box is;
-  *Align* puts the box's point on the one it is measured from (so Center and Center
-  centers it). The numbers also fit the box inside, or make it fill, a rectangle you type,
-  keeping its proportions. Place (File)
+  the tool settings) gives its exact position, size and angle, in any unit. *Align to*
+  moves the box with one click: into a corner of the canvas (or of another layer), against
+  a side, or centered; the outline of where it would go shows as you point at a button.
+  The position is that of the box's top-left corner from the canvas's, as the line after
+  the numbers says ("x, y: box's top left, from canvas's top left"); opened, it makes it
+  any of nine points of the box (*Box point*)
+  from any of nine points of the canvas or of another layer (*Measured from*), marked on
+  the canvas while you use them. The numbers also fit the box inside, or make it fill, a
+  rectangle you type, keeping its proportions. Place (File)
   puts an image file in the box the same way, at its print size (scaled by its resolution
   against the image's) unless a preference says pixel for pixel; a button on the box
   switches between the two. Open as Layers (File) brings in several image files at once,

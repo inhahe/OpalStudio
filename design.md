@@ -1478,40 +1478,54 @@ the selection itself (see *Transform Selection*).
   (`box_fields`), beside the box and its toolbar (to the right, else the left, else the
   view's corner), so a paste can be put in a rectangle typed in any unit without leaving
   the canvas. The crop box has the same fields and button, and so has the box round the
-  selection's last shape. The fields give the numbers first and how they are measured after them
-  (the unit, the box point, and what the position is measured from), so that the tool
-  settings, which have half the right column in the starting layout, show a paste's
-  numbers without scrolling (the crop box's come after the crop tool's own settings, and
-  show so in a window maximized on a full-HD screen at 125%); another unit, point or origin chosen shows
-  them measured so in the same frame (egui is asked for another pass). Each grid of
-  points is one stop for Tab, the point chosen, and the arrow keys move the choice, as in
-  a group of radio buttons. The position is that of the box's point (**Box point**, a 3 × 3 grid in
-  the fields, a preference: its top-left corner unless another is chosen), turned with
-  it, from the canvas's corner; a size typed scales along the box's own sides about that
-  point, and an angle turns about it, so the numbers typed stay as typed. **Measured from**: the
-  position counts from a point (one of the same nine) of the canvas or of a layer (the
-  bounds of what it holds), kept per image (`box_fields::Origin`), located in the image as
-  it was before the box opened, so a layer the box moves counts from where it was (its
-  numbers then are how far it has moved); a layer gone or emptied shows the canvas's
-  corner, without forgetting the choice. The menu lists the layers only while open. Vector
-  paths' nodes, text boxes' corners and guides are to join the layers as things to count
-  from (`box_fields::Base`) when they come. Scripts name it as `from_layer` and
-  `from_anchor` (place, paste, transform, crop), located when the call is made (a paste
-  read later counts from where the layer was then). Choosing either point moves nothing:
-  it changes what the numbers measure, as a unit chosen does (and as other editors'
-  reference points do), so that choosing the point to scale or turn about never moves the
-  box. **Align**, beside the grid of points measured from, puts the box's point on that
-  point: x and y 0, but for an upright box on whole pixels along each axis its side is
+  selection's last shape. The fields give the numbers first (position, size, scale, angle)
+  and the unit; then a line saying in words what the position measures ("x, y: box's top
+  left, from canvas's top left"), which opened shows the two grids that choose it; then
+  the Align grid. So the tool settings, which have half the right column in the starting
+  layout, show a paste's numbers without scrolling (the crop box's come after the crop
+  tool's own settings, and show so in a window maximized on a full-HD screen at 125%: the
+  line saying what the position measures goes after the numbers for that reason).
+- **Align:** a 3 × 3 grid of buttons, each drawn as a frame with a small box in its place,
+  and a menu of what to align with (**Align to**: the canvas, or what a layer holds, kept
+  per image as `DocState::align_to`, located as the position's origin is). A button puts
+  the box against that point: its own corner on the corner, its side's middle on the side's
+  middle, its center on the center, so a click centers it or puts it in a corner, whatever
+  the position measures. An upright box goes on whole pixels along each axis its side is
   whole along (to the nearest, ties toward the top left, as a paste is centered), so that
-  a picture of odd size centered stays sharp and a selection's edges whole; entered as if
-  typed (so a paste's placement takes them as it takes typed ones). While the numbers
-  are in use (open by the box, or the pointer or the focus in them, or their menu open,
-  in the tool settings, for that image's box) the canvas marks what they measure: a cross
-  at the point measured from, a ring round the box's point (round, not over, the handle
-  there), and between them, dashed, x along the image's x and then y, dashed only where
-  in view. The canvas is drawn before the tool settings, so it queues its marks
-  (`box_fields::mark`) and the app paints them into its layer once all the panels have
-  been drawn (`box_fields::paint_marks`), when the fields have said they are in use.
+  a picture of odd size centered stays sharp and a selection's edges whole. Its x and y
+  are entered as if typed (so a paste's placement takes them as it takes typed ones). The
+  button whose placing holds already is shown chosen; the one under the pointer shows on
+  the canvas where it would put the box, as an outline faintly filled. The dots of the
+  measuring grids looked like the places to put the box, and choosing one moved nothing:
+  this grid is what moves it.
+- **What the position measures** (the line "x, y: …", opened): the position is that of the
+  box's point (**Box point**, a 3 × 3 grid, a preference: its top-left corner unless
+  another is chosen), turned with it; a size typed scales along the box's own sides about
+  that point, and an angle turns about it, so the numbers typed stay as typed. **Measured
+  from**: the position counts from a point (one of the same nine) of the canvas or of a
+  layer (the bounds of what it holds), kept per image (`box_fields::Origin`), located in
+  the image as it was before the box opened, so a layer the box moves counts from where it
+  was (its numbers then are how far it has moved); a layer gone or emptied shows the
+  canvas's corner, without forgetting the choice. The menus list the layers only while
+  open. Vector paths' nodes, text boxes' corners and guides are to join the layers as
+  things to count from and align with (`box_fields::Base`) when they come. Scripts name
+  it as `from_layer` and `from_anchor` (place, paste, transform, crop), located when the
+  call is made (a paste read later counts from where the layer was then). Choosing either
+  point moves nothing: it changes what the numbers measure, as a unit chosen does (and as
+  other editors' reference points do), so that choosing the point to scale or turn about
+  never moves the box; another unit, point or origin chosen shows the numbers measured so
+  in the same frame (egui is asked for another pass). Each grid of points is one stop for
+  Tab, the point chosen, and the arrow keys move the choice, as in a group of radio
+  buttons. While the pointer or the focus is on the position (or a fit rectangle's
+  fields), or on the line saying what it measures (opened or not), the canvas marks it,
+  in a colour of its own so as not to be taken for the box or the selection: a cross at
+  the point measured from, a ring round the box's point (round, not over, the handle
+  there), and between them a line along the image's x and then its y, each named, drawn
+  only where in view.
+- **What the fields show on the canvas** is painted after the panels: the canvas is drawn
+  before the tool settings, so it queues its box (`box_fields::mark`), and the app paints
+  over it (`box_fields::paint_marks`) what the fields have said, in the same pass, they
+  are doing for that image: measuring, or a point of the Align grid under the pointer.
 - **Fit into a rectangle:** the transform box's fields also hold a rectangle, kept per
   image (the canvas, whatever it is then, until one is typed; at the same reference
   point), with *Fit inside* and *Fill*, which keep the box's proportions and its turn and

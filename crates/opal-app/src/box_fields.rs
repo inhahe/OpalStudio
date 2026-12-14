@@ -12,6 +12,7 @@ use crate::transform::Params;
 use eframe::egui;
 use opal_core::document::{BoxNumber, Document, Layer, LayerId};
 use opal_core::expr::{Own, Scope};
+use opal_core::geom::FRect;
 use opal_core::units::Unit;
 
 /// The farthest a box's corner may be put from the canvas's, in pixels: typed in its
@@ -57,13 +58,31 @@ pub fn point_at(i: usize) -> [f64; 2] {
     [(i % 3) as f64 * 0.5, (i / 3) as f64 * 0.5]
 }
 
-/// What a box's position counts from: the canvas, or a layer, by the bounds of what it
-/// holds. (A vector path's node, a text box's corner and a guide are to come as more.)
+/// What a box's position counts from, or what it is aligned with: the canvas, or a layer, by
+/// the bounds of what it holds. (A vector path's node, a text box's corner and a guide are
+/// to come as more.)
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Base {
     #[default]
     Canvas,
     Layer(LayerId),
+}
+
+impl Base {
+    /// Its rectangle in `doc`, in document pixels: the canvas's, or the bounds of what its
+    /// layer holds; `None` if its layer is gone, or holds nothing.
+    pub fn rect(&self, doc: &Document) -> Option<FRect> {
+        match self {
+            Base::Canvas => Some(doc.canvas.rect().to_f()),
+            Base::Layer(id) => doc.layer(*id)?.bounds(),
+        }
+    }
+}
+
+/// Point `i` of [`POINTS`] on rectangle `r`, in its coordinates.
+fn point_on(r: &FRect, i: usize) -> [f64; 2] {
+    let [u, v] = point_at(i);
+    [r.x0 + u * r.width(), r.y0 + v * r.height()]
 }
 
 /// The point a box's position counts from: point `point` of `base`, an index into
@@ -78,12 +97,7 @@ impl Origin {
     /// Where it is in `doc`, in document pixels; `None` if its layer is gone, or holds
     /// nothing.
     pub fn locate(&self, doc: &Document) -> Option<[f64; 2]> {
-        let r = match self.base {
-            Base::Canvas => doc.canvas.rect().to_f(),
-            Base::Layer(id) => doc.layer(id)?.bounds()?,
-        };
-        let [u, v] = point_at(self.point);
-        Some([r.x0 + u * r.width(), r.y0 + v * r.height()])
+        Some(point_on(&self.base.rect(doc)?, self.point))
     }
 }
 
@@ -113,13 +127,39 @@ fn base_name(doc: &Document, base: Base) -> String {
     }
 }
 
+/// `base` as a sentence names it: "the canvas", or its layer's name in quotes.
+fn called(doc: &Document, base: Base) -> String {
+    match base {
+        Base::Canvas => "the canvas".to_owned(),
+        Base::Layer(_) => format!("“{}”", base_name(doc, base)),
+    }
+}
+
+/// A menu of what `doc` has to count from or align with ([`bases`]), the one chosen `base`,
+/// read out as `label`. Returns whether its list is open (in a layer of its own).
+fn base_menu(ui: &mut egui::Ui, base: &mut Base, doc: &Document, salt: &str, label: &str) -> bool {
+    let menu = egui::ComboBox::from_id_salt(("box-base", salt))
+        .selected_text(base_name(doc, *base))
+        .width(110.0)
+        .show_ui(ui, |ui| {
+            // Listed only while the menu is open: a walk of every layer's bounds.
+            for (b, name) in bases(doc) {
+                ui.selectable_value(base, b, name);
+            }
+        });
+    menu.response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, label));
+    menu.inner.is_some()
+}
+
 /// How a box's numbers are measured, which its fields can change: in what unit, by which of
-/// the box's points (an index into [`POINTS`]), and from what.
+/// the box's points (an index into [`POINTS`]), and from what; and what its Align grid puts
+/// it against.
 #[derive(Clone, Copy, PartialEq)]
 pub struct Measure {
     pub unit: Unit,
     pub reference: usize,
     pub origin: Origin,
+    pub align_to: Base,
 }
 
 /// How a box's fields behave.
@@ -134,20 +174,24 @@ pub struct Fields<'a> {
     pub sides: std::ops::RangeInclusive<f64>,
     /// Keeps the fields' widgets apart from another set's on screen.
     pub salt: &'a str,
-    /// The image whose box they are, whose canvas marks what they measure while they are in
-    /// use (see [`paint_marks`]).
+    /// The image whose box they are, whose canvas shows what they do while they are in use
+    /// (see [`paint_marks`]).
     pub doc: DocId,
 }
 
 /// Fields for the box `p` (its position that of its point `POINTS[m.reference]`, from
-/// `m.origin`), in `m.unit` at `ppi`, and after them a menu of the units, a grid of the
-/// box's points, and what the position counts from (the canvas or a layer of `doc`, the
-/// image as it was before the box opened, and its point) with a button that puts the box's
-/// point on it, as a two-column grid. Returns whether the user changed a number (choosing
-/// another unit, point or origin changes none: the caller shows the box measured so, in the
-/// pass this asks egui for at once); what was entered in the fields for the position, size
-/// and angle goes into `entered` (aligning enters the x and y it gives). While the pointer
-/// or the focus is in them, or the menu is open, [`paint_marks`] marks what they measure.
+/// `m.origin`), in `m.unit` at `ppi`, saying under the position what it measures, and after
+/// them a menu of the units and a grid that aligns the box with the canvas or a layer of
+/// `doc` (`m.align_to`: the image as it was before the box opened), as a two-column grid;
+/// then, opened to change them, a grid of the box's points and what the position counts
+/// from (a point of the canvas or of a layer). Returns whether the user changed a number
+/// (choosing another unit, point or origin changes none: the caller shows the box measured
+/// so, in the pass this asks egui for at once); what was entered in the fields for the
+/// position, size and angle goes into `entered` (aligning enters the x and y it gives).
+///
+/// While the pointer is on a point of the Align grid, the canvas shows where it would put
+/// the box; while the pointer or the focus is on the position, or on how it is measured, it
+/// shows what x and y measure (see [`paint_marks`]).
 pub fn fields(
     ui: &mut egui::Ui,
     p: &mut Params,
@@ -162,123 +206,141 @@ pub fn fields(
     // is chosen), and the box as it is.
     let counted = m.origin.locate(doc).unwrap_or([0.0, 0.0]);
     let point = POINTS[m.reference].1.to_lowercase();
-    let name = base_name(doc, m.origin.base);
-    let of = match m.origin.base {
-        Base::Canvas => "the canvas".to_owned(),
-        Base::Layer(_) => format!("“{name}”"),
+    // Short, to say on a line of its own in the tool settings what the position measures.
+    let from_point = POINTS[m.origin.point].1.to_lowercase();
+    let from = match m.origin.base {
+        Base::Canvas => format!("canvas's {from_point}"),
+        Base::Layer(_) => format!("{}'s {from_point}", called(doc, m.origin.base)),
     };
-    let from = format!("{} of {of}", POINTS[m.origin.point].1.to_lowercase());
     let measured = *m;
-    let mut menu_open = false;
-    let grid = egui::Grid::new(("box-numbers", how.salt)).num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
-        // The numbers first, how they are measured after them: in a short panel, what shows
-        // without scrolling is what is typed in most.
-        let scope = Scope { doc: Some(doc), ppi, unit: m.unit, origin: counted, own: Some(own(&before)) };
-        let mut field = |px: &mut f64, range, number: BoxNumber, ui: &mut egui::Ui| {
-            let f = lengths::length_field(px, scope, range, how.px_decimals).remember(box_entries(number));
-            let (r, text) = f.show_entered(ui);
-            entered.extend(text.map(|t| (number, t)));
-            r
-        };
-        ui.label("Position");
-        ui.horizontal(|ui| {
-            ui.label("x");
-            field(&mut p.x, -FAR..=FAR, BoxNumber::X, ui);
-            ui.label("y");
-            field(&mut p.y, -FAR..=FAR, BoxNumber::Y, ui);
-        })
-        .response
-        .on_hover_text(format!("Where the box's {point} is, from the {from}."));
-        ui.end_row();
-        ui.label("Size");
-        ui.horizontal(|ui| {
-            let w = field(&mut p.width, how.sides.clone(), BoxNumber::Width, ui);
-            ui.label("×");
-            let h = field(&mut p.height, how.sides.clone(), BoxNumber::Height, ui);
-            if let Some(r) = how.keep {
-                if w.changed() {
-                    p.height = (p.width / r).clamp(*how.sides.start(), *how.sides.end());
-                } else if h.changed() {
-                    p.width = (p.height * r).clamp(*how.sides.start(), *how.sides.end());
-                }
-            }
-        });
-        ui.end_row();
-        if let Some(own) = how.scale_of {
-            ui.label("Scale");
-            let mut pct = p.width / own * 100.0;
-            let pick = NumberField::number(&mut pct, scope).speed(0.5).range(0.01..=1e6).suffix("%").decimals(0, 2);
-            let r = ui.add(pick.remember("box.scale"));
-            if r.changed() {
-                let k = pct / 100.0 * own / p.width;
-                p.width *= k;
-                p.height *= k;
-            }
+    // Where each point of the Align grid puts the box (as its numbers), and whether it is
+    // there already.
+    let onto = m.align_to.rect(doc).unwrap_or_else(|| doc.canvas.rect().to_f());
+    let placings: [[f64; 2]; 9] = std::array::from_fn(|i| aligned(&before, m.reference, counted, i, &onto));
+    let holds = placings.map(|[x, y]| (x - before.x).abs() < 1e-6 && (y - before.y).abs() < 1e-6);
+    // What, in the fields, shows what x and y measure while it is in use.
+    let mut measuring = Vec::new();
+    let mut measure_menu_open = false;
+    // The numbers first, how they are measured and the Align grid after them: in a short
+    // panel, what shows without scrolling is what is typed in most. (The grids' labels as wide,
+    // so that the columns line up.)
+    egui::Grid::new(("box-numbers", how.salt)).num_columns(2).spacing([8.0, 6.0]).min_col_width(LABELS).show(
+        ui,
+        |ui| {
+            let scope = Scope { doc: Some(doc), ppi, unit: m.unit, origin: counted, own: Some(own(&before)) };
+            let mut field = |px: &mut f64, range, number: BoxNumber, ui: &mut egui::Ui| {
+                let f = lengths::length_field(px, scope, range, how.px_decimals).remember(box_entries(number));
+                let (r, text) = f.show_entered(ui);
+                entered.extend(text.map(|t| (number, t)));
+                r
+            };
+            ui.label("Position");
+            let position = ui.horizontal(|ui| {
+                ui.label("x");
+                field(&mut p.x, -FAR..=FAR, BoxNumber::X, ui);
+                ui.label("y");
+                field(&mut p.y, -FAR..=FAR, BoxNumber::Y, ui);
+            });
+            measuring.push(position.response.rect);
             ui.end_row();
-        }
-        ui.label("Angle");
-        let angle = NumberField::angle(&mut p.angle, scope).speed(0.5).range(-360.0..=360.0).remember("box.angle");
-        let (r, text) = angle.show_entered(ui);
-        r.on_hover_text(format!("Clockwise, about the box's {point}."));
-        entered.extend(text.map(|t| (BoxNumber::Angle, t)));
-        ui.end_row();
-        ui.label("Units");
-        lengths::unit_menu(ui, &mut m.unit, &format!("{}-unit", how.salt));
-        ui.end_row();
-        ui.label(BOX_POINT).on_hover_text(
-            "The point of the box that x and y place; a size or angle typed scales and turns the box about it. \
-             Choosing another moves nothing: x and y then give that point.",
-        );
-        reference_grid(ui, &mut m.reference, Some(BOX_POINT), how.salt);
-        ui.end_row();
-        ui.label(MEASURED_FROM).on_hover_text(
-            "The point x and y count from: one of the canvas, or of what a layer holds (its bounds). \
-             Choosing another moves nothing: x and y then count from it. Align puts the box's point on it.",
-        );
-        // The menu beside its label, the grid of its points in a row of its own below (in
-        // one row, the grid would stand taller than the label's row).
-        let menu = egui::ComboBox::from_id_salt(("box-from", how.salt))
-            .selected_text(name.as_str())
-            .width(110.0)
-            .show_ui(ui, |ui| {
-                // Listed only while the menu is open: a walk of every layer's bounds.
-                for (b, name) in bases(doc) {
-                    ui.selectable_value(&mut m.origin.base, b, name);
+            ui.label("Size");
+            ui.horizontal(|ui| {
+                let w = field(&mut p.width, how.sides.clone(), BoxNumber::Width, ui);
+                ui.label("×");
+                let h = field(&mut p.height, how.sides.clone(), BoxNumber::Height, ui);
+                if let Some(r) = how.keep {
+                    if w.changed() {
+                        p.height = (p.width / r).clamp(*how.sides.start(), *how.sides.end());
+                    } else if h.changed() {
+                        p.width = (p.height * r).clamp(*how.sides.start(), *how.sides.end());
+                    }
                 }
             });
-        menu.response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, MEASURED_FROM));
-        // Its list lies in a layer of its own, outside the fields.
-        menu_open = menu.inner.is_some();
-        ui.end_row();
-        // In the labels' column, beside the grid (laid out in one row with the grid, it pushes
-        // the grid down). Offered unless the box is aligned already, as the fields showed it.
-        let target = aligned(&before, point_at(m.reference), counted);
-        let there = (0..2).all(|k| (target[k] - [before.x, before.y][k]).abs() < 1e-9);
-        let r = ui.add_enabled(!there, egui::Button::new("Align"));
-        let tip = format!(
-            "Move the box so that its {point} is on the {from}: x and y 0, or as near as keeps an upright box \
-             on whole pixels."
-        );
-        if r.on_hover_text(tip).on_disabled_hover_text(format!("The box's {point} is on the {from} already.")).clicked()
-        {
-            [p.x, p.y] = target;
-            let typed = |v: f64| if v == 0.0 { "0".to_owned() } else { format!("{v}px") };
-            entered.extend([(BoxNumber::X, typed(p.x)), (BoxNumber::Y, typed(p.y))]);
-            // The numbers above, and the box, were shown where it was: shown at once where it is.
-            ui.ctx().request_discard("a box aligned");
-        }
-        reference_grid(ui, &mut m.origin.point, Some(MEASURED_FROM), &format!("{}-from", how.salt));
-        ui.end_row();
+            ui.end_row();
+            if let Some(own) = how.scale_of {
+                ui.label("Scale");
+                let mut pct = p.width / own * 100.0;
+                let pick = NumberField::number(&mut pct, scope).speed(0.5).range(0.01..=1e6).suffix("%").decimals(0, 2);
+                let r = ui.add(pick.remember("box.scale"));
+                if r.changed() {
+                    let k = pct / 100.0 * own / p.width;
+                    p.width *= k;
+                    p.height *= k;
+                }
+                ui.end_row();
+            }
+            ui.label("Angle");
+            let angle = NumberField::angle(&mut p.angle, scope).speed(0.5).range(-360.0..=360.0).remember("box.angle");
+            let (r, text) = angle.show_entered(ui);
+            r.on_hover_text(format!("Clockwise, about the box's {point}."));
+            entered.extend(text.map(|t| (BoxNumber::Angle, t)));
+            ui.end_row();
+            ui.label("Units");
+            lengths::unit_menu(ui, &mut m.unit, &format!("{}-unit", how.salt));
+            ui.end_row();
+        },
+    );
+    // What the position measures, in words (a line of its own in the tool settings), opened to
+    // choose otherwise.
+    let says = format!("x, y: box's {point}, from {from}");
+    let section = egui::CollapsingHeader::new(says).id_salt(("box-measure", how.salt)).show(ui, |ui| {
+        egui::Grid::new(("box-measure-grid", how.salt)).num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
+            ui.label(BOX_POINT).on_hover_text(
+                "The point of the box that x and y give the place of; a size or angle typed scales and turns the \
+                 box about it. Choosing another moves nothing: x and y then give that point.",
+            );
+            reference_grid(ui, &mut m.reference, Some(BOX_POINT), how.salt);
+            ui.end_row();
+            ui.label(MEASURED_FROM).on_hover_text(
+                "The point x and y count from: one of the canvas, or of what a layer holds (its bounds). \
+                 Choosing another moves nothing: x and y then count from it.",
+            );
+            // The menu beside its label, the grid of its points in a row of its own below (in
+            // one row, the grid would stand taller than the label's row).
+            measure_menu_open = base_menu(ui, &mut m.origin.base, doc, &format!("{}-from", how.salt), MEASURED_FROM);
+            ui.end_row();
+            ui.label("");
+            reference_grid(ui, &mut m.origin.point, Some(MEASURED_FROM), &format!("{}-from", how.salt));
+            ui.end_row();
+        });
     });
+    let header = section
+        .header_response
+        .on_hover_text("Click to measure x and y at another point of the box, or from another point.");
+    measuring.push(header.rect);
+    measuring.extend(section.body_response.map(|r| r.rect));
+    egui::Grid::new(("box-align-to", how.salt)).num_columns(2).spacing([8.0, 6.0]).min_col_width(LABELS).show(
+        ui,
+        |ui| {
+            ui.label(ALIGN_TO).on_hover_text(
+                "Moves the box against the canvas, or against what a layer holds: click where on it the box is to go.",
+            );
+            base_menu(ui, &mut m.align_to, doc, &format!("{}-align", how.salt), ALIGN_TO);
+            ui.end_row();
+            ui.label("");
+            let picked = align_grid(ui, &holds, &called(doc, m.align_to), how.salt);
+            if let Some(i) = picked.hovered {
+                let [x, y] = placings[i];
+                let there = EditBox::from_numbers(&Params { x, y, ..before }, counted, point_at(m.reference));
+                show_where(ui.ctx(), how.doc, there.corners());
+            }
+            if let Some(i) = picked.clicked {
+                [p.x, p.y] = placings[i];
+                let typed = |v: f64| if v == 0.0 { "0".to_owned() } else { format!("{v}px") };
+                entered.extend([(BoxNumber::X, typed(p.x)), (BoxNumber::Y, typed(p.y))]);
+                // The numbers above, and the box, were shown where it was: shown at once where it is.
+                ui.ctx().request_discard("a box aligned");
+            }
+            ui.end_row();
+        },
+    );
     // The numbers above were shown measured as before: shown again at once, measured so now
     // (by the caller, which measures them).
     if *m != measured {
         ui.ctx().request_discard("a box's numbers are measured otherwise");
     }
-    if menu_open {
-        note_engaged(ui.ctx(), how.doc);
-    } else {
-        engaged(ui, grid.response.rect, how.doc);
+    if measure_menu_open || measuring.into_iter().any(|r| engaged(ui, r)) {
+        note_measuring(ui.ctx(), how.doc);
     }
     *p != before
 }
@@ -287,46 +349,127 @@ pub fn fields(
 const BOX_POINT: &str = "Box point";
 /// What the menu and grid of what the position counts from are called.
 const MEASURED_FROM: &str = "Measured from";
+/// What the menu of what the Align grid aligns the box with is called.
+const ALIGN_TO: &str = "Align to";
+/// How wide the fields' labels are at least, so that their two grids' columns line up.
+const LABELS: f32 = 64.0;
 
-/// Where Align puts the box `p` (its numbers, of its point `at`, measured from `counted`, in
-/// the document), as its x and y: its point on the point measured from (0, 0), but on whole
-/// pixels along each axis its upright side is whole along, rounding to the nearest (ties
-/// toward the top left, as a paste is centered), so that a picture of odd size centered stays
-/// sharp and a selection's edges whole.
-fn aligned(p: &Params, at: [f64; 2], counted: [f64; 2]) -> [f64; 2] {
+/// What the user did with an Align grid: the point clicked, and the one under the pointer.
+struct Picked {
+    clicked: Option<usize>,
+    hovered: Option<usize>,
+}
+
+/// A 3 × 3 grid of buttons, each putting a box at its point of `onto` (as a sentence names
+/// it: "the canvas"): drawn as a frame with a small box in that place, those whose placing
+/// holds already (`holds`) drawn chosen, and read out as "Align: Top left".
+fn align_grid(ui: &mut egui::Ui, holds: &[bool; 9], onto: &str, salt: &str) -> Picked {
+    let mut picked = Picked { clicked: None, hovered: None };
+    egui::Grid::new(("box-align", salt)).spacing([2.0, 2.0]).show(ui, |ui| {
+        for row in 0..3 {
+            for col in 0..3 {
+                let i = row * 3 + col;
+                let (rect, r) = ui.allocate_exact_size(egui::vec2(26.0, 20.0), egui::Sense::click());
+                let name = POINTS[i].1.to_lowercase();
+                let tip = match i {
+                    4 => format!("Center the box on {onto}."),
+                    0 | 2 | 6 | 8 => format!("Put the box in the {name} corner of {onto}."),
+                    _ => {
+                        let side = if i == 3 || i == 5 { format!("{name} side") } else { name };
+                        format!("Put the box against the {side} of {onto}, centered along it.")
+                    }
+                };
+                let tip = if holds[i] { format!("{tip} (It is there.)") } else { tip };
+                let r = r.on_hover_text(tip);
+                let read = format!("Align: {}", POINTS[i].1);
+                r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, holds[i], &read));
+                if ui.is_rect_visible(rect) {
+                    let look = ui.style().interact_selectable(&r, holds[i]);
+                    let painter = ui.painter();
+                    painter.rect(rect, 3.0, look.weak_bg_fill, look.bg_stroke, egui::StrokeKind::Inside);
+                    // What it aligns with, and the box in its place there.
+                    let frame = rect.shrink2(egui::vec2(5.0, 4.0));
+                    let line = egui::Stroke::new(1.0, look.fg_stroke.color.gamma_multiply(0.6));
+                    painter.rect_stroke(frame, 1.0, line, egui::StrokeKind::Inside);
+                    let size = frame.size() * 0.45;
+                    let at = frame.min + (frame.size() - size) * egui::vec2(col as f32, row as f32) * 0.5;
+                    painter.rect_filled(egui::Rect::from_min_size(at, size), 1.0, look.fg_stroke.color);
+                }
+                if r.hovered() {
+                    picked.hovered = Some(i);
+                }
+                if r.clicked() {
+                    picked.clicked = Some(i);
+                }
+            }
+            ui.end_row();
+        }
+    });
+    picked
+}
+
+/// Where the Align grid's point `i` puts the box `p` (its numbers: of its point `POINTS[r]`,
+/// from `counted`, in the document): its own point `i` on that point of `onto` (a rectangle
+/// of the document), as its numbers, on whole pixels as [`snapped`] puts it.
+fn aligned(p: &Params, r: usize, counted: [f64; 2], i: usize, onto: &FRect) -> [f64; 2] {
+    let at = point_at(i);
+    let t = point_on(onto, i);
+    let [sx, sy] = snapped(p, at, t);
+    let b = EditBox::from_numbers(&Params { x: t[0] + sx, y: t[1] + sy, ..*p }, [0.0, 0.0], at);
+    let q = b.numbers(counted, point_at(r));
+    [q.x, q.y]
+}
+
+/// How far from `t` (in the document) to put the box `p`'s point `at` (see [`point_at`]),
+/// to put the point there: nowhere, but for an upright box on whole pixels along each axis
+/// its side is whole along, rounding to the nearest (ties toward the top left, as a paste is
+/// centered), so that a picture of odd size centered stays sharp and a selection's edges
+/// whole.
+fn snapped(p: &Params, at: [f64; 2], t: [f64; 2]) -> [f64; 2] {
     let upright = p.angle.rem_euclid(360.0).min(360.0 - p.angle.rem_euclid(360.0)) < 1e-9;
     let mut xy = [0.0, 0.0];
     for (k, side) in [p.width, p.height].into_iter().enumerate() {
         if upright && (side - side.round()).abs() < 1e-9 {
-            // The side's start, were its point on the point measured from.
-            let start = counted[k] - at[k] * side;
+            // The side's start, were its point on `t`.
+            let start = t[k] - at[k] * side;
             xy[k] = (start - 0.5).ceil() - start;
         }
     }
     xy
 }
 
-/// Notes, if the pointer or the focus is in a box's fields on document `doc` (which lie in
-/// `rect`, as far as shown), that they are in use this pass, for [`paint_marks`].
-fn engaged(ui: &egui::Ui, rect: egui::Rect, doc: DocId) {
+/// Whether the pointer or the focus is in `rect` of the fields of `ui`, as far as shown.
+fn engaged(ui: &egui::Ui, rect: egui::Rect) -> bool {
     let ctx = ui.ctx();
     let shown = rect.intersect(ui.clip_rect());
     let focused = ctx.memory(|m| m.focused()).and_then(|id| ctx.read_response(id));
-    if ui.rect_contains_pointer(shown) || focused.is_some_and(|r| shown.contains_rect(r.rect)) {
-        note_engaged(ctx, doc);
-    }
+    ui.rect_contains_pointer(shown) || focused.is_some_and(|r| shown.contains_rect(r.rect))
 }
 
-/// Notes that a box's fields on document `doc` are in use this pass, for [`paint_marks`].
-fn note_engaged(ctx: &egui::Context, doc: DocId) {
+/// Notes that what the position of the box on document `doc` measures is in use this pass,
+/// for [`paint_marks`].
+fn note_measuring(ctx: &egui::Context, doc: DocId) {
     // (Read outside `data_mut`, which holds the context's lock.)
     let pass = ctx.cumulative_pass_nr();
-    ctx.data_mut(|d| d.insert_temp(engaged_id(), (pass, doc)));
+    ctx.data_mut(|d| d.insert_temp(measuring_id(), (pass, doc)));
 }
 
-/// Where the pass in which a box's fields were last in use, and their image, are kept.
-fn engaged_id() -> egui::Id {
-    egui::Id::unique("box-numbers-engaged")
+/// Notes, for [`paint_marks`], where the Align grid's point under the pointer would put the
+/// box on document `doc` this pass: `corners`, in the document.
+fn show_where(ctx: &egui::Context, doc: DocId, corners: [[f64; 2]; 4]) {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data_mut(|d| d.insert_temp(where_id(), (pass, doc, corners)));
+}
+
+/// Where the pass in which what a box's position measures was last in use, and its image,
+/// are kept.
+fn measuring_id() -> egui::Id {
+    egui::Id::unique("box-numbers-measuring")
+}
+
+/// Where the box the Align grid would make, its pass and its image, are kept.
+fn where_id() -> egui::Id {
+    egui::Id::unique("box-numbers-align-where")
 }
 
 /// Where the marks the canvases have queued this pass are kept.
@@ -334,19 +477,30 @@ fn marks_id() -> egui::Id {
     egui::Id::unique("box-numbers-marks")
 }
 
-/// What a box's position measures, as a canvas shows it: queued while the canvas is drawn,
-/// painted once the panels whose fields it answers to have been (see [`paint_marks`]).
+/// A canvas with a box, as it was drawn, for [`paint_marks`] to show on it what the box's
+/// fields do: queued while the canvas is drawn, painted once the panels whose fields it
+/// answers to have been.
 #[derive(Clone)]
 struct Mark {
     doc: DocId,
     /// Where the canvas is painted, and its area on screen.
     layer: egui::LayerId,
     clip: egui::Rect,
-    /// On screen: the point measured from, the corner x and y meet at, and the box's point.
-    path: [egui::Pos2; 3],
-    /// The image's x and y on screen, a point long each (the view may be turned).
-    axes: [egui::Vec2; 2],
+    /// Turns document pixels into points on screen, as the canvas does.
+    view: crate::doc::View,
+    ppp: f32,
+    /// In the document: the point the box's position counts from, and the box's point it
+    /// gives.
+    from: [f64; 2],
+    point: [f64; 2],
     accent: egui::Color32,
+}
+
+impl Mark {
+    /// Document point `p`, on screen.
+    fn screen(&self, p: [f64; 2]) -> egui::Pos2 {
+        self.clip.min + self.view.to_screen(egui::Vec2::new(p[0] as f32, p[1] as f32)) / self.ppp
+    }
 }
 
 /// The point the boxes' positions on document `d` count from (shown in its stead, if that one
@@ -358,63 +512,85 @@ pub fn counted(d: &crate::doc::DocState) -> (Origin, [f64; 2]) {
     (origin, origin.locate(doc).expect("counted_from gives one there"))
 }
 
-/// Queues, for [`paint_marks`], what the position of the box on document `d` measures, on its
-/// canvas painted by `painter`: from the point it counts from to `point`, the box's point it
-/// gives (in the document). `to_screen` turns document pixels into screen points.
-pub fn mark(
-    painter: &egui::Painter,
-    d: &crate::doc::DocState,
-    point: [f64; 2],
-    accent: egui::Color32,
-    to_screen: &dyn Fn([f64; 2]) -> egui::Pos2,
-) {
+/// Queues, for [`paint_marks`], the box on document `d`'s canvas, painted by `painter` (whose
+/// clip is the canvas's area): `point` is the box's point its position gives (in the
+/// document).
+pub fn mark(painter: &egui::Painter, d: &crate::doc::DocState, point: [f64; 2], accent: egui::Color32) {
     let (_, from) = counted(d);
-    let a = to_screen(from);
-    // Taken far apart, so that the directions hold at the farthest zoom.
-    const FAR: f64 = 1e4;
-    let axis = |to: [f64; 2]| (to_screen(to) - a).normalized();
     let m = Mark {
         doc: d.id,
         layer: painter.layer_id(),
         clip: painter.clip_rect(),
-        path: [a, to_screen([point[0], from[1]]), to_screen(point)],
-        axes: [axis([from[0] + FAR, from[1]]), axis([from[0], from[1] + FAR])],
+        view: d.view,
+        ppp: painter.ctx().pixels_per_point(),
+        from,
+        point,
         accent,
     };
     painter.ctx().data_mut(|data| data.get_temp_mut_or_default::<Vec<Mark>>(marks_id()).push(m));
 }
 
-/// Paints the marks the canvases queued this pass, over them, for each box whose numbers are
-/// in use: open by it (`open_by_the_box`), or in use in the tool settings, on its image. A
-/// cross on the point measured from, a ring round the box's point (round, not over, the
-/// handle that may be there), and between them, dashed, x and then y. Called once the panels
-/// have been drawn, which the canvases may be drawn before.
-pub fn paint_marks(ctx: &egui::Context, open_by_the_box: bool) {
-    use egui::{Color32, Shape, Stroke};
+/// The colour of what a box's position measures: apart from the accent the boxes and the
+/// selection are drawn in, so that it is not taken for part of them.
+pub(crate) const MEASURE_COLOR: egui::Color32 = egui::Color32::from_rgb(255, 176, 32);
+
+/// Paints, over the canvases that queued a box this pass, what its fields do while they are
+/// in use. Where a point of the Align grid under the pointer would put the box: its outline
+/// there, filled faintly. What x and y measure, while the position or how it is measured is
+/// in use: a cross on the point measured from, a ring round the box's point (round, not
+/// over, the handle that may be there), and between them a line along x and then y, each
+/// named. Called once the panels have been drawn, which the canvases may be drawn before.
+pub fn paint_marks(ctx: &egui::Context) {
+    use egui::{Align2, Color32, FontId, Shape, Stroke};
     let pass = ctx.cumulative_pass_nr();
     let marks = ctx.data_mut(|d| std::mem::take(d.get_temp_mut_or_default::<Vec<Mark>>(marks_id())));
-    let engaged: Option<(u64, DocId)> = ctx.data(|d| d.get_temp(engaged_id()));
-    let halo = |width| Stroke::new(width, Color32::from_black_alpha(110));
-    for m in marks.into_iter().filter(|m| open_by_the_box || engaged == Some((pass, m.doc))) {
+    let measuring: Option<(u64, DocId)> = ctx.data(|d| d.get_temp(measuring_id()));
+    let there: Option<(u64, DocId, [[f64; 2]; 4])> = ctx.data(|d| d.get_temp(where_id()));
+    let halo = |width| Stroke::new(width, Color32::from_black_alpha(120));
+    for m in marks {
         let painter = ctx.layer_painter(m.layer).with_clip_rect(m.clip);
-        let [a, corner, b] = m.path;
-        // Only what is in view is dashed: a box far off at a close zoom is millions of points away.
+        if let Some((_, _, corners)) = there.filter(|&(p, d, _)| p == pass && d == m.doc) {
+            let outline: Vec<egui::Pos2> = corners.iter().map(|&c| m.screen(c)).collect();
+            painter.add(Shape::convex_polygon(outline.clone(), m.accent.gamma_multiply(0.18), Stroke::NONE));
+            painter.add(Shape::closed_line(outline.clone(), halo(3.5)));
+            painter.add(Shape::closed_line(outline, Stroke::new(1.5, m.accent)));
+        }
+        if measuring != Some((pass, m.doc)) {
+            continue;
+        }
+        let (a, corner, b) = (m.screen(m.from), m.screen([m.point[0], m.from[1]]), m.screen(m.point));
+        // Only what is in view is drawn: a box far off at a close zoom is millions of points away.
         let view = m.clip.expand(8.0);
+        let line = Stroke::new(1.5, MEASURE_COLOR);
         for (from, to) in [(a, corner), (corner, b)].into_iter().filter_map(|(p, q)| clipped(p, q, view)) {
-            for stroke in [halo(3.0), Stroke::new(1.0, m.accent)] {
-                painter.extend(Shape::dashed_line(&[from, to], stroke, 5.0, 3.0));
+            for stroke in [halo(3.5), line] {
+                painter.line_segment([from, to], stroke);
             }
         }
+        // Each leg named, beside its middle (where it is long enough to name).
+        for (name, p, q) in [("x", a, corner), ("y", corner, b)] {
+            if p.distance(q) > 24.0 {
+                let mid = p.lerp(q, 0.5);
+                let label = painter.layout_no_wrap(name.to_owned(), FontId::proportional(13.0), Color32::BLACK);
+                let at = Align2::CENTER_CENTER.anchor_size(mid + egui::vec2(9.0, -9.0), label.size());
+                painter.rect_filled(at.expand(2.0), 3.0, MEASURE_COLOR);
+                painter.galley(at.min, label, Color32::BLACK);
+            }
+        }
+        // The cross along the image's axes, as the lines run (the view may be turned): its
+        // directions taken far apart, so that they hold at the farthest zoom.
+        const FAR: f64 = 1e4;
         const ARM: f32 = 7.0;
-        let [x, y] = m.axes.map(|v| v * ARM);
-        for stroke in [halo(4.0), Stroke::new(2.0, m.accent)] {
+        let axis = |to: [f64; 2]| (m.screen(to) - a).normalized() * ARM;
+        let (x, y) = (axis([m.from[0] + FAR, m.from[1]]), axis([m.from[0], m.from[1] + FAR]));
+        for stroke in [halo(4.5), Stroke::new(2.0, MEASURE_COLOR)] {
             painter.line_segment([a - x, a + x], stroke);
             painter.line_segment([a - y, a + y], stroke);
         }
         // Wider than a handle's corners (a handle is 8 points square).
         const RING: f32 = 8.0;
-        painter.circle_stroke(b, RING, halo(3.5));
-        painter.circle_stroke(b, RING, Stroke::new(1.5, m.accent));
+        painter.circle_stroke(b, RING, halo(4.0));
+        painter.circle_stroke(b, RING, Stroke::new(2.0, MEASURE_COLOR));
     }
 }
 
@@ -551,7 +727,7 @@ pub fn transform(ui: &mut egui::Ui, st: &mut AppState, id: DocId, salt: &str) {
     // Counted from as it was before the box opened: a layer the box moves, from where it was.
     let (origin, [cx, cy]) = counted(d);
     let before = d.history.doc();
-    let mut m = Measure { unit, reference, origin };
+    let mut m = Measure { unit, reference, origin, align_to: d.align_to };
     let p = s.params_at(at);
     let mut q = Params { x: p.x - cx, y: p.y - cy, ..p };
     let how = Fields {
@@ -581,13 +757,16 @@ pub fn transform(ui: &mut egui::Ui, st: &mut AppState, id: DocId, salt: &str) {
     if m.origin != origin {
         d.origin = m.origin;
     }
+    d.align_to = m.align_to;
     let before = d.history.doc();
     let scope = Scope { doc: Some(before), ppi, unit: m.unit, origin: [cx, cy], own: Some(own(&q)) };
     let rect = Rect { canvas: canvas.to_f(), from: [cx, cy], origin, at, scope };
     let mut refused = None;
     // Its position is measured as the box's is: in use, the canvas marks what from.
     let fitting = ui.scope(|ui| fit_into(ui, &mut d.fit_rect, &rect, salt));
-    engaged(ui, fitting.response.rect, id);
+    if engaged(ui, fitting.response.rect) {
+        note_measuring(ui.ctx(), id);
+    }
     if let Some(fit) = fitting.inner
         && let Err(why) = crate::api::place_box(d, &fit)
     {
@@ -742,7 +921,7 @@ pub fn crop(ui: &mut egui::Ui, st: &mut AppState, id: DocId, salt: &str) {
     let (b, _) = d.crop_box();
     let (origin, from) = counted(d);
     let doc = d.history.doc();
-    let mut m = Measure { unit, reference, origin };
+    let mut m = Measure { unit, reference, origin, align_to: d.align_to };
     let mut p = b.numbers(from, at);
     let how = Fields {
         keep: crate::crop::aspect(&settings, f64::from(c.width) / f64::from(c.height)),
@@ -758,6 +937,7 @@ pub fn crop(ui: &mut egui::Ui, st: &mut AppState, id: DocId, salt: &str) {
     if m.origin != origin {
         d.origin = m.origin;
     }
+    d.align_to = m.align_to;
     set_reference(st, m.reference);
     if m.unit != st.unit() {
         st.set_unit(m.unit);
@@ -776,7 +956,7 @@ pub fn selection(ui: &mut egui::Ui, st: &mut AppState, id: DocId, salt: &str) {
     // Positions count from layers as history has them (no box moves them).
     let (origin, from) = counted(d);
     let doc = d.history.doc();
-    let mut m = Measure { unit, reference, origin };
+    let mut m = Measure { unit, reference, origin, align_to: d.align_to };
     let mut p = EditBox::of_shape(&shape).numbers(from, at);
     let how = Fields { keep: None, scale_of: None, px_decimals: 2, sides: 0.01..=FAR, salt, doc: id };
     if fields(ui, &mut p, &mut m, doc, ppi, &how, &mut Vec::new()) {
@@ -787,6 +967,7 @@ pub fn selection(ui: &mut egui::Ui, st: &mut AppState, id: DocId, salt: &str) {
     if m.origin != origin {
         d.origin = m.origin;
     }
+    d.align_to = m.align_to;
     set_reference(st, m.reference);
     if m.unit != st.unit() {
         st.set_unit(m.unit);
@@ -877,16 +1058,16 @@ mod tests {
         let p = |width, height, angle| Params { x: 7.0, y: 9.0, width, height, angle, mirrored: false };
         let (center, corner) = (point_at(4), point_at(8));
         // An odd box centered on an even canvas's center: half a pixel up and left of it.
-        assert_eq!(aligned(&p(51.0, 41.0, 0.0), center, [200.0, 150.0]), [-0.5, -0.5]);
+        assert_eq!(snapped(&p(51.0, 41.0, 0.0), center, [200.0, 150.0]), [-0.5, -0.5]);
         // Even, or by a corner on a whole point: exactly on it.
-        assert_eq!(aligned(&p(50.0, 41.0, 0.0), center, [200.0, 150.0]), [0.0, -0.5]);
-        assert_eq!(aligned(&p(51.0, 41.0, 0.0), corner, [400.0, 300.0]), [0.0, 0.0]);
+        assert_eq!(snapped(&p(50.0, 41.0, 0.0), center, [200.0, 150.0]), [0.0, -0.5]);
+        assert_eq!(snapped(&p(51.0, 41.0, 0.0), corner, [400.0, 300.0]), [0.0, 0.0]);
         // A side not whole, or a turned box, is put exactly on it (on that axis).
-        assert_eq!(aligned(&p(50.5, 41.0, 0.0), center, [200.0, 150.0]), [0.0, -0.5]);
-        assert_eq!(aligned(&p(51.0, 41.0, 30.0), center, [200.0, 150.0]), [0.0, 0.0]);
+        assert_eq!(snapped(&p(50.5, 41.0, 0.0), center, [200.0, 150.0]), [0.0, -0.5]);
+        assert_eq!(snapped(&p(51.0, 41.0, 30.0), center, [200.0, 150.0]), [0.0, 0.0]);
         // A whole turn is upright; a point measured from that is not whole, to the nearest.
-        assert_eq!(aligned(&p(51.0, 41.0, -360.0), center, [200.0, 150.0]), [-0.5, -0.5]);
-        let [x, y] = aligned(&p(10.0, 10.0, 0.0), corner, [100.3, 100.8]);
+        assert_eq!(snapped(&p(51.0, 41.0, -360.0), center, [200.0, 150.0]), [-0.5, -0.5]);
+        let [x, y] = snapped(&p(10.0, 10.0, 0.0), corner, [100.3, 100.8]);
         assert!((x + 0.3).abs() < 1e-9 && (y - 0.2).abs() < 1e-9, "{x}, {y}");
     }
 }

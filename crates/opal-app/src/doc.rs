@@ -336,6 +336,8 @@ pub struct DocState {
     pub fit_rect: Option<[f64; 4]>,
     /// What the boxes' positions count from (see `box_fields::Origin`).
     pub origin: crate::box_fields::Origin,
+    /// What the boxes' Align grids align them with (see `box_fields::Measure`).
+    pub align_to: crate::box_fields::Base,
     /// Something an operation on the document wants said in the status bar.
     pub notice: Option<String>,
     /// The outline of the selection's mask (the marching ants' path), with the mask it is of
@@ -433,6 +435,7 @@ impl DocState {
             crop: None,
             fit_rect: None,
             origin: crate::box_fields::Origin::default(),
+            align_to: crate::box_fields::Base::Canvas,
             notice: None,
             outline: None,
             overlay: Default::default(),
