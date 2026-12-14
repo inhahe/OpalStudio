@@ -13,16 +13,6 @@ pub enum Device {
     Cpu,
 }
 
-impl Device {
-    /// Where it runs, in words.
-    pub fn name(self) -> &'static str {
-        match self {
-            Device::Gpu => "the graphics card",
-            Device::Cpu => "the processor",
-        }
-    }
-}
-
 /// A model loaded, ready to run.
 pub struct Loaded {
     pub session: Session,

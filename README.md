@@ -180,7 +180,8 @@ cargo test --workspace                     # all tests, interface tests included
   portrait version: Preferences › AI models), on the graphics card if it can (DirectML),
   else on the processor. With something selected, it looks within it. The model is
   downloaded the first time, once you agree to it (490 MB; its license, MIT, allows any
-  use); Preferences › AI models lists the models, to download or delete them.
+  use); Preferences › AI models lists the models, to download or delete them, or to go on
+  with a download you stopped.
 - **Layers and groups.** Add, duplicate, delete, group, reorder (buttons or dragging,
   into and out of groups; Bring to Front and Send to Back within each group, Reverse),
   rename, hide, lock, change opacity; select several with Ctrl and Shift, or all of them

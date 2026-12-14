@@ -25,8 +25,6 @@ pub struct License {
     pub name: &'static str,
     /// What it lets the user do, in a few words.
     pub allows: &'static str,
-    /// Whether it may be used for work that is paid for.
-    pub commercial: bool,
     /// Where its text is.
     pub url: &'static str,
 }
@@ -59,7 +57,6 @@ pub struct Model {
 const BIREFNET_MIT: License = License {
     name: "MIT",
     allows: "any use, commercial too, its copyright notice kept with copies of the model",
-    commercial: true,
     url: "https://github.com/ZhengPeng7/BiRefNet/blob/main/LICENSE",
 };
 

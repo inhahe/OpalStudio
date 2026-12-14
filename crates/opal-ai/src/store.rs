@@ -2,7 +2,7 @@
 //! taking one away. A model is there once its file is: a download puts it in place only once
 //! whole and checked (see [`crate::fetch`]).
 
-use crate::catalog::{MODELS, Model};
+use crate::catalog::Model;
 use std::path::{Path, PathBuf};
 
 /// The models folder.
@@ -52,14 +52,6 @@ impl Store {
         Ok(freed)
     }
 
-    /// The models there, each with the room it takes.
-    pub fn kept(&self) -> Vec<(&'static Model, u64)> {
-        MODELS
-            .iter()
-            .filter_map(|m| std::fs::metadata(self.path(m)).ok().filter(|f| f.is_file()).map(|f| (m, f.len())))
-            .collect()
-    }
-
     /// Makes the folder, if it is not there, for a download into it.
     pub fn make(&self) -> std::io::Result<()> {
         std::fs::create_dir_all(&self.dir)
@@ -69,18 +61,18 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::catalog::MODELS;
 
     #[test]
     fn a_model_is_kept_once_its_file_is_there_and_taken_away_with_what_a_download_left() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::new(dir.path().join("models"));
         let (a, b) = (&MODELS[0], &MODELS[1]);
-        assert!(!store.has(a) && store.kept().is_empty());
+        assert!(!store.has(a));
         store.make().unwrap();
         std::fs::write(store.path(a), [1u8; 10]).unwrap();
         std::fs::write(crate::fetch::part_of(&store.path(b)), [1u8; 4]).unwrap();
         assert!(store.has(a) && !store.has(b));
-        assert_eq!(store.kept().iter().map(|(m, n)| (m.id, *n)).collect::<Vec<_>>(), vec![(a.id, 10)]);
         assert_eq!(store.begun(b), 4);
         assert_eq!(store.delete(a).unwrap(), 10);
         assert_eq!(store.delete(b).unwrap(), 4);

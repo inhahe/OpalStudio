@@ -797,7 +797,8 @@ documents: the app gives it pictures and takes back what a model found.
   1.15.4 `ort` would copy), and Microsoft's redistributable is under Microsoft's own terms,
   not a free license, beside a program under the GPL. A model the card cannot take, or an
   older Windows whose DirectML is too old, runs on the processor, which is said
-  (`runtime::load`). The releases carry ONNX Runtime's license and third-party notices
+  (`runtime::load`); so does a run on the card that fails (a card short of memory, or reset),
+  tried once more on the processor (`ai::run_model`). The releases carry ONNX Runtime's license and third-party notices
   (`assets/licenses`), as it is linked into the program. Measured in
   December 2026, BiRefNet general (fp16, 1024²): 6 s on an RTX 4090 through DirectML, 8.5 s
   on a Ryzen 9 9950X's sixteen cores; BiRefNet lite, 2.7 s and 4 s; loading one, 3 to 5 s,
@@ -805,20 +806,25 @@ documents: the app gives it pictures and takes back what a model found.
   kind; CUDA would ask the user to install NVIDIA's toolkit.)
 - **The catalog** (`catalog`): each model pinned to one file, its address at a fixed
   commit, its size and its SHA-256, with what its license allows (its name, in a few words,
-  whether paid work may use it, where its text is) and where the model comes from. Each
+  and where its text is) and where the model comes from. Each
   task's default comes first. The exports are fp16 (half the download, faster on the card,
   and the processor runs them as well).
 - **Fetching** (`fetch`): to the file's place with `.part` after its name, hashed as it
   comes; stopped or cut off, what came is kept, and the next download asks for the rest
   (`Range`), from the start again if the server gives the whole; put in place only once whole
-  and its hash right, a wrong size or hash throwing it away. With `ureq` and the operating
-  system's TLS (its certificates, and a proxy's that it trusts), as `OpalStudio/<version>`.
+  and its hash right, a wrong size or hash throwing it away. A server silent for a minute
+  (`fetch::STALL`: to connect, to answer, or between pieces) is given up on as a connection
+  cut off is, since a connection gone quiet never ends of itself. With `ureq` and the
+  operating system's TLS (its certificates, and a proxy's that it trusts), as
+  `OpalStudio/<version>`.
 - **The store** (`store`): the models folder, which the app chooses; a model is there once
   its file is, and taking it away takes what a download of it left too.
 - **Select Subject** (`subject`): BiRefNet, given the picture (sRGB) scaled to 1024 × 1024
   (a triangle filter), normalized by ImageNet's means and deviations; its one output is a
   logit for each pixel, which the logistic function makes how likely the pixel is to be the
-  subject's. `Found::at` reads that between the pixels for any point of the picture.
+  subject's. `Found::at` reads that between the pixels for any point of the picture. A run
+  is stopped as it goes once asked to (ONNX Runtime's `RunOptions::terminate`, from a watch
+  of its own), so that cancelling Select Subject does not wait out the model.
 - **Tests** need no download: `tests/fixtures/subject-fixture.onnx` is a stand-in of 240
   bytes with BiRefNet's input and output, which finds white (made by `make_fixture.py`, with
   the onnx package); fetching is tested against a server on a local port.
@@ -841,22 +847,27 @@ keeps what is in both).
 - **What it selects:** each pixel of the rectangle as likely as the model found its middle
   to be the subject's (`Found::at`, read between the model's 1024² levels;
   `Mask::of_levels_within`, its tiles kept as compactly as they may be, within the memory
-  free). Nothing found selects nothing, which is refused ("found no subject"), the
-  selection kept.
+  free). Nothing found, or nothing left in both, is refused ("found no subject", "Nothing
+  would be left selected"), the selection kept.
 - **The model** is the one chosen in Preferences › AI models (*Select Subject's model*:
   BiRefNet, its lite version or its portrait one), run where *Run models on* says (the
   graphics card if it can, else the processor). It stays loaded once run (loading takes
-  seconds), until another is chosen, it is deleted, or the editor ends; run on the processor
-  though the card was asked for, the reason is said once.
+  seconds), until another model or device is chosen, it is deleted, or the editor ends (let
+  go of between runs only: a run holds it, and the interface only ever tries for it); run on
+  the processor though the card was asked for, the reason is said once.
 - **First use:** a model not downloaded is offered first, in a dialog that says what it is
   and what it is for, its size, what its license allows (a link to its text), where it will
   be kept and where it comes from; nothing is downloaded until the user agrees. The download
   runs on a thread of its own, shown in the status bar with how much has come and a way to
-  stop it (what came is kept, and the next goes on from it); once in place, Select Subject
-  runs on the image it was chosen for, if still open. A call is refused instead, saying how
-  to download it: a script never downloads 490 MB unasked.
+  stop it (what came is kept, and the next goes on from it). Once in place, Select Subject
+  runs on the image it was chosen for, if still open, as soon as that image is free (no edit
+  of it under way, no dialog open), with what is selected then. Asked for again while its
+  model downloads (from the preferences, say), it waits for that download rather than
+  offering it again. A call is refused instead, saying how to download it: a script never
+  downloads 490 MB unasked.
 - **Preferences › AI models** lists every model of the catalog: what it is for, its size,
-  its license, and whether it is downloaded (to delete) or not (to download); and where
+  its license, and whether it is downloaded (to delete), begun (how much came, to go on
+  with or delete) or not (to download); and where
   they are kept: `%LOCALAPPDATA%\Opal Studio\data\models` (`OPAL_STUDIO_MODELS` names
   another).
 - A saved selection holding such a step is format version 7.

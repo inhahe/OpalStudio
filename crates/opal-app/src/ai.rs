@@ -8,10 +8,11 @@ use opal_ai::catalog::{self, Model, Task};
 use opal_ai::fetch::FetchError;
 use opal_ai::runtime::{Device, Loaded};
 use opal_ai::store::Store;
+use opal_ai::subject::FindError;
 use opal_core::mask::{Combine, Mask};
 use opal_core::selection::{MaskOf, Step};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, Mutex, MutexGuard, mpsc};
 
 /// The longest side of the picture of an image a model is given: twice the side BiRefNet
 /// looks at, so that its own scaling has detail to work from, and no more.
@@ -21,8 +22,9 @@ const PICTURE_SIDE: u32 = 2 * opal_ai::subject::SIDE;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Then {
     Nothing,
-    /// Select Subject, on this image, combining as said.
-    SelectSubject(DocId, Combine),
+    /// Select Subject on this image, as the command does then (within what is selected, if
+    /// anything is: it may have changed meanwhile).
+    SelectSubject(DocId),
 }
 
 /// A model the user is asked to download (a dialog says what it is, how large, and what its
@@ -50,10 +52,13 @@ type Kept = Option<(&'static str, bool, Loaded)>;
 pub struct Ai {
     pub store: Store,
     /// The model last run, kept loaded (loading one takes seconds), shared with the work that
-    /// runs it.
+    /// runs it, which holds it while it runs: the interface thread only ever tries for it.
     loaded: Arc<Mutex<Kept>>,
     pub offer: Option<Offer>,
     pub download: Option<Download>,
+    /// A model downloaded and what it was downloaded for, done once the image is free for it
+    /// (not busy with an edit, no dialog open), or dropped if it has been closed.
+    pending: Option<(&'static Model, Then)>,
     /// Where a download comes from instead of the catalog's address, its size and its hash:
     /// for tests.
     #[cfg(test)]
@@ -68,14 +73,22 @@ impl Ai {
             loaded: Arc::default(),
             offer: None,
             download: None,
+            pending: None,
             #[cfg(test)]
             source: None,
         }
     }
 
-    /// Lets go of a loaded model (one deleted, or another chosen).
-    pub fn unload(&self) {
-        *self.loaded.lock().expect("not poisoned") = None;
+    /// Lets go of the model loaded, unless `keep` says to keep it (given which it is, and
+    /// whether on the graphics card if it can), or a run is using it (then it is looked at
+    /// again later).
+    fn unload_unless(&self, keep: impl FnOnce(&'static str, bool) -> bool) {
+        if let Some(mut kept) = try_holding(&self.loaded)
+            && let Some((id, gpu, _)) = &*kept
+            && !keep(id, *gpu)
+        {
+            *kept = None;
+        }
     }
 }
 
@@ -95,6 +108,66 @@ pub fn megabytes(bytes: u64) -> String {
     format!("{} MB", (bytes as f64 / 1e6).round())
 }
 
+/// The model loaded, held (as it was left, if a run that held it panicked: a model loaded
+/// is whole or not there).
+fn holding(loaded: &Mutex<Kept>) -> MutexGuard<'_, Kept> {
+    loaded.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// [`holding`], unless a run holds it now.
+fn try_holding(loaded: &Mutex<Kept>) -> Option<MutexGuard<'_, Kept>> {
+    match loaded.try_lock() {
+        Ok(kept) => Some(kept),
+        Err(std::sync::TryLockError::Poisoned(e)) => Some(e.into_inner()),
+        Err(std::sync::TryLockError::WouldBlock) => None,
+    }
+}
+
+/// What a model found, where it ran, and why not on the graphics card if it was asked for.
+type Ran = (opal_ai::subject::Found, Device, Option<String>);
+
+/// Runs `model` (at `path`, on the graphics card if `gpu`) on `picture`, loading it into
+/// `loaded` if another is there. A run on the graphics card that fails is tried again on the
+/// processor (a card short of memory, or reset), which is said, and the model kept loaded
+/// there; one that fails on the processor lets go of it, so that the next run loads it anew.
+fn run_model(
+    loaded: &Mutex<Kept>,
+    model: &'static Model,
+    path: &std::path::Path,
+    gpu: bool,
+    picture: &image::RgbImage,
+    stop: &(dyn Fn() -> bool + Sync),
+) -> Result<Ran, String> {
+    let mut kept = holding(loaded);
+    let load = |gpu: bool| {
+        opal_ai::runtime::load(path, gpu).map_err(|why| format!("{} could not be loaded: {why}", model.name))
+    };
+    if !matches!(&*kept, Some((id, g, _)) if *id == model.id && *g == gpu) {
+        *kept = None;
+        *kept = Some((model.id, gpu, load(gpu)?));
+    }
+    let (_, _, l) = kept.as_mut().expect("just loaded");
+    let failed = match opal_ai::subject::find(&mut l.session, picture, stop) {
+        Ok(found) => return Ok((found, l.device, l.no_gpu.take())),
+        Err(FindError::Stopped) => return Err(crate::edits::CANCELLED.to_owned()),
+        Err(FindError::Failed(why)) => why,
+    };
+    let on_gpu = l.device == Device::Gpu;
+    *kept = None;
+    if !on_gpu {
+        return Err(format!("{} failed: {failed}", model.name));
+    }
+    let mut l = load(false)?;
+    match opal_ai::subject::find(&mut l.session, picture, stop) {
+        Ok(found) => {
+            *kept = Some((model.id, gpu, l));
+            Ok((found, Device::Cpu, Some(failed)))
+        }
+        Err(FindError::Stopped) => Err(crate::edits::CANCELLED.to_owned()),
+        Err(FindError::Failed(why)) => Err(format!("{} failed: {why}", model.name)),
+    }
+}
+
 impl AppState {
     /// The model `task` runs: the one chosen in the preferences, else its default.
     pub fn model_for(&self, task: Task) -> &'static Model {
@@ -106,12 +179,18 @@ impl AppState {
 
     /// Select Subject on the active image: the subject its model finds selected, combined with
     /// what is selected as `combine` says (where it keeps only what is in both, found within
-    /// the selection's bounds alone). Offers the model first if it has not been downloaded.
+    /// the selection's bounds alone). Offers the model first if it has not been downloaded, or
+    /// runs once it is if it is being.
     pub(crate) fn select_subject(&mut self, combine: Combine) {
         let Some(d) = self.active() else { return };
         let (doc, model) = (d.id, self.model_for(Task::Subject));
+        if let Some(download) = self.ai.download.as_mut().filter(|d| std::ptr::eq(d.model, model)) {
+            download.then = Then::SelectSubject(doc);
+            return self
+                .notify(format!("{} is being downloaded: Select Subject runs once it is in place.", model.name));
+        }
         if !self.ai.store.has(model) {
-            self.ai.offer = Some(Offer { model, then: Then::SelectSubject(doc, combine) });
+            self.ai.offer = Some(Offer { model, then: Then::SelectSubject(doc) });
             return;
         }
         self.run_subject(doc, model, combine);
@@ -139,35 +218,23 @@ impl AppState {
             let stop = || progress.is_cancelled();
             let small = opal_core::composite::downscaled(&doc.layers, &rect, PICTURE_SIDE, &stop)
                 .ok_or_else(|| crate::edits::CANCELLED.to_owned())?;
-            let picture = over_white(&small);
-            let (found, device, no_gpu) = {
-                let mut kept = loaded.lock().expect("not poisoned");
-                if !matches!(&*kept, Some((id, g, _)) if *id == model.id && *g == gpu) {
-                    *kept = None;
-                    let l = opal_ai::runtime::load(&path, gpu)
-                        .map_err(|why| format!("{} could not be loaded: {why}", model.name))?;
-                    *kept = Some((model.id, gpu, l));
-                }
-                let (_, _, l) = kept.as_mut().expect("just loaded");
-                let found = opal_ai::subject::find(&mut l.session, &picture)
-                    .map_err(|why| format!("{} failed: {why}", model.name))?;
-                (found, l.device, l.no_gpu.take())
-            };
-            if stop() {
-                return Err(crate::edits::CANCELLED.to_owned());
-            }
+            let (found, device, no_gpu) = run_model(&loaded, model, &path, gpu, &over_white(&small), &stop)?;
             let (w, h) = (rect.width() as f64, rect.height() as f64);
             let level_at =
                 |x: i64, y: i64| found.at(((x - rect.x0) as f64 + 0.5) / w, ((y - rect.y0) as f64 + 0.5) / h);
             let mask = crate::memory::Admission::within(measure.now(), &stop, |b| {
                 Mask::of_levels_within(&rect, &level_at, b)
             })?;
+            if mask.is_none() {
+                return Err(format!("{} found no subject to select.", model.name));
+            }
             let made = opal_core::selection::with_maker(
                 doc.selection.as_deref(),
                 Step::Mask { mask: Arc::new(mask), combine, of: MaskOf::Subject },
             );
+            // What is selected stays, rather than taken away with no word.
             if made.is_empty() {
-                return Err(format!("{} found no subject to select.", model.name));
+                return Err("Nothing would be left selected.".to_owned());
             }
             doc.selection = Some(Arc::new(made));
             Ok((device, no_gpu))
@@ -234,28 +301,62 @@ impl AppState {
         }
     }
 
-    /// Looks at the download under way: once it has ended, says how (but stopped, which the
-    /// user asked for), and does what was to be done once the model is in place.
+    /// Looks after the models, each frame: the download under way, once it has ended (said,
+    /// but stopped, which the user asked for), and what it was for, once the image is free for
+    /// it; and lets go of a model loaded that the preferences no longer choose (the processor
+    /// chosen frees the graphics card).
     pub(crate) fn poll_download(&mut self) {
-        let Some(d) = &self.ai.download else { return };
-        let Ok(result) = d.ended.try_recv() else { return };
-        let Download { model, then, .. } = self.ai.download.take().expect("looked at");
-        match result {
-            Ok(()) => match then {
-                Then::SelectSubject(doc, combine) if self.doc(doc).is_some() => self.run_subject(doc, model, combine),
-                _ => self.notify(format!("{} is downloaded.", model.name)),
-            },
-            Err(FetchError::Stopped) => {}
-            Err(why) => self.message(MessageKind::Error, format!("Downloading {}", model.name), why.to_string()),
+        let (chosen, gpu) = (self.model_for(Task::Subject).id, self.prefs.choice("ai.device") == "gpu");
+        self.ai.unload_unless(|id, g| id == chosen && g == gpu);
+        if let Some(d) = &self.ai.download {
+            let ended = match d.ended.try_recv() {
+                Ok(result) => Some(result),
+                Err(mpsc::TryRecvError::Empty) => None,
+                // Its thread gone, saying nothing (it panicked).
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    Some(Err(FetchError::Network("the download stopped unexpectedly".into())))
+                }
+            };
+            if let Some(result) = ended {
+                let Download { model, then, .. } = self.ai.download.take().expect("looked at");
+                match result {
+                    Ok(()) if then == Then::Nothing => self.notify(format!("{} is downloaded.", model.name)),
+                    Ok(()) => self.ai.pending = Some((model, then)),
+                    Err(FetchError::Stopped) => {}
+                    Err(why) => {
+                        self.message(MessageKind::Error, format!("Downloading {}", model.name), why.to_string())
+                    }
+                }
+            }
         }
+        self.run_pending();
     }
 
-    /// Deletes `model` from the models folder (and lets go of it, if it is the one loaded).
+    /// What a model downloaded was for, once the image it was asked for on is free for it: not
+    /// busy with an edit, and no dialog open. Dropped if the image has been closed, or the model
+    /// deleted meanwhile.
+    fn run_pending(&mut self) {
+        let Some((model, Then::SelectSubject(doc))) = self.ai.pending else { return };
+        let Some(d) = self.doc(doc).filter(|_| self.ai.store.has(model)) else {
+            self.ai.pending = None;
+            return;
+        };
+        let (busy, selected) = (d.busy.is_some(), d.pixel_selection().is_some());
+        if busy || self.dialog_open() {
+            return;
+        }
+        self.ai.pending = None;
+        // As the command does, with what is selected now.
+        self.run_subject(doc, model, if selected { Combine::Intersect } else { Combine::Replace });
+    }
+
+    /// Deletes `model` from the models folder, and what a download of it left (and lets go of
+    /// it, if it is the one loaded).
     pub(crate) fn delete_model(&mut self, model: &'static Model) {
         if self.ai.download.as_ref().is_some_and(|d| std::ptr::eq(d.model, model)) {
             return self.message(MessageKind::Info, "AI models", "It is being downloaded: stop that first.");
         }
-        self.ai.unload();
+        self.ai.unload_unless(|id, _| id != model.id);
         match self.ai.store.delete(model) {
             Ok(freed) => self.notify(format!("{} deleted: {} freed.", model.name, megabytes(freed))),
             Err(why) => {
@@ -351,7 +452,7 @@ mod tests {
         st.select_subject(Combine::Replace);
         let offer = st.ai.offer.expect("offered");
         assert_eq!(offer.model.id, "birefnet-general");
-        assert!(matches!(offer.then, Then::SelectSubject(_, Combine::Replace)));
+        assert!(matches!(offer.then, Then::SelectSubject(_)));
         assert!(st.active().unwrap().pixel_selection().is_none(), "selected without the model");
         assert!(st.dialog_open(), "the offer is not a dialog");
         st.ai.offer = None;
@@ -364,12 +465,9 @@ mod tests {
         assert!(st.ai.offer.is_none() && st.ai.download.is_none(), "a call offered or downloaded it");
     }
 
-    #[test]
-    fn a_model_downloaded_is_kept_then_used_and_one_deleted_is_gone() {
+    /// Has `st` download its models from a server of the fixture on a local port.
+    fn serve(st: &mut AppState) {
         use std::io::{BufRead, Write};
-        let dir = tempfile::tempdir().unwrap();
-        let mut st = editor(dir.path(), false);
-        // A server of the model on a local port.
         let body = fixture();
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/model.onnx", listener.local_addr().unwrap());
@@ -391,16 +489,28 @@ mod tests {
             sha2::Sha256::digest(&body).iter().map(|b| format!("{b:02x}")).collect()
         };
         st.ai.source = Some((url, body.len() as u64, sha));
-        let (doc, model) = (st.active().unwrap().id, st.model_for(Task::Subject));
-        st.download_model(model, Then::SelectSubject(doc, Combine::Replace));
+    }
+
+    /// Looks after `st`'s download, as each frame does, until it has ended.
+    fn until_downloaded(st: &mut AppState) {
         for _ in 0..2000 {
             st.poll_download();
             if st.ai.download.is_none() {
-                break;
+                return;
             }
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
-        assert!(st.ai.download.is_none(), "the download never ended");
+        panic!("the download never ended");
+    }
+
+    #[test]
+    fn a_model_downloaded_is_kept_then_used_and_one_deleted_is_gone() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = editor(dir.path(), false);
+        serve(&mut st);
+        let (doc, model) = (st.active().unwrap().id, st.model_for(Task::Subject));
+        st.download_model(model, Then::SelectSubject(doc));
+        until_downloaded(&mut st);
         assert!(st.ai.store.has(model));
         // Then what it was downloaded for.
         st.finish_edits();
@@ -410,5 +520,67 @@ mod tests {
         assert!(!st.ai.store.has(model));
         st.select_subject(Combine::Replace);
         assert!(st.ai.offer.is_some());
+    }
+
+    #[test]
+    fn select_subject_asked_for_while_its_model_downloads_runs_once_the_image_is_free() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = editor(dir.path(), false);
+        serve(&mut st);
+        let (doc, model) = (st.active().unwrap().id, st.model_for(Task::Subject));
+        // Downloaded from the preferences, then asked for: not offered again.
+        st.download_model(model, Then::Nothing);
+        st.select_subject(Combine::Replace);
+        assert!(st.ai.offer.is_none(), "offered while being downloaded");
+        // Selected meanwhile: what is selected when it runs is what it keeps within.
+        let left = opal_core::mask::Shape::rectangle(&IRect::new(0, 0, 200, 300).to_f(), false);
+        let s = opal_core::selection::Selection::new(Step::Shape { shape: left, combine: Combine::Replace });
+        st.active_mut().unwrap().set_pixel_selection(Some(s), "Select");
+        // Downloaded while an edit of the image is under way: it waits for it.
+        let (go, wait) = mpsc::channel::<()>();
+        let work =
+            move |_: &mut opal_core::document::Document, _: &mut opal_core::document::IdGen, _: &opal_io::Progress| {
+                let _ = wait.recv();
+                Ok(())
+            };
+        st.edit_wait = std::time::Duration::ZERO;
+        st.edit_later(doc, "Wait", crate::memory::Allowance::now(), work, |_, _, ()| {});
+        assert!(st.active().unwrap().busy.is_some(), "the edit was done at once");
+        until_downloaded(&mut st);
+        st.poll_download();
+        assert_eq!(st.active().unwrap().history.undo_label(), Some("Select"), "it ran while the image was busy");
+        go.send(()).unwrap();
+        st.finish_edits();
+        st.poll_download();
+        st.finish_edits();
+        assert_eq!(st.active().unwrap().history.undo_label(), Some("Select subject"));
+        assert_eq!([level(&st, 150, 150), level(&st, 250, 150), level(&st, 20, 150)], [FULL, 0, 0]);
+        st.poll_download();
+        assert_eq!(st.active().unwrap().history.undo_label(), Some("Select subject"), "it ran twice");
+    }
+
+    #[test]
+    fn select_subject_finding_nothing_or_leaving_nothing_says_so_and_keeps_the_selection() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = editor(dir.path(), true);
+        let corner = |x: i64, y: i64| Step::Shape {
+            shape: opal_core::mask::Shape::rectangle(&IRect::new(x, y, x + 50, y + 50).to_f(), false),
+            combine: Combine::Add,
+        };
+        let said = |st: &mut AppState, selection: opal_core::selection::Selection| {
+            st.active_mut().unwrap().set_pixel_selection(Some(selection), "Select");
+            st.select_subject(Combine::Intersect);
+            st.finish_edits();
+            assert_eq!(st.active().unwrap().history.undo_label(), Some("Select"), "the selection changed");
+            st.messages.pop_front().expect("nothing said").body
+        };
+        // Within black alone: nothing found.
+        let black = opal_core::selection::with_maker(None, corner(0, 0));
+        let why = said(&mut st, black.clone());
+        assert!(why.contains("found no subject"), "{why}");
+        // Within two black corners, either side of the subject: found, and nothing in both.
+        let corners = opal_core::selection::with_maker(Some(&black), corner(350, 250));
+        let why = said(&mut st, corners);
+        assert!(why.contains("Nothing would be left selected"), "{why}");
     }
 }

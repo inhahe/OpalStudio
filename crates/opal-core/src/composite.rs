@@ -1045,7 +1045,8 @@ pub fn downscaled(
     let column = move |x: i64| ((x - rect.x0) * ow / w) as usize;
     let row = move |y: i64| ((y - rect.y0) * oh / h) as usize;
     let (ow, oh) = (ow as usize, oh as usize);
-    let mut sums = vec![[0f64; 4]; ow * oh];
+    // (Each pixel's sum is of a few tiles' parts at most, each summed in f32 already.)
+    let mut sums = vec![[0f32; 4]; ow * oh];
     let mut counts = vec![0u32; ow * oh];
     let tiles: Vec<TileCoord> = TileCoord::covering(rect, 0).collect();
     for tile_row in tiles.chunk_by(|a, b| a.y == b.y) {
@@ -1060,10 +1061,8 @@ pub fn downscaled(
                 || vec![[0f32; 4]; TILE_PIXELS],
                 |px, &c| {
                     let (tr, area) = (c.rect(0), c.rect(0).intersect(rect));
-                    match composite_tile(layers, c) {
-                        Some(t) => t.to_f32(px),
-                        None => px.fill([0.0; 4]),
-                    }
+                    px.fill([0.0; 4]);
+                    composite_into(layers, c, px, &object_tile);
                     let (c0, r0) = (column(area.x0), row(area.y0));
                     let cols = column(area.x1 - 1) - c0 + 1;
                     let mut part = vec![([0f32; 4], 0u32); cols * (row(area.y1 - 1) - r0 + 1)];
@@ -1086,13 +1085,13 @@ pub fn downscaled(
             for (k, (s, n)) in part.into_iter().enumerate() {
                 let i = (row + k / columns) * ow + column + k % columns;
                 for (t, v) in sums[i].iter_mut().zip(s) {
-                    *t += f64::from(v);
+                    *t += v;
                 }
                 counts[i] += n;
             }
         }
     }
-    let pixels = sums.iter().zip(&counts).map(|(s, &n)| s.map(|v| (v / f64::from(n.max(1))) as f32)).collect();
+    let pixels = sums.iter().zip(&counts).map(|(s, &n)| s.map(|v| v / n.max(1) as f32)).collect();
     Some(Downscaled { width: ow as u32, height: oh as u32, pixels })
 }
 

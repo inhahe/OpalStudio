@@ -3679,12 +3679,20 @@ fn a_feather_s_falloff_is_a_curve_drawn_in_its_dialog() {
 
 /// Select Subject without its model downloaded: a dialog says what the model is, how large,
 /// and what its license allows, and Cancel leaves all as it was. Preferences › AI models
-/// lists the models, to download or delete.
+/// lists the models, to download or delete, and what a download stopped left, to go on from
+/// or delete.
 #[test]
 fn select_subject_offers_its_model_and_the_preferences_list_the_models() {
     use egui_kittest::kittest::by;
     let _gpu = gpu_lock();
     let mut h = harness();
+    let dir = tempfile::tempdir().unwrap();
+    let st = h.state_mut().state_mut();
+    st.ai = crate::ai::Ai::new(dir.path().to_path_buf());
+    st.ai.store.make().unwrap();
+    let lite = opal_ai::catalog::model("birefnet-lite").unwrap();
+    let part = opal_ai::fetch::part_of(&st.ai.store.path(lite));
+    std::fs::write(&part, vec![0u8; 2_000_000]).unwrap();
     image_of(&mut h, 400, 300);
     h.state_mut().state_mut().queue.push(Cmd::SelectSubject);
     h.run();
@@ -3701,7 +3709,12 @@ fn select_subject_offers_its_model_and_the_preferences_list_the_models() {
     st.prefs_section = crate::prefs::SECTIONS.iter().position(|s| *s == "AI models").expect("the section");
     h.run();
     assert!(h.query(by().label("BiRefNet lite")).is_some(), "the models not listed");
+    assert!(h.query(by().label("Downloaded 2 MB of 115 MB")).is_some(), "what a download left not said");
+    assert!(h.query(by().label_contains("Go on")).is_some(), "it cannot be gone on with");
     render(&mut h, "ai-models");
+    h.get_by_label("Delete").click();
+    h.run();
+    assert!(!part.exists(), "what a download left was not deleted");
 }
 
 /// The toggle of the line saying what x and y measure, its stop for Tab, is read out as the

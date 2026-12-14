@@ -38,10 +38,33 @@ impl Found {
     }
 }
 
+/// Why a model found nothing.
+#[derive(Debug)]
+pub enum FindError {
+    /// It was asked to stop.
+    Stopped,
+    /// It failed, as it says.
+    Failed(String),
+}
+
+impl From<ort::Error> for FindError {
+    fn from(e: ort::Error) -> FindError {
+        FindError::Failed(e.to_string())
+    }
+}
+
 /// Runs BiRefNet (loaded as `session`) on `picture`, in sRGB, of any size: what it found.
-pub fn find(session: &mut Session, picture: &image::RgbImage) -> Result<Found, String> {
+/// `stop` is looked at as it runs (ONNX Runtime told to end the run once it says so).
+pub fn find(
+    session: &mut Session,
+    picture: &image::RgbImage,
+    stop: &(dyn Fn() -> bool + Sync),
+) -> Result<Found, FindError> {
     if picture.width() == 0 || picture.height() == 0 {
-        return Err("there is no picture to look at".into());
+        return Err(FindError::Failed("there is no picture to look at".into()));
+    }
+    if stop() {
+        return Err(FindError::Stopped);
     }
     let square = image::imageops::resize(picture, SIDE, SIDE, image::imageops::FilterType::Triangle);
     let n = (SIDE * SIDE) as usize;
@@ -52,14 +75,41 @@ pub fn find(session: &mut Session, picture: &image::RgbImage) -> Result<Found, S
         }
     }
     let shape = [1usize, 3, SIDE as usize, SIDE as usize];
-    let input = Tensor::from_array((shape, planes)).map_err(|e| e.to_string())?;
-    let outputs = session.run(ort::inputs![input]).map_err(|e| e.to_string())?;
-    // (BiRefNet's exports give one output: the finest of its maps.)
-    let (_, logits) = outputs[outputs.len() - 1].try_extract_tensor::<f32>().map_err(|e| e.to_string())?;
-    if logits.len() != n {
-        return Err(format!("the model gave {} values, not the {n} of a {SIDE} × {SIDE} square", logits.len()));
+    let input = Tensor::from_array((shape, planes))?;
+    let options = ort::session::RunOptions::new()?;
+    let ran = std::sync::atomic::AtomicBool::new(false);
+    // Asked to stop meanwhile, the run is told to end (a watch of its own, as `run` holds the
+    // thread till it ends).
+    let likely = std::thread::scope(|s| {
+        s.spawn(|| {
+            while !ran.load(std::sync::atomic::Ordering::Relaxed) {
+                if stop() {
+                    let _ = options.terminate();
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+        });
+        let found = (|| {
+            let outputs = session.run_with_options(ort::inputs![input], &options)?;
+            // (BiRefNet's exports give one output: the finest of its maps.)
+            let (_, logits) = outputs[outputs.len() - 1].try_extract_tensor::<f32>()?;
+            Ok::<_, ort::Error>(logits.iter().map(|&v| 1.0 / (1.0 + (-v).exp())).collect::<Vec<f32>>())
+        })();
+        ran.store(true, std::sync::atomic::Ordering::Relaxed);
+        found
+    });
+    let likely = match likely {
+        Err(_) if stop() => return Err(FindError::Stopped),
+        other => other?,
+    };
+    if likely.len() != n {
+        return Err(FindError::Failed(format!(
+            "the model gave {} values, not the {n} of a {SIDE} × {SIDE} square",
+            likely.len()
+        )));
     }
-    Ok(Found { likely: logits.iter().map(|&v| 1.0 / (1.0 + (-v).exp())).collect() })
+    Ok(Found { likely })
 }
 
 #[cfg(test)]
@@ -84,7 +134,7 @@ mod tests {
             if !gpu {
                 assert_eq!(loaded.device, crate::runtime::Device::Cpu);
             }
-            let found = find(&mut loaded.session, &picture).expect("it runs");
+            let found = find(&mut loaded.session, &picture, &|| false).expect("it runs");
             let at = |x: f64, y: f64| found.at(x / 400.0, y / 300.0);
             assert!(
                 at(200.0, 150.0) > 0.99 && at(20.0, 20.0) < 0.01,
@@ -96,6 +146,14 @@ mod tests {
             let edge = at(100.0, 150.0);
             assert!(edge > 0.2 && edge < 0.8, "{edge}");
         }
+    }
+
+    #[test]
+    fn a_run_asked_to_stop_stops() {
+        let picture = image::RgbImage::new(40, 30);
+        let mut loaded = crate::runtime::load(&fixture(), false).expect("the fixture loads");
+        assert!(matches!(find(&mut loaded.session, &picture, &|| true), Err(FindError::Stopped)));
+        assert!(find(&mut loaded.session, &picture, &|| false).is_ok(), "the session was spoilt");
     }
 
     #[test]

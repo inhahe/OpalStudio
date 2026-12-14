@@ -58,3 +58,15 @@ its socket file behind, for one running (a socket file would; the abstract names
 not leave one). Waits on a non-Windows build. **Fix:** build and test it there; consider a
 socket file in the user's runtime folder (mode 0600) instead, connected to (not merely
 found) to tell whether an editor is there.
+
+## The whole editor needs an x86-64-v3 processor, for Select Subject's runtime
+
+`crates/opal-ai/Cargo.toml`. ONNX Runtime is linked in from pyke's static builds, which are
+compiled for x86-64-v3 (AVX2 and FMA: Intel's processors since 2013, AMD's since Ryzen), so
+the program as a whole asks for such a processor, though only Select Subject uses the
+runtime; on an older one the editor does not start. **Fix, awaiting a decision:** `ort`'s
+`load-dynamic` with Microsoft's own `onnxruntime.dll` (DirectML build, 1.24.4 as of December
+2026), which chooses its processor code as it runs: loaded only when a model first runs, so
+that the editor starts anywhere and Select Subject alone says what it needs. The cost: the
+DLL (about 20 MB) shipped beside the exe or downloaded with the first model, and an older
+runtime than the 1.28 linked now.

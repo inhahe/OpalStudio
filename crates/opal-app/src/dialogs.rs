@@ -1100,12 +1100,24 @@ fn models_ui(ui: &mut egui::Ui, st: &mut AppState) {
                     asked = Some((m, false));
                 }
             }
-            None => {
-                ui.label(RichText::new(format!("{}, not downloaded", megabytes(m.bytes))).color(weak));
-                if ui.button(format!("{}  Download", icons::DOWNLOAD)).clicked() {
-                    asked = Some((m, true));
+            // A download stopped or cut off: what came, to go on from or take away.
+            None => match st.ai.store.begun(m) {
+                0 => {
+                    ui.label(RichText::new(format!("{}, not downloaded", megabytes(m.bytes))).color(weak));
+                    if ui.button(format!("{}  Download", icons::DOWNLOAD)).clicked() {
+                        asked = Some((m, true));
+                    }
                 }
-            }
+                begun => {
+                    ui.label(format!("Downloaded {} of {}", megabytes(begun), megabytes(m.bytes)));
+                    if ui.button(format!("{}  Go on", icons::DOWNLOAD)).clicked() {
+                        asked = Some((m, true));
+                    }
+                    if ui.button("Delete").on_hover_text("Take away what was downloaded.").clicked() {
+                        asked = Some((m, false));
+                    }
+                }
+            },
         });
         ui.separator();
     }

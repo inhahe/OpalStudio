@@ -59,6 +59,24 @@ pub fn fetch(
     progress: &mut dyn FnMut(u64, u64),
     stop: &AtomicBool,
 ) -> Result<(), FetchError> {
+    fetch_within(url, to, bytes, sha256, progress, stop, STALL)
+}
+
+/// How long a download waits for the server, to connect, to answer, or between pieces of the
+/// file, before it gives up (keeping what came): a connection gone quiet (a computer woken
+/// from sleep on another network) never ends of itself, nor would `stop` be looked at again.
+pub const STALL: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// [`fetch`], waiting no longer than `stall` for the server each time.
+fn fetch_within(
+    url: &str,
+    to: &Path,
+    bytes: u64,
+    sha256: &str,
+    progress: &mut dyn FnMut(u64, u64),
+    stop: &AtomicBool,
+    stall: std::time::Duration,
+) -> Result<(), FetchError> {
     let part = part_of(to);
     let mut hash = Sha256::new();
     // What a download before brought (unless more than the file is: not a part of it).
@@ -85,6 +103,9 @@ pub fn fetch(
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .tls_config(ureq::tls::TlsConfig::builder().provider(ureq::tls::TlsProvider::NativeTls).build())
             .user_agent(concat!("OpalStudio/", env!("CARGO_PKG_VERSION")))
+            .timeout_connect(Some(stall))
+            .timeout_recv_response(Some(stall))
+            .timeout_per_read(Some(stall))
             .build()
             .into();
         let mut request = agent.get(url);
@@ -253,6 +274,15 @@ mod tests {
         let long = fetch(&url, &to, bytes - 10, &sha(&body), &mut |_, _| {}, &go);
         assert!(matches!(long, Err(FetchError::NotTheFile(ref why)) if why.contains("longer")), "{long:?}");
         assert!(!part_of(&to).exists());
+        // Gone quiet: given up, what came kept.
+        let quiet = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/model.onnx", quiet.local_addr().unwrap());
+        let start = std::time::Instant::now();
+        let gave_up =
+            fetch_within(&url, &to, bytes, &sha(&body), &mut |_, _| {}, &go, std::time::Duration::from_millis(300));
+        assert!(matches!(gave_up, Err(FetchError::Network(_))), "{gave_up:?}");
+        assert!(start.elapsed() < std::time::Duration::from_secs(10), "waited {:?}", start.elapsed());
+        drop(quiet);
         // Cut off: what came kept, to go on from.
         let (url, _) = server(body.clone(), vec![Answer::CutAfter(700_000)]);
         let cut = fetch(&url, &to, bytes, &sha(&body), &mut |_, _| {}, &go);

@@ -1750,7 +1750,7 @@ pub fn availability(st: &AppState, cmd: Cmd) -> Result<(), String> {
             d.deselected.as_ref().map(|_| ()).ok_or_else(|| "Nothing has been deselected in this image.".to_owned())
         }
         SelectLayerPixels => active_layer(st).map(|_| ()),
-        SelectSubject => st.active().map(|_| ()).ok_or_else(|| "Open or create an image first.".to_owned()),
+        SelectSubject => needs_doc(),
         Paste | PasteInPlace => Ok(()),
         RunScript => match (&st.scripts_file, st.console.running()) {
             (None, _) => Err(st.scripts_unserved.clone().unwrap_or_else(|| crate::console::NOT_SERVING.to_owned())),
