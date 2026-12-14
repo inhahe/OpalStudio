@@ -1423,8 +1423,9 @@ fn box_params(h: &Harness<'static, OpalApp>) -> crate::transform::Params {
 
 /// Where, across the window, the numbers by the box end and the side panels begin (which
 /// take the right 22% of the window: from 1092 in a harness 1400 points wide, as all are
-/// that use this; in a narrower one they begin further left).
-const PANELS_LEFT: f64 = 1000.0;
+/// that use this; in a narrower one they begin further left). The numbers by the box may
+/// reach the view's right edge, just left of it.
+const PANELS_LEFT: f64 = 1092.0;
 
 /// What `b` finds among the numbers by the box (left of the side panels) if `by_the_box`,
 /// else in the side panels (where the tool settings show the same). `b` is not to have a
@@ -3483,6 +3484,15 @@ fn the_numbers_by_a_box_have_help_and_a_close_that_keeps_the_box() {
     h.state_mut().state_mut().box_numbers = true;
     h.run();
     assert!(h.query(by().label("Selection's box")).is_some(), "the numbers do not say whose they are");
+    // As wide as the fields, not as the room there is: the line saying what x and y measure
+    // on one line, and the panel not over the box.
+    let close = h.get(by().label(crate::box_fields::CLOSE_LABEL)).rect();
+    let line = h.get(on_side(by().label_contains(MEASURE_TITLE), true)).rect();
+    assert!(line.height() < 24.0, "the line by the box wrapped: {line:?}");
+    assert!(close.right() - line.left() < 360.0, "the panel is {} wide", close.right() - line.left());
+    let d = h.state().state().active().unwrap();
+    let box_right = d.view.screen_rect.min.x + d.view.to_screen(egui::vec2(160.0, 0.0)).x / h.ctx.pixels_per_point();
+    assert!(line.left() > box_right, "the panel, from {}, covers the box, to {box_right}", line.left());
     // The help, from the panel's own button and from the line's.
     let helps = || by().label(crate::box_fields::HELP_LABEL);
     assert_eq!(h.query_all(helps()).count(), 2);

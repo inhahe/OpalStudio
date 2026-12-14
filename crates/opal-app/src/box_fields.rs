@@ -349,8 +349,20 @@ pub fn fields(
     );
     let header = ui.horizontal(|ui| {
         section.show_toggle_button(ui, egui::collapsing_header::paint_default_icon);
+        // Wrapped in the room the help button leaves, if it does not fit: in the tool settings
+        // it would run past the pane's edge, taking the pane's scroll bar out of sight with it.
+        // Only then: wrapped at the width it takes, it could wrap by a rounding, and the panel
+        // by the box, as wide as what it holds, would narrow it again each frame.
+        let room = ui.available_width() - HELP_W - ui.spacing().item_spacing.x;
+        let font = egui::TextStyle::Body.resolve(ui.style());
+        let fits = ui.painter().layout_no_wrap(says.clone(), font, egui::Color32::WHITE).size().x <= room + 0.5;
+        let label = egui::Label::new(says).sense(egui::Sense::CLICK);
         // (Not a stop for Tab of its own: the toggle beside it is.)
-        let line = ui.add(egui::Label::new(says).sense(egui::Sense::CLICK)).on_hover_text(
+        let line = ui.scope(|ui| {
+            ui.set_max_width(room.max(80.0));
+            ui.add(if fits { label.extend() } else { label.wrap() })
+        });
+        let line = line.inner.on_hover_text(
             "What x and y measure. Click to choose another point of the box, or another point to measure from \
              (which moves nothing: x and y change to match).",
         );
@@ -359,19 +371,25 @@ pub fn fields(
         }
         help |= help_button(ui, "What x and y measure, and the rest of a box's numbers");
     });
+    let line_w = header.response.rect.width();
     let body = section.show_body_indented(&header.response, ui, |ui| {
         let weak = ui.visuals().weak_text_color();
-        ui.add(
-            egui::Label::new(
-                egui::RichText::new(
-                    "These choose what x and y measure, not where the box is: choosing them never moves it, and \
-                     x and y change to match. On the canvas, x and y run from the amber cross to the ring.",
+        // Wrapped as wide as the line it explains: at the width offered, it would make the
+        // panel by the box as wide as the room its first layout is offered (see `panel_by`).
+        ui.scope(|ui| {
+            ui.set_max_width((line_w - ui.spacing().indent).max(160.0));
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(
+                        "These choose what x and y measure, not where the box is: choosing them never moves it, \
+                         and x and y change to match. On the canvas, x and y run from the amber cross to the ring.",
+                    )
+                    .small()
+                    .color(weak),
                 )
-                .small()
-                .color(weak),
-            )
-            .wrap(),
-        );
+                .wrap(),
+            );
+        });
         egui::Grid::new(("box-measure-grid", how.salt)).num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
             ui.label(BOX_POINT).on_hover_text(
                 "The point of the box that x and y give the place of; a size or angle typed scales and turns the \
@@ -455,13 +473,17 @@ pub struct Done {
 /// A small button for the help on a box's numbers, saying `tip` on hover. Returns whether it
 /// was pressed.
 fn help_button(ui: &mut egui::Ui, tip: &str) -> bool {
-    let r = ui.add(egui::Button::new("?").small()).on_hover_text(tip);
+    // (Of a width known before it is laid out: the line before it wraps in what it leaves.)
+    let r = ui.add_sized(egui::vec2(HELP_W, 0.0), egui::Button::new("?").small()).on_hover_text(tip);
     r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, HELP_LABEL));
     r.clicked()
 }
 
 /// What the help buttons by a box's numbers are read out as.
 pub const HELP_LABEL: &str = "Help on a box's numbers";
+
+/// The width of a help button by a box's numbers.
+const HELP_W: f32 = 22.0;
 
 /// The corners (in the document) of the box `p` (its numbers, of its point `at`, from
 /// `counted`) as `typing` (a number of it, and what is typed for it) or `scale` (a scale typed,
@@ -1346,12 +1368,20 @@ pub fn panel_by(
     } else {
         (egui::pos2(view.right() - 4.0, view.top() + 4.0), egui::Align2::RIGHT_TOP)
     };
+    // The buttons atop the fields end over their right edge, as they were last laid out. Laid
+    // out right to left in all the room there is, the row (or a separator) would take the 600
+    // points an area's first layout offers, and the area keeps the size it took.
+    let wide_id = id.with("fields-wide");
+    let wide: f32 = ctx.data(|d| d.get_temp(wide_id)).unwrap_or(0.0);
     let mut asked = PanelAsked { close: false, help: false };
     egui::Area::new(id).order(egui::Order::Foreground).fixed_pos(pos).pivot(pivot).constrain_to(view).show(ctx, |ui| {
         egui::Frame::popup(ui.style()).show(ui, |ui| {
-            ui.horizontal(|ui| {
+            let left = ui.cursor().left();
+            let header = ui.horizontal(|ui| {
                 ui.label(egui::RichText::new(title).strong());
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let room = (left + wide - ui.cursor().left()).max(HEADER_BUTTONS_W);
+                let size = egui::vec2(room, ui.spacing().interact_size.y);
+                ui.allocate_ui_with_layout(size, egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let close = ui.add(egui::Button::new(crate::theme::icon(crate::icons::CLOSE, 14.0)).small());
                     let close = close.on_hover_text("Close the numbers. The box stays as it is.");
                     close.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, CLOSE_LABEL));
@@ -1359,12 +1389,22 @@ pub fn panel_by(
                     asked.help = help_button(ui, "What a box's numbers do, and how");
                 });
             });
-            ui.separator();
-            show(ui);
+            let (line, _) = ui.allocate_exact_size(egui::vec2(0.0, 6.0), egui::Sense::hover());
+            let fields = ui.scope(show).response.rect.width();
+            let across = left..=left + fields.max(header.response.rect.width());
+            ui.painter().hline(across, line.center().y, ui.visuals().widgets.noninteractive.bg_stroke);
+            if (fields - wide).abs() > 0.5 {
+                ctx.data_mut(|d| d.insert_temp(wide_id, fields));
+                ctx.request_repaint();
+            }
         });
     });
     asked
 }
+
+/// About the width of the help and close buttons atop the numbers by a box, kept for them
+/// before the fields under them have been laid out.
+const HEADER_BUTTONS_W: f32 = 52.0;
 
 /// What the button closing the numbers by a box is read out as.
 pub const CLOSE_LABEL: &str = "Close the numbers";
