@@ -465,7 +465,8 @@ impl OpalApp {
         {
             return d.give_up_drag();
         }
-        let cropping = crop_tool && d.crop.is_some();
+        // The crop box is shown while the tool is chosen, unless a transform box is open.
+        let cropping = crop_tool && d.transform.is_none();
         // An outline being drawn takes Enter (closing it), Esc (giving it up) and Backspace
         // (taking its last point back), before any command does.
         if d.outlining.is_some() {
@@ -563,13 +564,12 @@ impl OpalApp {
         });
         if cropping && d.transform.is_none() {
             if enter {
-                let b = d.crop.expect("cropping");
-                if b.canvas() != d.doc().canvas || b.angle != 0.0 || crop_delete {
+                let (b, _) = d.crop_box();
+                if !b.crops_nothing(&d.doc().canvas) || crop_delete {
                     let id = d.id;
                     refused = self.st.crop_with(id, b, crop_delete, sampling).err();
                 }
-            } else if escape {
-                d.crop = None;
+            } else if escape && d.crop.take().is_some() {
                 d.revision += 1;
             }
             if let Some(why) = refused {

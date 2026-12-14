@@ -303,8 +303,8 @@ pub static CROP_SETTINGS: &[Def] = &[
     Def {
         key: "crop.aspect",
         label: "Aspect ratio",
-        help: "Free lets the box take any shape (Shift while dragging keeps its current one); \
-               the others keep it in proportion.",
+        help: "Free lets the box take any shape (Shift while dragging keeps its current one, or \
+               draws a new one square); the others keep it in proportion.",
         section: "Crop",
         kind: Kind::Choice(&[
             ("free", "Free"),
@@ -385,8 +385,8 @@ static CROP: ToolInfo = ToolInfo {
     description: "Drag across the image to choose what to keep, or drag the box's edges; drag outside a \
                   corner to straighten. Enter crops.",
     help: "A box covers the canvas: drag across the image to draw the box to keep, or drag its corners \
-           or edges to resize it. Once it is smaller, drag inside it to move it, or outside it to draw \
-           a new one. Dragging just outside a corner turns it, to \
+           or edges to resize it. Once you have drawn or changed it, drag inside it to move it, or \
+           outside it to draw a new one. Dragging just outside a corner turns it, to \
            straighten a tilted photo: the image is turned to match when you crop. Enter, the \
            Crop button or a double-click inside the box crops; Esc puts the box back. Cropping \
            only moves the canvas, so nothing is lost unless Delete cropped pixels is set; a box \

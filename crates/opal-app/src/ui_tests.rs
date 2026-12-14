@@ -1796,8 +1796,9 @@ fn the_crop_tool_crops_to_its_box_on_enter() {
     h.run();
     {
         let d = h.state_mut().state_mut().active_mut().unwrap();
-        assert!(d.crop.is_some(), "the box appears with the tool");
-        d.crop = Some(crate::edit_box::EditBox { center: [50.0, 50.0], size: [60.0, 40.0], angle: 0.0 });
+        let whole = crate::edit_box::EditBox::of(&d.doc().canvas);
+        assert_eq!(d.crop_box(), (whole, true), "the box does not appear with the tool, as the canvas");
+        d.hold_crop(crate::edit_box::EditBox { center: [50.0, 50.0], size: [60.0, 40.0], angle: 0.0 });
     }
     h.run();
     render(&mut h, "crop-box");
@@ -1807,48 +1808,72 @@ fn the_crop_tool_crops_to_its_box_on_enter() {
     assert_eq!((c.x, c.y, c.width, c.height), (20, 30, 60, 40));
 }
 
-/// Drags on the active image's canvas from `from` to `to` (document pixels), with whatever
-/// tool is chosen.
-fn drag_on_canvas(h: &mut Harness<'static, OpalApp>, from: [f32; 2], to: [f32; 2]) {
-    let v = h.state().state().active().unwrap().view;
-    let ppp = h.ctx.pixels_per_point();
-    let at = |[x, y]: [f32; 2]| v.screen_rect.min + v.to_screen(egui::vec2(x, y)) / ppp;
-    h.hover_at(at(from));
-    h.run();
-    h.drag_at(at(from));
-    h.run();
-    for k in [0.25, 0.5, 0.75, 1.0] {
-        h.hover_at(at([from[0] + (to[0] - from[0]) * k, from[1] + (to[1] - from[1]) * k]));
-        h.run();
-    }
-    h.drop_at(at(to));
-    h.run();
-}
-
-/// As the Crop tool is first chosen, its box is the whole canvas: a drag across the image
-/// draws the box to crop to (as other editors' crop tools do), rather than moving the whole
-/// canvas's box; once there is a box of its own, a drag inside it moves it.
+/// As the Crop tool is first chosen, its box is the whole canvas, untouched: a drag across the
+/// image draws the box to crop to (as other editors' crop tools do; with Shift, square), and
+/// the pointer there says so; once there is a box of the user's own, a drag inside it moves
+/// it. A draw too small to be meant, and a double-click on the image, change nothing.
 #[test]
 fn a_drag_across_the_image_draws_the_crop_box_and_enter_crops_to_it() {
+    use egui::Modifiers;
+    use opal_core::geom::IRect;
     let _gpu = gpu_lock();
     let mut h = harness();
     image_of(&mut h, 400, 300);
     h.key_press(egui::Key::C);
     h.run();
-    drag_on_canvas(&mut h, [100.0, 80.0], [300.0, 220.0]);
-    let b = h.state().state().active().unwrap().crop.expect("a box");
-    assert_eq!(b.canvas().rect(), opal_core::geom::IRect::new(100, 80, 300, 220), "not the box dragged: {b:?}");
-    // Inside its own box, a drag moves it.
-    drag_on_canvas(&mut h, [200.0, 150.0], [210.0, 160.0]);
-    let b = h.state().state().active().unwrap().crop.expect("a box");
-    assert_eq!(b.canvas().rect(), opal_core::geom::IRect::new(110, 90, 310, 230), "not moved: {b:?}");
+    let none = Modifiers::NONE;
+    let held = |h: &Harness<'static, OpalApp>| h.state().state().active().unwrap().crop.map(|c| c.b.canvas().rect());
+    let canvas = |h: &Harness<'static, OpalApp>| h.state().state().active().unwrap().doc().canvas.rect();
+    let pointer_over = |h: &mut Harness<'static, OpalApp>, at: [f32; 2]| {
+        let v = h.state().state().active().unwrap().view;
+        h.hover_at(v.screen_rect.min + v.to_screen(egui::vec2(at[0], at[1])) / h.ctx.pixels_per_point());
+        h.run();
+        h.output().platform_output.cursor_icon
+    };
+    assert_eq!(pointer_over(&mut h, [200.0, 150.0]), egui::CursorIcon::Crosshair, "the pointer does not say it draws");
+    // A draw with no height (a slip, or a press held still) leaves the box untouched.
+    drag_image(&mut h, &[[100.0, 80.0], [105.0, 80.0], [110.0, 80.0]], none);
+    assert_eq!(held(&h), None, "a box drawn with no height was kept");
+    // A double-click where a drag draws crops nothing, though cropped pixels would be deleted.
+    let delete_cropped = |h: &mut Harness<'static, OpalApp>, on| {
+        let s = h.state_mut().state_mut().tool_settings.get_mut(&crate::tools::ToolId::Crop).unwrap();
+        s.set("crop.delete", crate::settings::Value::Bool(on));
+    };
+    delete_cropped(&mut h, true);
+    double_click_image(&mut h, [200.0, 150.0]);
+    h.state_mut().state_mut().finish_edits();
+    h.run();
+    assert_eq!(h.state().state().active().unwrap().history.undo_label(), None, "the double-click cropped");
+    delete_cropped(&mut h, false);
+    // With Shift, square; Esc lets it go.
+    drag_image(&mut h, &[[100.0, 80.0], [200.0, 130.0], [300.0, 150.0]], Modifiers::SHIFT);
+    let square = held(&h).expect("a box drawn");
+    assert_eq!(square.width(), square.height(), "not square: {square:?}");
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert_eq!(held(&h), None, "Esc did not put the box back");
+    drag_image(&mut h, &[[100.0, 80.0], [200.0, 150.0], [300.0, 220.0]], none);
+    assert_eq!(held(&h), Some(IRect::new(100, 80, 300, 220)), "not the box dragged");
+    // Inside the user's own box, a drag moves it.
+    assert_eq!(pointer_over(&mut h, [200.0, 150.0]), egui::CursorIcon::Move, "the pointer does not say it moves");
+    drag_image(&mut h, &[[200.0, 150.0], [205.0, 155.0], [210.0, 160.0]], none);
+    assert_eq!(held(&h), Some(IRect::new(110, 90, 310, 230)), "not moved");
     h.key_press(egui::Key::Enter);
     h.run();
     h.state_mut().state_mut().finish_edits();
     h.run();
-    let d = h.state().state().active().unwrap();
-    assert_eq!(d.doc().canvas.rect(), opal_core::geom::IRect::new(110, 90, 310, 230), "not cropped to the box");
-    assert_eq!(d.history.undo_label(), Some("Crop"));
+    assert_eq!(canvas(&h), IRect::new(110, 90, 310, 230), "not cropped to the box");
+    assert_eq!(h.state().state().active().unwrap().history.undo_label(), Some("Crop"));
+    // A box of the user's own, the canvas changed under it (the crop undone): let go, the box
+    // the canvas as it is now, untouched.
+    drag_image(&mut h, &[[150.0, 120.0], [200.0, 150.0], [250.0, 200.0]], none);
+    assert!(held(&h).is_some(), "no box drawn");
+    command(&mut h, Cmd::Undo);
+    h.state_mut().state_mut().finish_edits();
+    h.run();
+    assert_eq!(canvas(&h), IRect::new(0, 0, 400, 300), "the crop was not undone");
+    let (b, untouched) = h.state_mut().state_mut().active_mut().unwrap().crop_box();
+    assert!(untouched && b.canvas().rect() == canvas(&h), "the box left behind: {b:?}");
 }
 
 #[test]
@@ -1859,7 +1884,7 @@ fn space_keeps_the_crop_box_while_it_scrolls_the_view() {
     h.key_press(egui::Key::C);
     h.run();
     let b = crate::edit_box::EditBox { center: [60.0, 50.0], size: [50.0, 30.0], angle: 0.1 };
-    h.state_mut().state_mut().active_mut().unwrap().crop = Some(b);
+    h.state_mut().state_mut().active_mut().unwrap().hold_crop(b);
     h.event(egui::Event::Key {
         key: egui::Key::Space,
         physical_key: None,
@@ -1868,7 +1893,7 @@ fn space_keeps_the_crop_box_while_it_scrolls_the_view() {
         modifiers: egui::Modifiers::NONE,
     });
     h.run();
-    assert_eq!(h.state().state().active().unwrap().crop, Some(b), "the box was thrown away");
+    assert_eq!(h.state().state().active().unwrap().crop.map(|c| c.b), Some(b), "the box was thrown away");
 }
 
 #[test]
@@ -2092,10 +2117,13 @@ fn a_late_paste_waits_for_a_crop_box_changed_meanwhile() {
     h.run();
     // Changed meanwhile, it is the user's work: the paste waits until they are done.
     let st = h.state_mut().state_mut();
-    assert!(st.active().unwrap().crop.is_some(), "the crop tool is still chosen");
+    assert_eq!(st.tool(), crate::tools::ToolId::Crop, "the crop tool is no longer chosen");
     st.reading = Some(read(st));
-    st.active_mut().unwrap().crop =
-        Some(crate::edit_box::EditBox { center: [50.0, 50.0], size: [60.0, 40.0], angle: 0.0 });
+    st.active_mut().unwrap().hold_crop(crate::edit_box::EditBox {
+        center: [50.0, 50.0],
+        size: [60.0, 40.0],
+        angle: 0.0,
+    });
     h.run();
     assert!(h.state().state().active().unwrap().transform.is_none(), "the crop box was thrown away");
     h.key_press(egui::Key::V);
@@ -3367,9 +3395,9 @@ fn align_puts_the_selection_s_box_and_the_crop_box_on_the_point_they_count_from(
     // bottom-right corner, at the box's chosen point).
     h.state_mut().state_mut().set_tool(crate::tools::ToolId::Crop);
     h.run();
-    let crop = |h: &Harness<'static, OpalApp>| h.state().state().active().unwrap().crop;
+    let crop = |h: &Harness<'static, OpalApp>| h.state().state().active().unwrap().crop.map(|c| c.b);
     let small = crate::edit_box::EditBox { center: [50.0, 40.0], size: [100.0, 80.0], angle: 0.0 };
-    h.state_mut().state_mut().active_mut().unwrap().crop = Some(small);
+    h.state_mut().state_mut().active_mut().unwrap().hold_crop(small);
     h.run();
     h.query_all_by_label("Box point: Center").last().unwrap().click();
     h.run();
@@ -3663,6 +3691,28 @@ fn click_image(h: &mut Harness<'static, OpalApp>, at: [f32; 2], held: egui::Modi
     h.run();
 }
 
+/// Double-clicks on the active image at `at` (document pixels): a click a frame (a quarter of
+/// a second apart, within a double-click's time), so that the second is a frame's own, as
+/// when a hand double-clicks.
+fn double_click_image(h: &mut Harness<'static, OpalApp>, at: [f32; 2]) {
+    let v = h.state().state().active().unwrap().view;
+    let p = v.screen_rect.min + v.to_screen(egui::vec2(at[0], at[1])) / h.ctx.pixels_per_point();
+    h.hover_at(p);
+    h.run();
+    for _ in 0..2 {
+        for pressed in [true, false] {
+            h.input_mut().events.push(egui::Event::PointerButton {
+                pos: p,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            });
+        }
+        h.step();
+    }
+    h.run();
+}
+
 /// Drags on the active image along `path` (document pixels), with `held` down.
 fn drag_image(h: &mut Harness<'static, OpalApp>, path: &[[f32; 2]], held: egui::Modifiers) {
     let v = h.state().state().active().unwrap().view;
@@ -3815,24 +3865,7 @@ fn an_outline_drawn_point_by_point_survives_backspace_mid_pull_space_and_ctrl_cl
     click_image(&mut h, [150.0, 200.0], none);
     assert_eq!(points(&h), Some(3));
     // A double-click on the first point closes it, and its second click begins no other.
-    let v = h.state().state().active().unwrap().view;
-    let first = v.screen_rect.min + v.to_screen(egui::vec2(100.0, 100.0)) / h.ctx.pixels_per_point();
-    h.hover_at(first);
-    h.run();
-    // A click a frame (a quarter of a second apart, within a double-click's time), so that the
-    // second is a frame's own, as when a hand double-clicks.
-    for _ in 0..2 {
-        for pressed in [true, false] {
-            h.input_mut().events.push(egui::Event::PointerButton {
-                pos: first,
-                button: egui::PointerButton::Primary,
-                pressed,
-                modifiers: none,
-            });
-        }
-        h.step();
-    }
-    h.run();
+    double_click_image(&mut h, [100.0, 100.0]);
     assert!(h.state().state().active().unwrap().outlining.is_none(), "a double-click's second click began another");
     assert!(h.state().state().active().unwrap().pixel_selection().is_some(), "not closed and selected");
 }
@@ -3854,25 +3887,6 @@ fn the_outline_tool_edits_the_last_outline_point_by_point() {
         h.state().state().active().unwrap().history.undo_label().map(str::to_owned).unwrap_or_default()
     };
     let close = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).abs() < 0.6 && (a[1] - b[1]).abs() < 0.6;
-    // Two clicks a frame apart (within a double-click's time) at `at`, document pixels.
-    let double_click = |h: &mut Harness<'static, OpalApp>, at: [f32; 2]| {
-        let v = h.state().state().active().unwrap().view;
-        let p = v.screen_rect.min + v.to_screen(egui::vec2(at[0], at[1])) / h.ctx.pixels_per_point();
-        h.hover_at(p);
-        h.run();
-        for _ in 0..2 {
-            for pressed in [true, false] {
-                h.input_mut().events.push(egui::Event::PointerButton {
-                    pos: p,
-                    button: egui::PointerButton::Primary,
-                    pressed,
-                    modifiers: egui::Modifiers::NONE,
-                });
-            }
-            h.step();
-        }
-        h.run();
-    };
     // A square drawn point by point and closed: the outline edited.
     for p in [[100.0, 100.0], [200.0, 100.0], [200.0, 200.0], [100.0, 200.0]] {
         click_image(&mut h, p, none);
@@ -3892,7 +3906,7 @@ fn the_outline_tool_edits_the_last_outline_point_by_point() {
     click_image(&mut h, [210.0, 155.0], egui::Modifiers::ALT);
     assert_eq!((edited(&h).points().len(), label(&h)), (4, "Delete points".to_owned()));
     // A double-click on a point: picked by the first click, made smooth by the second.
-    double_click(&mut h, [100.0, 100.0]);
+    double_click_image(&mut h, [100.0, 100.0]);
     assert_eq!((edited(&h).join(0), label(&h)), (Join::Smooth, "Smooth points".to_owned()));
     // Its handle dragged: the other turns to stay in line with it.
     let out = edited(&h).handles(0)[1].expect("pulled out");
@@ -3935,7 +3949,7 @@ fn the_outline_tool_edits_the_last_outline_point_by_point() {
     for p in [[300.0, 200.0], [380.0, 200.0], [380.0, 280.0]] {
         click_image(&mut h, p, none);
     }
-    double_click(&mut h, [300.0, 200.0]);
+    double_click_image(&mut h, [300.0, 200.0]);
     let o = edited(&h);
     assert_eq!((o.points().len(), o.join(0), label(&h)), (3, Join::Sharp, "Outline selection".to_owned()));
     // Shift+drag from its side: another outline added, not the side bent.
@@ -4312,7 +4326,7 @@ fn esc_gives_up_any_drag_and_keys_wait_for_one_outliving_its_button() {
     h.state_mut().state_mut().set_tool(ToolId::Crop);
     h.run();
     let b = crate::edit_box::EditBox { center: [60.0, 50.0], size: [50.0, 30.0], angle: 0.0 };
-    h.state_mut().state_mut().active_mut().unwrap().crop = Some(b);
+    h.state_mut().state_mut().active_mut().unwrap().hold_crop(b);
     h.run();
     let at = begin(&mut h, [60.0, 50.0], [80.0, 50.0]);
     h.key_press(egui::Key::Escape);
@@ -4321,7 +4335,8 @@ fn esc_gives_up_any_drag_and_keys_wait_for_one_outliving_its_button() {
     h.run();
     let d = h.state().state().active().unwrap();
     assert!(d.drag.is_none());
-    assert_eq!(d.crop.map(|b| b.size), Some([200.0, 100.0]), "the box dragged kept, not the tool's fresh one");
+    // (The fresh one is the canvas, untouched: no box of the user's own.)
+    assert_eq!(d.crop, None, "the box dragged kept, not the tool's fresh one");
     // The symmetry's center dragged: Esc puts it back where it was.
     let st = h.state_mut().state_mut();
     st.set_tool(ToolId::Outline);

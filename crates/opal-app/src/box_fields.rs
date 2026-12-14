@@ -739,7 +739,7 @@ pub fn crop(ui: &mut egui::Ui, st: &mut AppState, id: DocId, salt: &str) {
     let at = point_at(reference);
     let Some(d) = st.doc_mut(id) else { return };
     let (c, ppi) = (d.doc().canvas, d.doc().resolution);
-    let b = *d.crop.get_or_insert_with(|| EditBox::of(&c));
+    let (b, _) = d.crop_box();
     let (origin, from) = counted(d);
     let doc = d.history.doc();
     let mut m = Measure { unit, reference, origin };
@@ -753,8 +753,7 @@ pub fn crop(ui: &mut egui::Ui, st: &mut AppState, id: DocId, salt: &str) {
         doc: id,
     };
     if fields(ui, &mut p, &mut m, doc, ppi, &how, &mut Vec::new()) {
-        d.crop = Some(EditBox::from_numbers(&p, from, at));
-        d.revision += 1;
+        d.hold_crop(EditBox::from_numbers(&p, from, at));
     }
     if m.origin != origin {
         d.origin = m.origin;

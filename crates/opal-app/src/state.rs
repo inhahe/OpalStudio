@@ -327,7 +327,7 @@ pub struct Target {
     /// The image; none, a new one.
     pub id: Option<DocId>,
     box_then: Option<u64>,
-    crop_then: Option<crate::edit_box::EditBox>,
+    crop_then: Option<crate::crop::HeldCrop>,
 }
 
 impl AppState {

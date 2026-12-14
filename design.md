@@ -1598,10 +1598,17 @@ the selection itself (see *Transform Selection*).
 ## Image size, crop and rotation
 
 - **Crop tool** (C): a box over the canvas with handles, starting as the whole canvas;
-  dragging outside it draws a new one, and so does dragging inside it while it would crop
-  nothing (the whole canvas, upright), as other editors' crop tools draw one across the
-  image (moving that box would only push the canvas off the image); inside a box of its
-  own, a drag moves it. Aspect ratio free, the original, or a preset (1:1,
+  dragging outside it draws a new one, and so does dragging inside it while it is untouched,
+  as other editors' crop tools draw one across the image (that drag is far likelier meant to
+  mark what to keep than to slide the whole canvas over what lies beyond it, which the
+  box's edges and numbers still do); inside a box of the user's own, a drag moves it. A new
+  box drawn shorter than a few points on a side is a click (or a press held still, which
+  egui counts as a drag), and leaves the box as it was. The box of the user's own
+  (`DocState::crop`, a `HeldCrop`) is kept with the canvas it was made on, and let go when
+  the canvas changes under it (Resize Image, Trim, an undo), as it would no longer mark what
+  it did; until there is one, the box is the canvas, whatever it is then
+  (`DocState::crop_box`). Shift, with the ratio free, keeps a box's proportions as it is
+  resized, and draws a new one square. Aspect ratio free, the original, or a preset (1:1,
   4:3, 3:2, 16:9, 5:4) or custom one, either way round; guides (rule of thirds, grid, or
   none); what is cropped away is darkened (adjustable). **Straighten:** dragging outside
   the box's corners rotates it; the content is turned to match when committed. Enter

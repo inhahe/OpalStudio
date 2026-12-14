@@ -294,8 +294,9 @@ pub struct DocState {
     /// what Transform Again does again (see [`transform_again_map`](Self::transform_again_map)).
     /// Not part of its history, as in Photoshop: an undo leaves it.
     pub last_transform: Option<LastTransform>,
-    /// The Crop tool's box, while the tool is in use.
-    pub crop: Option<crate::edit_box::EditBox>,
+    /// The Crop tool's box, while the tool is in use, once the user has made one of their own
+    /// (until then, the box is the whole canvas: see `crop_box`).
+    pub crop: Option<crate::crop::HeldCrop>,
     /// The drag under way on its canvas, if one is (one at most), given up as one
     /// ([`give_up_drag`](Self::give_up_drag)).
     pub drag: Option<Drag>,

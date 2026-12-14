@@ -38,6 +38,49 @@ impl EditBox {
             height: h as u32,
         }
     }
+
+    /// Whether cropping to the box would leave canvas `c` as it is (unless cropped pixels are
+    /// deleted): it makes that canvas, upright (a turn too small for cropping to apply counts
+    /// as none).
+    pub fn crops_nothing(&self, c: &Canvas) -> bool {
+        self.canvas() == *c && self.angle.abs() <= 1e-9
+    }
+}
+
+/// A crop box of the user's own (drawn, dragged, typed or aligned), and the canvas it was
+/// made on, which it holds for. Until there is one, and once the canvas has changed under it,
+/// the box is the whole canvas, untouched (see [`DocState::crop_box`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HeldCrop {
+    pub b: EditBox,
+    pub on: Canvas,
+}
+
+impl DocState {
+    /// The crop box shown, and whether it is untouched: the user's own while the canvas is
+    /// still the one it was made on, else the whole canvas. One made on another canvas
+    /// (before Resize Image, Trim or an undo changed it) is let go: it no longer marks what
+    /// it did.
+    pub fn crop_box(&mut self) -> (EditBox, bool) {
+        let c = self.doc().canvas;
+        if self.crop.is_some_and(|h| h.on != c) {
+            self.crop = None;
+            self.revision += 1;
+        }
+        match self.crop {
+            Some(h) => (h.b, false),
+            None => (EditBox::of(&c), true),
+        }
+    }
+
+    /// Makes `b` the user's own crop box, on the canvas as it is.
+    pub fn hold_crop(&mut self, b: EditBox) {
+        let held = Some(HeldCrop { b, on: self.doc().canvas });
+        if self.crop != held {
+            self.crop = held;
+            self.revision += 1;
+        }
+    }
 }
 
 /// The width ÷ height the Crop tool's settings ask for, if any (`original` is the canvas's).
@@ -196,15 +239,19 @@ fn clip(poly: Vec<Pos2>, a: Pos2, b: Pos2, toward: Pos2, same: bool) -> Vec<Pos2
     out
 }
 
-/// What a drag from `p` (on screen) does to the crop box `b` (`screen` on screen) on canvas
-/// `c`: what the box's part there does, except inside a box that would crop nothing (the
-/// whole canvas, upright, as it starts), where it draws a new box, as a drag across the image
-/// does in other editors' crop tools. Moving that box would only push the canvas off the image.
-fn part_at(screen: &OnScreen, p: Pos2, b: &EditBox, c: &Canvas) -> Part {
+/// What a drag from `p` (on screen) does to the crop box (`screen` on screen): what the box's
+/// part there does, except inside the box while it is `untouched` (the whole canvas, as it
+/// starts), where it draws a new box, as a drag across the image does in other editors' crop
+/// tools: that drag is far likelier meant to mark what to keep than to slide the whole
+/// canvas over what lies beyond it (which the box's edges and numbers still do).
+fn part_at(screen: &OnScreen, p: Pos2, untouched: bool) -> Part {
     let part = screen.part_at(p);
-    let crops_nothing = b.canvas() == *c && b.angle.abs() <= 1e-9;
-    if part == Part::Move && crops_nothing { Part::New } else { part }
+    if part == Part::Move && untouched { Part::New } else { part }
 }
+
+/// The shortest side (points on screen) a new crop box may be drawn with: anything shorter is
+/// a click, or a press held still, which egui counts as a drag but draws nothing.
+const DRAWN: f32 = 3.0;
 
 /// The Crop tool on document `id`'s canvas: the box, its handles, the shade outside it, the
 /// guides, and the Crop and Reset buttons. The box takes drags when `interactive` (not
@@ -226,7 +273,7 @@ pub fn canvas_crop(
     let reference = crate::box_fields::reference(st);
     let Some(d) = st.doc_mut(id) else { return };
     let c = d.doc().canvas;
-    let b = *d.crop.get_or_insert_with(|| EditBox::of(&c));
+    let (b, untouched) = d.crop_box();
     let view = d.view;
     let to_screen = |p: [f64; 2]| rect.min + view.to_screen(Vec2::new(p[0] as f32, p[1] as f32)) / ppp;
     let to_doc = |p: Pos2| {
@@ -240,7 +287,7 @@ pub fn canvas_crop(
         && response.drag_started_by(egui::PointerButton::Primary)
         && let Some(origin) = ctx.input(|i| i.pointer.press_origin())
     {
-        let part = part_at(&screen, origin, &b, &c);
+        let part = part_at(&screen, origin, untouched);
         d.drag = Some(Drag::Crop(BoxDrag { part, from: to_doc(origin), start: b }));
     }
     if let Some(&Drag::Crop(drag)) = d.drag.as_ref()
@@ -248,27 +295,39 @@ pub fn canvas_crop(
         && response.dragged_by(egui::PointerButton::Primary)
         && let Some(p) = response.interact_pointer_pos()
     {
+        // Shift, with no ratio chosen: a new box square, a box resized as it was.
         let keep = if ctx.input(|i| i.modifiers.shift) && aspect.is_none() {
-            Some(drag.start.size[0] / drag.start.size[1])
+            Some(if drag.part == Part::New { 1.0 } else { drag.start.size[0] / drag.start.size[1] })
         } else {
             aspect
         };
         let moved = EditBox::dragged(&drag, to_doc(p), keep);
-        if d.crop != Some(moved) {
-            d.crop = Some(moved);
-            d.revision += 1;
+        let [a, x, _, y] = moved.corners().map(to_screen);
+        if drag.part == Part::New && (a.distance(x) < DRAWN || a.distance(y) < DRAWN) {
+            // Too small to be meant: the box it was drawn from stays (the whole canvas's, the
+            // box as untouched).
+            if drag.start == EditBox::of(&c) {
+                if d.crop.take().is_some() {
+                    d.revision += 1;
+                }
+            } else {
+                d.hold_crop(drag.start);
+            }
+        } else {
+            d.hold_crop(moved);
         }
     }
     if response.drag_stopped() && matches!(d.drag, Some(Drag::Crop(_))) {
         d.drag = None;
     }
-    // A double-click inside the box crops (outside it, it does nothing).
+    let (b, untouched) = d.crop_box();
+    // A double-click inside the box crops (outside it, it does nothing; inside the box
+    // untouched, where a drag draws, neither).
     let apply = interactive
         && response.double_clicked()
-        && response.interact_pointer_pos().is_some_and(|p| screen.part_at(p) == Part::Move);
+        && response.interact_pointer_pos().is_some_and(|p| part_at(&screen, p, untouched) == Part::Move);
 
     // ---- Drawing ----------------------------------------------------------------------
-    let b = d.crop.expect("set above");
     let corners = b.corners().map(to_screen);
     let screen = OnScreen { corners };
     let painter = ui.painter().with_clip_rect(rect);
@@ -313,7 +372,7 @@ pub fn canvas_crop(
     {
         let part = match &d.drag {
             Some(Drag::Crop(g)) => g.part,
-            _ => part_at(&screen, p, &b, &c),
+            _ => part_at(&screen, p, untouched),
         };
         ctx.set_cursor_icon(crate::edit_box::cursor(part));
     }
@@ -356,19 +415,17 @@ pub fn canvas_crop(
     let mut refused = None;
     if apply || choice == Some(true) {
         let delete = settings.bool("crop.delete");
-        let b = d.crop.expect("set above");
-        if b.canvas() != c || b.angle.abs() > 1e-9 || delete {
+        if !b.crops_nothing(&c) || delete {
             refused = st.crop_with(id, b, delete, sampling).err();
         }
-    } else if choice == Some(false) {
-        d.crop = None;
+    } else if choice == Some(false) && d.crop.take().is_some() {
         d.revision += 1;
     }
     if let Some(why) = refused {
         st.message(crate::state::MessageKind::Info, "Crop", why);
     }
     st.box_numbers = numbers;
-    if numbers && st.doc(id).is_some_and(|d| d.crop.is_some()) {
+    if numbers {
         let panel = egui::Id::unique(("crop-numbers", id.0));
         // Beside the box and its toolbar, covering neither.
         let around = [corners.as_slice(), &[bar.response.rect.min, bar.response.rect.max]].concat();
