@@ -1147,6 +1147,12 @@ impl OpalApp {
             StatusPart::Download => {
                 let Some(d) = &self.st.ai.download else { return };
                 let (name, of) = (d.model.name, d.model.bytes);
+                // (Asked to stop, it ends once the piece of the file it waits for comes.)
+                if d.stopping() {
+                    capped(ui, RichText::new(format!("Stopping the download of {name}…")).color(weak));
+                    ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+                    return;
+                }
                 let done = d.done.load(std::sync::atomic::Ordering::Relaxed);
                 let tip = "Stop the download; what came is kept, and the next download goes on from it.";
                 if ui.small_button("Stop").on_hover_text(tip).clicked() {
@@ -1380,7 +1386,6 @@ impl eframe::App for OpalApp {
         self.handle_keys(&ctx);
         self.handle_dropped_files(&ctx);
         self.poll_gpu();
-        self.st.poll_download();
 
         // The screen mode: full screen, or not; the image alone, or with the rest. A window
         // seen full screen, then not, left it another way (the system's key): as usual again.

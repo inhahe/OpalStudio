@@ -839,11 +839,12 @@ const QUERIES: &[(&str, &str, &[Param])] = &[
          and how each combines), inversions, grow steps (by, corners), feather steps (width, side, \
          falloff), smooth steps (radius) and border steps (width, side), as grow_selection, \
          feather_selection, smooth_selection and border_selection take them, and masks (a \"mask\" step is, as \
-         its of says, a layer's pixels, from select_layer_pixels; what the steps before it came to, carried \
-         pixel by pixel by Rotate, Flip or Resize Image, which could not carry them exactly; or a saved \
-         selection, combined by load_selection; it gives no numbers, only how it combines), and outlines (their \
-         start and segments, lines and curves, from select_outline or the outline tool). \
-         select_all, deselect, reselect, invert_selection and select_layer_pixels answer with it too.",
+         its of says, a layer's pixels, from select_layer_pixels; the subject a model found, from \
+         select_subject; what the steps before it came to, carried pixel by pixel by Rotate, Flip or Resize \
+         Image, which could not carry them exactly; or a saved selection, combined by load_selection; it gives \
+         no numbers, only how it combines), and outlines (their start and segments, lines and curves, from \
+         select_outline or the outline tool). select_all, deselect, reselect, invert_selection, \
+         select_layer_pixels and select_subject answer with it too.",
         &[DOCUMENT],
     ),
     (
@@ -981,6 +982,16 @@ const QUERIES: &[(&str, &str, &[Param])] = &[
         "preferences",
         "Every preference: for each, its key, label, section, help, value and default, and what it takes \
          (its range or choices). set_preference changes them.",
+        &[],
+    ),
+    (
+        "models",
+        "The AI models the editor may download and run (none comes with it): each one's id (model), name, \
+         task (what it is for, as \"Select Subject\"), about (what it is good at), bytes (its size), license \
+         (name, allows: what it lets you do, in a few words, and url: where its text is), source (where it \
+         comes from), downloaded (whether it is there to run), begun (bytes a download stopped or cut off \
+         left, which the next goes on from), downloading (bytes come so far of a download under way, else \
+         null) and chosen (whether its task runs it: Preferences › AI models).",
         &[],
     ),
     ("methods", "Every method of the API, with its parameters: what this list is generated from.", &[]),
@@ -1493,7 +1504,34 @@ const CHANGES: &[(&str, &str, &[Param])] = &[
             },
         ],
     ),
+    (
+        "download_model",
+        "Downloads an AI model (see the models query: its size, and what its license allows, which \
+         downloading it agrees to), answering once it is in place (as the models query tells it), or why it \
+         is not; at once if it is there already. A download stopped or cut off before goes on from what \
+         came. One model downloads at a time: asked for another while one does, it is refused; for the same, \
+         it is answered when that one ends. Nothing downloads a model unless asked: select_subject refuses \
+         without its model.",
+        &[MODEL],
+    ),
+    (
+        "delete_model",
+        "Deletes an AI model from this computer, and what a download of it left: answers with the models \
+         query's account of it. Refused while it downloads.",
+        &[MODEL],
+    ),
 ];
+
+/// The AI model a call names.
+const MODEL: Param = Param {
+    name: "model",
+    kind: Kind::Choice(MODEL_IDS),
+    help: "The model, by its id (the models query lists them).",
+    otherwise: Otherwise::Now("the one Select Subject runs"),
+};
+
+/// The models' ids, as the catalog names them (`opal_ai::catalog::MODELS`).
+const MODEL_IDS: &[&str] = &["birefnet-general", "birefnet-lite", "birefnet-portrait"];
 
 const REGION_X: Param = Param {
     name: "x",
@@ -2455,6 +2493,8 @@ impl AppState {
             None if method.name == "set_preference" => Reply::Now(self.set_preference(&args, ctx)),
             None if method.name == "set_metadata" => Reply::Now(self.set_metadata_by_args(&args)),
             None if method.name == "set_file_metadata" => Reply::Now(set_file_metadata_by_args(&args)),
+            None if method.name == "download_model" => self.download_by_args(&args),
+            None if method.name == "delete_model" => Reply::Now(self.delete_model_by_args(&args)),
             None => Reply::Now(self.answer(&method.name, &args)),
         };
         let view = self.calling.take().expect("set above").view;
@@ -2576,6 +2616,9 @@ impl AppState {
     /// Answers query `name`.
     fn answer(&mut self, name: &str, args: &Args) -> Result<Value, String> {
         match name {
+            "models" => {
+                Ok(json!(opal_ai::catalog::MODELS.iter().map(|m| crate::ai::model_json(self, m)).collect::<Vec<_>>()))
+            }
             "documents" => Ok(json!(
                 self.docs
                     .iter()
@@ -3006,15 +3049,17 @@ impl AppState {
                 self.select_layer_pixels(layer, combine);
                 self.reply_when_done(|st, id| selection_json(st.doc(id).expect("open")))
             }
-            // A model is downloaded only when the user agrees to it, not by a call.
+            // A model is downloaded only when it is asked for, by the user or a call of its own.
             Cmd::SelectSubject => {
                 let model = self.model_for(opal_ai::catalog::Task::Subject);
                 if !self.ai.store.has(model) {
                     return now(Err(format!(
-                        "{} ({}), Select Subject's model, is not downloaded: choose Select Subject, or Preferences \
-                         › AI models, to download it.",
+                        "{} ({}), Select Subject's model, is not downloaded: download_model downloads it (its \
+                         license, {}, allows {}), as do Select Subject and Preferences › AI models in the window.",
                         model.name,
-                        crate::ai::megabytes(model.bytes)
+                        crate::ai::megabytes(model.bytes),
+                        model.license.name,
+                        model.license.allows,
                     )));
                 }
                 let combine = args.text("combine").and_then(opal_core::mask::Combine::named).unwrap_or_default();
@@ -3255,6 +3300,37 @@ impl AppState {
         d.select_with(step, crate::select_tool::label(crate::select_tool::Draws::Shape(kind)))
             .map_err(|why| format!("{name}: {why}"))?;
         Ok(selection_json(d))
+    }
+
+    /// The model a call names (`model`), or Select Subject's.
+    fn model_by_args(&self, args: &Args) -> &'static opal_ai::catalog::Model {
+        args.text("model")
+            .and_then(opal_ai::catalog::model)
+            .unwrap_or_else(|| self.model_for(opal_ai::catalog::Task::Subject))
+    }
+
+    /// `download_model`: answered once the model is in place (see `ai::Then::Answer`), or
+    /// at once if it is there, or refused.
+    fn download_by_args(&mut self, args: &Args) -> Reply {
+        let model = self.model_by_args(args);
+        if self.ai.store.has(model) {
+            return Reply::Now(Ok(crate::ai::model_json(self, model)));
+        }
+        let n = self.later_answer();
+        self.download_model(model, Some(crate::ai::Then::Answer(n)));
+        // Refused (said as the call's refusal), or under way.
+        if self.ai.download.as_ref().is_some_and(|d| std::ptr::eq(d.model, model) && !d.stopping()) {
+            Reply::Later(n)
+        } else {
+            Reply::Now(Ok(json!({})))
+        }
+    }
+
+    /// `delete_model`.
+    fn delete_model_by_args(&mut self, args: &Args) -> Result<Value, String> {
+        let model = self.model_by_args(args);
+        self.delete_model(model);
+        Ok(crate::ai::model_json(self, model))
     }
 
     /// Deletes the saved selection `args` name (`delete_saved_selection`): the selections saved

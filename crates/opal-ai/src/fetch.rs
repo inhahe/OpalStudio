@@ -113,8 +113,28 @@ fn fetch_within(
             request = request.header("Range", &format!("bytes={have}-"));
         }
         let response = request.call().map_err(|e| FetchError::Network(e.to_string()))?;
-        // Asked for the rest and given the whole: begun again.
-        if have > 0 && response.status() != 206 {
+        // What it gives is the rest asked for, or the whole (from the start again), as it says,
+        // or not used: a page a proxy answers with in its place must not take the place of
+        // what came before.
+        let header = |name: &str| response.headers().get(name).and_then(|v| v.to_str().ok()).map(str::to_owned);
+        let length = header("content-length").and_then(|v| v.trim().parse::<u64>().ok());
+        let from = match response.status().as_u16() {
+            206 if have > 0 => match header("content-range").as_deref().and_then(content_range) {
+                Some((start, total)) if start == have && total.is_none_or(|t| t == bytes) => have,
+                _ => return Err(FetchError::Network("the server gave another part of the file than asked".into())),
+            },
+            200 => 0,
+            status => return Err(FetchError::Network(format!("the server answered {status}"))),
+        };
+        if length.is_some_and(|l| l != bytes - from) || (from == 0 && have > 0 && length.is_none()) {
+            let said = length.map_or("no length".to_owned(), |l| format!("{l} bytes"));
+            return Err(FetchError::Network(format!(
+                "the server answered with {said}, not the {} of the file",
+                bytes - from
+            )));
+        }
+        // Given the whole: begun again.
+        if from == 0 && have > 0 {
             have = 0;
             hash = Sha256::new();
         }
@@ -159,6 +179,18 @@ fn fetch_within(
     Ok(())
 }
 
+/// What a `Content-Range` header (`bytes 100-199/1000`) says: the first byte given, and the
+/// whole's length if it is said (`*` if not).
+fn content_range(v: &str) -> Option<(u64, Option<u64>)> {
+    let (range, total) = v.trim().strip_prefix("bytes ")?.split_once('/')?;
+    let start = range.split_once('-')?.0.trim().parse().ok()?;
+    let total = match total.trim() {
+        "*" => None,
+        t => Some(t.parse().ok()?),
+    };
+    Some((start, total))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -175,6 +207,12 @@ mod tests {
         Whole,
         /// The whole's first `n` bytes, then the connection closed.
         CutAfter(usize),
+        /// The whole, its length not said (the connection closed after it).
+        Unsized,
+        /// A page of its own (a proxy's error page, say), whatever is asked.
+        Page,
+        /// The file from its start, as long as the rest asked for, said to be that part of it.
+        FromStart,
     }
 
     /// Serves `body` on a local port, answering each request as the next of `answers` says
@@ -201,13 +239,22 @@ mod tests {
                 asked.lock().unwrap().push(range.clone());
                 let from = range.as_deref().and_then(|r| r.parse::<usize>().ok());
                 let answer = answers.get(i).or(answers.last()).copied().unwrap_or(Answer::Whole);
-                let (status, part): (&str, &[u8]) = match (answer, from) {
-                    (Answer::Ranges, Some(f)) => ("206 Partial Content", &body[f..]),
-                    (Answer::CutAfter(n), _) => ("200 OK", &body[..n]),
-                    _ => ("200 OK", &body[..]),
+                let n = body.len();
+                let (status, part, range): (&str, &[u8], _) = match (answer, from) {
+                    (Answer::Ranges, Some(f)) => ("206 Partial Content", &body[f..], Some(f)),
+                    (Answer::FromStart, f) => ("206 Partial Content", &body[..n - f.unwrap_or(0)], Some(0)),
+                    (Answer::CutAfter(c), _) => ("200 OK", &body[..c], None),
+                    (Answer::Page, _) => ("200 OK", &b"<html>Not now</html>"[..], None),
+                    _ => ("200 OK", &body[..], None),
                 };
-                let length = if matches!(answer, Answer::CutAfter(_)) { body.len() } else { part.len() };
-                let head = format!("HTTP/1.1 {status}\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n");
+                let length = match answer {
+                    Answer::CutAfter(_) => format!("Content-Length: {n}\r\n"),
+                    Answer::Unsized => String::new(),
+                    _ => format!("Content-Length: {}\r\n", part.len()),
+                };
+                let range =
+                    range.map_or(String::new(), |f| format!("Content-Range: bytes {f}-{}/{n}\r\n", f + part.len() - 1));
+                let head = format!("HTTP/1.1 {status}\r\n{length}{range}Connection: close\r\n\r\n");
                 let _ = stream.write_all(head.as_bytes());
                 let _ = stream.write_all(part);
             }
@@ -270,7 +317,8 @@ mod tests {
         let wrong = fetch(&url, &to, bytes, &sha(b"other"), &mut |_, _| {}, &go);
         assert!(matches!(wrong, Err(FetchError::NotTheFile(ref why)) if why.contains("SHA-256")), "{wrong:?}");
         assert!(!to.exists() && !part_of(&to).exists());
-        // Longer than it should be: thrown away.
+        // Longer than it should be (the server not saying how long): thrown away.
+        let (url, _) = server(body.clone(), vec![Answer::Unsized]);
         let long = fetch(&url, &to, bytes - 10, &sha(&body), &mut |_, _| {}, &go);
         assert!(matches!(long, Err(FetchError::NotTheFile(ref why)) if why.contains("longer")), "{long:?}");
         assert!(!part_of(&to).exists());
@@ -289,5 +337,24 @@ mod tests {
         assert!(matches!(cut, Err(FetchError::Network(_))), "{cut:?}");
         assert_eq!(std::fs::metadata(part_of(&to)).unwrap().len(), 700_000);
         assert!(!to.exists());
+        // Answered with a page, or another part than the rest: what came before kept as it was.
+        for answer in [Answer::Page, Answer::FromStart] {
+            let (url, _) = server(body.clone(), vec![answer]);
+            let refused = fetch(&url, &to, bytes, &sha(&body), &mut |_, _| {}, &go);
+            assert!(matches!(refused, Err(FetchError::Network(_))), "{refused:?}");
+            assert_eq!(std::fs::read(part_of(&to)).unwrap(), &body[..700_000]);
+        }
+        // And gone on from.
+        let (url, _) = server(body.clone(), vec![Answer::Ranges]);
+        fetch(&url, &to, bytes, &sha(&body), &mut |_, _| {}, &go).unwrap();
+        assert_eq!(std::fs::read(&to).unwrap(), body);
+    }
+
+    #[test]
+    fn a_content_range_is_read() {
+        assert_eq!(content_range("bytes 100-199/1000"), Some((100, Some(1000))));
+        assert_eq!(content_range(" bytes 0-9/*"), Some((0, None)));
+        assert_eq!(content_range("bytes */1000"), None);
+        assert_eq!(content_range("items 0-9/10"), None);
     }
 }

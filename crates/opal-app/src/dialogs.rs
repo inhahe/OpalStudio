@@ -1060,7 +1060,7 @@ fn model_offer(ctx: &egui::Context, st: &mut AppState) {
     match answer {
         Some(true) => {
             st.ai.offer = None;
-            st.download_model(m, offer.then);
+            st.download_model(m, Some(offer.then));
         }
         Some(false) => st.ai.offer = None,
         None => {}
@@ -1123,7 +1123,7 @@ fn models_ui(ui: &mut egui::Ui, st: &mut AppState) {
     }
     ui.label(RichText::new(format!("Kept in {}", st.ai.store.dir().display())).small().color(weak));
     match asked {
-        Some((m, true)) => st.download_model(m, crate::ai::Then::Nothing),
+        Some((m, true)) => st.download_model(m, None),
         Some((m, false)) => st.delete_model(m),
         None => {}
     }

@@ -1,6 +1,7 @@
 //! Select Subject: a BiRefNet model run on a picture, which says how likely each of its
 //! pixels is to be the subject's.
 
+use crate::runtime::RunError;
 use ort::session::Session;
 use ort::value::Tensor;
 
@@ -38,33 +39,15 @@ impl Found {
     }
 }
 
-/// Why a model found nothing.
-#[derive(Debug)]
-pub enum FindError {
-    /// It was asked to stop.
-    Stopped,
-    /// It failed, as it says.
-    Failed(String),
-}
-
-impl From<ort::Error> for FindError {
-    fn from(e: ort::Error) -> FindError {
-        FindError::Failed(e.to_string())
-    }
-}
-
 /// Runs BiRefNet (loaded as `session`) on `picture`, in sRGB, of any size: what it found.
-/// `stop` is looked at as it runs (ONNX Runtime told to end the run once it says so).
+/// `stop` is looked at as it runs (see [`runtime::stoppable`](crate::runtime::stoppable)).
 pub fn find(
     session: &mut Session,
     picture: &image::RgbImage,
     stop: &(dyn Fn() -> bool + Sync),
-) -> Result<Found, FindError> {
+) -> Result<Found, RunError> {
     if picture.width() == 0 || picture.height() == 0 {
-        return Err(FindError::Failed("there is no picture to look at".into()));
-    }
-    if stop() {
-        return Err(FindError::Stopped);
+        return Err(RunError::Failed("there is no picture to look at".into()));
     }
     let square = image::imageops::resize(picture, SIDE, SIDE, image::imageops::FilterType::Triangle);
     let n = (SIDE * SIDE) as usize;
@@ -76,35 +59,14 @@ pub fn find(
     }
     let shape = [1usize, 3, SIDE as usize, SIDE as usize];
     let input = Tensor::from_array((shape, planes))?;
-    let options = ort::session::RunOptions::new()?;
-    let ran = std::sync::atomic::AtomicBool::new(false);
-    // Asked to stop meanwhile, the run is told to end (a watch of its own, as `run` holds the
-    // thread till it ends).
-    let likely = std::thread::scope(|s| {
-        s.spawn(|| {
-            while !ran.load(std::sync::atomic::Ordering::Relaxed) {
-                if stop() {
-                    let _ = options.terminate();
-                    return;
-                }
-                std::thread::sleep(std::time::Duration::from_millis(20));
-            }
-        });
-        let found = (|| {
-            let outputs = session.run_with_options(ort::inputs![input], &options)?;
-            // (BiRefNet's exports give one output: the finest of its maps.)
-            let (_, logits) = outputs[outputs.len() - 1].try_extract_tensor::<f32>()?;
-            Ok::<_, ort::Error>(logits.iter().map(|&v| 1.0 / (1.0 + (-v).exp())).collect::<Vec<f32>>())
-        })();
-        ran.store(true, std::sync::atomic::Ordering::Relaxed);
-        found
-    });
-    let likely = match likely {
-        Err(_) if stop() => return Err(FindError::Stopped),
-        other => other?,
-    };
+    let likely = crate::runtime::stoppable(stop, |options| {
+        let outputs = session.run_with_options(ort::inputs![input], options)?;
+        // (BiRefNet's exports give one output: the finest of its maps.)
+        let (_, logits) = outputs[outputs.len() - 1].try_extract_tensor::<f32>()?;
+        Ok(logits.iter().map(|&v| 1.0 / (1.0 + (-v).exp())).collect::<Vec<f32>>())
+    })?;
     if likely.len() != n {
-        return Err(FindError::Failed(format!(
+        return Err(RunError::Failed(format!(
             "the model gave {} values, not the {n} of a {SIDE} × {SIDE} square",
             likely.len()
         )));
@@ -149,11 +111,26 @@ mod tests {
     }
 
     #[test]
-    fn a_run_asked_to_stop_stops() {
+    fn a_run_asked_to_stop_is_ended_by_onnx_runtime_and_the_session_kept() {
         let picture = image::RgbImage::new(40, 30);
         let mut loaded = crate::runtime::load(&fixture(), false).expect("the fixture loads");
-        assert!(matches!(find(&mut loaded.session, &picture, &|| true), Err(FindError::Stopped)));
+        // (The run told to end before it begins: it gets no further.)
+        let stopped = find(&mut loaded.session, &picture, &|| true);
+        assert!(matches!(stopped, Err(RunError::Stopped)), "{:?}", stopped.map(|_| ()));
         assert!(find(&mut loaded.session, &picture, &|| false).is_ok(), "the session was spoilt");
+    }
+
+    #[test]
+    fn a_run_that_panics_panics_rather_than_waiting_for_its_watch() {
+        let run = std::thread::spawn(|| {
+            crate::runtime::stoppable(&|| false, |_| -> ort::Result<()> { panic!("in the run") })
+        });
+        let start = std::time::Instant::now();
+        while !run.is_finished() && start.elapsed() < std::time::Duration::from_secs(10) {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(run.is_finished(), "the panic waited for the watch");
+        assert!(run.join().is_err(), "the panic was swallowed");
     }
 
     #[test]

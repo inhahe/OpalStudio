@@ -798,12 +798,24 @@ documents: the app gives it pictures and takes back what a model found.
   not a free license, beside a program under the GPL. A model the card cannot take, or an
   older Windows whose DirectML is too old, runs on the processor, which is said
   (`runtime::load`); so does a run on the card that fails (a card short of memory, or reset),
-  tried once more on the processor (`ai::run_model`). The releases carry ONNX Runtime's license and third-party notices
-  (`assets/licenses`), as it is linked into the program. Measured in
-  December 2026, BiRefNet general (fp16, 1024²): 6 s on an RTX 4090 through DirectML, 8.5 s
-  on a Ryzen 9 9950X's sixteen cores; BiRefNet lite, 2.7 s and 4 s; loading one, 3 to 5 s,
-  so that a model loaded is kept loaded. (DirectML is slower than CUDA for models of this
-  kind; CUDA would ask the user to install NVIDIA's toolkit.)
+  tried once more on the processor (`ai::run_model`). The releases carry ONNX Runtime's
+  license and third-party notices (`assets/licenses`), as it is linked into the program.
+- **Memory:** sessions plan no memory pattern and the processor's provider has no arena, so
+  that what a run takes is given back once it ends. With them, BiRefNet held 17 GB once run
+  on the processor (12 GB of it in memory); without, it takes 6.7 GB at most there (lite,
+  6.2 GB) and keeps 0.7 GB loaded, at a fifth slower. On the card it takes 1 GB of the
+  system's memory at most (lite, 0.6 GB), but DirectML's buffers on the card are charged to
+  the editor's committed memory too (about 12 GB while it is loaded, whatever the options),
+  so a model loaded is let go of once it has
+  not run for three minutes (`ai::KEEP_LOADED`). Each model's figures are in the catalog
+  (`Memory`), a tenth added to what `cargo run --release -p opal-ai --example
+  measure_subject -- <model> <cpu|gpu>` measures (the most in use, and committed, while it
+  loads and runs twice).
+- **Speed**, measured in December 2026 on an RTX 4090 through DirectML and a Ryzen 9 9950X's
+  sixteen cores: BiRefNet general (fp16, 1024²), loading 3.3 s on the card and 3.7 s on the
+  processor, a run 0.1 to 0.6 s on the card (the first the slowest) and 9 s on the processor;
+  BiRefNet lite, loading 2.4 s and 2.7 s, a run 0.1 to 0.45 s and 5 s. (CUDA would be faster still, but would ask the
+  user to install NVIDIA's toolkit.)
 - **The catalog** (`catalog`): each model pinned to one file, its address at a fixed
   commit, its size and its SHA-256, with what its license allows (its name, in a few words,
   and where its text is) and where the model comes from. Each
@@ -812,7 +824,11 @@ documents: the app gives it pictures and takes back what a model found.
 - **Fetching** (`fetch`): to the file's place with `.part` after its name, hashed as it
   comes; stopped or cut off, what came is kept, and the next download asks for the rest
   (`Range`), from the start again if the server gives the whole; put in place only once whole
-  and its hash right, a wrong size or hash throwing it away. A server silent for a minute
+  and its hash right, a wrong size or hash throwing it away. What the server answers is used
+  only if it says it is what was asked for: the rest from where it was asked (its
+  `Content-Range`), or the whole (its `Content-Length` the file's, said when what came before
+  would be begun again), so that a proxy's page in its place never takes the place of what
+  came. A server silent for a minute
   (`fetch::STALL`: to connect, to answer, or between pieces) is given up on as a connection
   cut off is, since a connection gone quiet never ends of itself. With `ureq` and the
   operating system's TLS (its certificates, and a proxy's that it trusts), as
@@ -823,8 +839,9 @@ documents: the app gives it pictures and takes back what a model found.
   (a triangle filter), normalized by ImageNet's means and deviations; its one output is a
   logit for each pixel, which the logistic function makes how likely the pixel is to be the
   subject's. `Found::at` reads that between the pixels for any point of the picture. A run
-  is stopped as it goes once asked to (ONNX Runtime's `RunOptions::terminate`, from a watch
-  of its own), so that cancelling Select Subject does not wait out the model.
+  is stopped as it goes once asked to (`runtime::stoppable`: ONNX Runtime's
+  `RunOptions::terminate`, from a watch of its own that looks before the run begins and every
+  20 ms after), so that cancelling Select Subject does not wait out the model.
 - **Tests** need no download: `tests/fixtures/subject-fixture.onnx` is a stand-in of 240
   bytes with BiRefNet's input and output, which finds white (made by `make_fixture.py`, with
   the onnx package); fetching is tested against a server on a local port.
@@ -847,24 +864,34 @@ keeps what is in both).
 - **What it selects:** each pixel of the rectangle as likely as the model found its middle
   to be the subject's (`Found::at`, read between the model's 1024² levels;
   `Mask::of_levels_within`, its tiles kept as compactly as they may be, within the memory
-  free). Nothing found, or nothing left in both, is refused ("found no subject", "Nothing
-  would be left selected"), the selection kept.
+  free), a likelihood nearer 0 or 1 than 1/256 taken as certain (`ai::SURE`: else a
+  background found unlikely but not impossible would be selected faintly everywhere, the
+  selection's bounds the whole rectangle). Nothing found, or nothing left in both, is refused
+  ("found no subject", "Nothing would be left selected"), the selection kept.
+- **Memory:** what the model takes to load and run (its catalog figure, where it will run;
+  less what loading holds if it is loaded) and the picture are set aside before it begins,
+  refused if there is not that much.
 - **The model** is the one chosen in Preferences › AI models (*Select Subject's model*:
   BiRefNet, its lite version or its portrait one), run where *Run models on* says (the
   graphics card if it can, else the processor). It stays loaded once run (loading takes
-  seconds), until another model or device is chosen, it is deleted, or the editor ends (let
-  go of between runs only: a run holds it, and the interface only ever tries for it); run on
-  the processor though the card was asked for, the reason is said once.
+  seconds), until it has not run for three minutes, another model or device is chosen, it is
+  deleted, or the editor ends (let go of between runs only: a run holds it, and the interface
+  only ever tries for it; deleted during a run, once it ends). Run on the processor though
+  the card was asked for, the reason is said once (at the first run that succeeds).
 - **First use:** a model not downloaded is offered first, in a dialog that says what it is
   and what it is for, its size, what its license allows (a link to its text), where it will
   be kept and where it comes from; nothing is downloaded until the user agrees. The download
   runs on a thread of its own, shown in the status bar with how much has come and a way to
-  stop it (what came is kept, and the next goes on from it). Once in place, Select Subject
-  runs on the image it was chosen for, if still open, as soon as that image is free (no edit
-  of it under way, no dialog open), with what is selected then. Asked for again while its
-  model downloads (from the preferences, say), it waits for that download rather than
-  offering it again. A call is refused instead, saying how to download it: a script never
-  downloads 490 MB unasked.
+  stop it (what came is kept, and the next goes on from it; asked to stop, it says so until
+  the piece of the file it waits for comes, and another download waits till then). Once in
+  place, Select Subject runs on the image it was chosen for, if still open, as soon as that
+  image is free for it (`AppState::waits_for`, as a paste waits: no edit of it under way, no
+  dialog open, no box opened since; and the pointer not held), with what is selected then;
+  each image's in turn, if several wait. Asked for again while its model downloads (from the
+  preferences, say), it waits for that download rather than offering it again. A call is
+  refused instead, saying how to download it: a script never downloads 490 MB unasked, but
+  may ask for it (`download_model`, answered once the model is in place; `delete_model`;
+  the `models` query lists them, as the preferences do).
 - **Preferences › AI models** lists every model of the catalog: what it is for, its size,
   its license, and whether it is downloaded (to delete), begun (how much came, to go on
   with or delete) or not (to download); and where

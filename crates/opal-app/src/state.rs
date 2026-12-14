@@ -578,16 +578,18 @@ impl AppState {
 
     /// What is done between frames, with or without a window: the edits that have finished
     /// applied (`edits`), the copies and writes that have finished reported, files read used
-    /// (`opening`), and a paste whose clipboard has been read placed
-    /// (`pointer_held` as for [`poll_writes`](Self::poll_writes) and
-    /// [`poll_paste`](Self::poll_paste)), each image's history kept within the memory the preferences give it, and the tiles'
-    /// share of memory kept to (and trouble writing them to disk told of).
+    /// (`opening`), the models looked after (`ai`), and a paste whose clipboard has been read
+    /// placed (`pointer_held` as for [`poll_writes`](Self::poll_writes) and
+    /// [`poll_paste`](Self::poll_paste)), each image's history kept within the memory the
+    /// preferences give it, and the tiles' share of memory kept to (and trouble writing them
+    /// to disk told of).
     pub fn between_frames(&mut self, pointer_held: bool) {
         self.poll_edits();
         self.poll_copies();
         self.poll_writes(pointer_held);
         self.poll_paste(pointer_held);
         self.poll_files(pointer_held);
+        self.poll_models(pointer_held);
         let budget = crate::prefs::bytes(&self.prefs, "history.memory");
         for d in &mut self.docs {
             d.set_history_budget(budget);

@@ -29,6 +29,14 @@ pub struct License {
     pub url: &'static str,
 }
 
+/// The most memory a run of a model takes, loading it included, measured: on the processor,
+/// and the system's (not the card's) on the graphics card, in bytes.
+#[derive(Clone, Copy, Debug)]
+pub struct Memory {
+    pub processor: u64,
+    pub card: u64,
+}
+
 /// A model the editor may download and run.
 #[derive(Clone, Copy, Debug)]
 pub struct Model {
@@ -52,7 +60,13 @@ pub struct Model {
     pub license: License,
     /// Where it comes from, for the curious.
     pub source: &'static str,
+    /// What a run of it takes, a tenth added to what the example `measure_subject` measured
+    /// (December 2026).
+    pub memory: Memory,
 }
+
+/// BiRefNet's with its large backbone (general and portrait): 6.73 GB and 1.02 GB measured.
+const BIREFNET_MEMORY: Memory = Memory { processor: 7_400_000_000, card: 1_150_000_000 };
 
 const BIREFNET_MIT: License = License {
     name: "MIT",
@@ -73,6 +87,7 @@ pub static MODELS: &[Model] = &[
         sha256: "3654c741eb80bd926ada8fed1713b506ccf8d30eb1f6487e87eb9f234f33df09",
         license: BIREFNET_MIT,
         source: "https://github.com/ZhengPeng7/BiRefNet",
+        memory: BIREFNET_MEMORY,
     },
     Model {
         id: "birefnet-lite",
@@ -85,6 +100,8 @@ pub static MODELS: &[Model] = &[
         sha256: "d39b897ceb16ae654c1731f3dba0cf9b368d9cae74b5a57459b455cc8bfec402",
         license: BIREFNET_MIT,
         source: "https://github.com/ZhengPeng7/BiRefNet",
+        // (6.24 GB and 0.62 GB measured.)
+        memory: Memory { processor: 6_900_000_000, card: 700_000_000 },
     },
     Model {
         id: "birefnet-portrait",
@@ -97,6 +114,7 @@ pub static MODELS: &[Model] = &[
         sha256: "4c05930c0b6f1418d02eb1de81c46fe37638ba54f5a93adeb5c674521db10110",
         license: BIREFNET_MIT,
         source: "https://github.com/ZhengPeng7/BiRefNet",
+        memory: BIREFNET_MEMORY,
     },
 ];
 

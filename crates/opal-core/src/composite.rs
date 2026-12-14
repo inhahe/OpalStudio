@@ -1048,6 +1048,7 @@ pub fn downscaled(
     // (Each pixel's sum is of a few tiles' parts at most, each summed in f32 already.)
     let mut sums = vec![[0f32; 4]; ow * oh];
     let mut counts = vec![0u32; ow * oh];
+    prepare(layers, Some(rect));
     let tiles: Vec<TileCoord> = TileCoord::covering(rect, 0).collect();
     for tile_row in tiles.chunk_by(|a, b| a.y == b.y) {
         if stop() {

@@ -181,7 +181,9 @@ cargo test --workspace                     # all tests, interface tests included
   else on the processor. With something selected, it looks within it. The model is
   downloaded the first time, once you agree to it (490 MB; its license, MIT, allows any
   use); Preferences › AI models lists the models, to download or delete them, or to go on
-  with a download you stopped.
+  with a download you stopped. It needs about 7 GB of free memory to run on the processor,
+  1 GB on the graphics card. Scripts download a model only when they ask for it
+  (`download_model`).
 - **Layers and groups.** Add, duplicate, delete, group, reorder (buttons or dragging,
   into and out of groups; Bring to Front and Send to Back within each group, Reverse),
   rename, hide, lock, change opacity; select several with Ctrl and Shift, or all of them

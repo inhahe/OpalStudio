@@ -1086,6 +1086,22 @@ Puts pixels into an image, at a place on its canvas: as a new layer above the ac
 | `data` | text | The pixels in base64, if not in shared memory (a request is at most 1 MB). Default: none: they are in shm. |
 | `name` | text | The new layer's name. Default: a numbered one. |
 
+### `download_model`
+
+Downloads an AI model (see the models query: its size, and what its license allows, which downloading it agrees to), answering once it is in place (as the models query tells it), or why it is not; at once if it is there already. A download stopped or cut off before goes on from what came. One model downloads at a time: asked for another while one does, it is refused; for the same, it is answered when that one ends. Nothing downloads a model unless asked: select_subject refuses without its model.
+
+| Parameter | Kind | |
+|---|---|---|
+| `model` | `birefnet-general`, `birefnet-lite`, `birefnet-portrait` | The model, by its id (the models query lists them). Default: the one Select Subject runs. |
+
+### `delete_model`
+
+Deletes an AI model from this computer, and what a download of it left: answers with the models query's account of it. Refused while it downloads.
+
+| Parameter | Kind | |
+|---|---|---|
+| `model` | `birefnet-general`, `birefnet-lite`, `birefnet-portrait` | The model, by its id (the models query lists them). Default: the one Select Subject runs. |
+
 ## Queries
 
 ### `metadata`
@@ -1106,7 +1122,7 @@ An image file's metadata, as the metadata query tells it, read without opening i
 
 ### `selection`
 
-What is selected in an image: the rectangle round it, as [x, y, width, height] from the canvas's corner (null if nothing is; "unbounded" where it reaches past every edge, inverted or feathered along a curve whose outer end is above 0), and the steps that made it, in order: shapes (rectangles and ellipses, by their middle, size and angle, and how each combines), inversions, grow steps (by, corners), feather steps (width, side, falloff), smooth steps (radius) and border steps (width, side), as grow_selection, feather_selection, smooth_selection and border_selection take them, and masks (a "mask" step is, as its of says, a layer's pixels, from select_layer_pixels; what the steps before it came to, carried pixel by pixel by Rotate, Flip or Resize Image, which could not carry them exactly; or a saved selection, combined by load_selection; it gives no numbers, only how it combines), and outlines (their start and segments, lines and curves, from select_outline or the outline tool). select_all, deselect, reselect, invert_selection and select_layer_pixels answer with it too.
+What is selected in an image: the rectangle round it, as [x, y, width, height] from the canvas's corner (null if nothing is; "unbounded" where it reaches past every edge, inverted or feathered along a curve whose outer end is above 0), and the steps that made it, in order: shapes (rectangles and ellipses, by their middle, size and angle, and how each combines), inversions, grow steps (by, corners), feather steps (width, side, falloff), smooth steps (radius) and border steps (width, side), as grow_selection, feather_selection, smooth_selection and border_selection take them, and masks (a "mask" step is, as its of says, a layer's pixels, from select_layer_pixels; the subject a model found, from select_subject; what the steps before it came to, carried pixel by pixel by Rotate, Flip or Resize Image, which could not carry them exactly; or a saved selection, combined by load_selection; it gives no numbers, only how it combines), and outlines (their start and segments, lines and curves, from select_outline or the outline tool). select_all, deselect, reselect, invert_selection, select_layer_pixels and select_subject answer with it too.
 
 | Parameter | Kind | |
 |---|---|---|
@@ -1204,6 +1220,10 @@ An image's history, a tree: each state kept (its id, what made it, when, the sta
 ### `preferences`
 
 Every preference: for each, its key, label, section, help, value and default, and what it takes (its range or choices). set_preference changes them.
+
+### `models`
+
+The AI models the editor may download and run (none comes with it): each one's id (model), name, task (what it is for, as "Select Subject"), about (what it is good at), bytes (its size), license (name, allows: what it lets you do, in a few words, and url: where its text is), source (where it comes from), downloaded (whether it is there to run), begun (bytes a download stopped or cut off left, which the next goes on from), downloading (bytes come so far of a download under way, else null) and chosen (whether its task runs it: Preferences › AI models).
 
 ### `methods`
 
