@@ -279,7 +279,9 @@ const FROM_LAYER: Param = Param {
     kind: Kind::Layer,
     help: "A layer x and y count from (from a point of the bounds of what it holds, as from_anchor says), \
            rather than from the canvas. Held where it is when the call begins (a layer moved counts from where \
-           it was).",
+           it was). The layers placed remember x and y counted so, plain numbers too (as they remember \
+           expressions naming the image): once that layer has moved, reapply_placement puts them where they \
+           say again.",
     otherwise: Otherwise::Now("the canvas"),
 };
 const FROM_ANCHOR: Param = Param {
@@ -2005,25 +2007,14 @@ impl BoxArgs {
         };
         let unit = args.text("unit").and_then(Unit::from_name).unwrap_or(Unit::Px);
         let mut typed = Vec::new();
-        let from_a_layer = matches!(origin.base, crate::box_fields::Base::Layer(_));
         for (field, name) in BoxNumber::ALL {
-            let text = match args.text(name) {
-                Some(text) => text.to_owned(),
-                // A plain number for a position counted from a layer depends on where that
-                // layer is, as an expression naming it does: given as one, for a placement to
-                // keep (see `transform::placement_made`).
-                None if from_a_layer && matches!(field, BoxNumber::X | BoxNumber::Y) => {
-                    let Some(v) = args.opt_number(name) else { continue };
-                    v.to_string()
-                }
-                None => continue,
-            };
+            let Some(text) = args.text(name) else { continue };
             let range = match params.iter().find(|p| p.name == name).map(|p| p.kind) {
                 Some(Kind::Length { min, max } | Kind::Angle { min, max }) => (min, max),
                 kind => unreachable!("a box's {name} is a length or an angle, not {kind:?}"),
             };
-            let expr = Expr::parse(&text).expect("checked to read, or a number");
-            typed.push(Typed { field, expr, text, unit, range });
+            let expr = Expr::parse(text).expect("checked to read");
+            typed.push(Typed { field, expr, text: text.to_owned(), unit, range });
         }
         Ok(BoxArgs {
             x: args.opt_number("x"),
@@ -2141,6 +2132,17 @@ pub(crate) fn place_box(d: &mut crate::doc::DocState, place: &BoxArgs) -> Result
             origin: given.origin,
             keep,
         });
+    }
+    // A position given as a plain number is given too, in pixels (what the call's numbers
+    // come to): counted from a layer, it depends on where that layer is, and a placement keeps
+    // it (`transform::placement_made` decides).
+    for (number, v) in [(BoxNumber::X, given.x), (BoxNumber::Y, given.y)] {
+        let typed = given.typed.iter().any(|t| t.field == number);
+        if let (Some(v), false, false) = (v, typed, fitted) {
+            let expr = opal_core::expr::Expr::parse(&v.to_string()).expect("a number reads");
+            let origin = given.origin;
+            s.given.push(crate::transform::Given { number, expr, unit: Unit::Px, anchor, origin, keep: false });
+        }
     }
     Ok(())
 }
@@ -6095,6 +6097,20 @@ mod tests {
         let middle = id(&call(&mut st, "place", on_canvas).unwrap());
         assert_eq!(center(&st, middle), (100.0, 50.0));
         assert_eq!(placed(&st, middle), None, "a position counted from the canvas was kept");
+        // In another unit: 0.1 in (10 px at 100 ppi) right of the logo's top-right corner,
+        // (110, 50), kept in pixels.
+        let inches =
+            json!({ "path": path, "x": 0.1, "y": 0, "unit": "in", "from_layer": logo.0, "from_anchor": "top-right" });
+        let beside = id(&call(&mut st, "place", inches).unwrap());
+        let corner = |st: &AppState, l: LayerId| {
+            let b = st.active().unwrap().doc().layer(l).unwrap().bounds().unwrap();
+            (b.x0, b.y0)
+        };
+        assert_eq!(corner(&st, beside), (120.0, 50.0), "not 0.1 in from the logo");
+        now(&mut st, "transform", json!({ "layers": [logo.0], "x": 30, "y": 20 })).unwrap();
+        now(&mut st, "reapply_placement", json!({ "layer": beside.0 })).unwrap();
+        assert_eq!(corner(&st, beside), (50.0, 20.0), "Re-apply did not keep it 0.1 in from the logo");
+        std::fs::remove_dir_all(std::path::Path::new(&path).parent().unwrap()).ok();
     }
 
     #[test]

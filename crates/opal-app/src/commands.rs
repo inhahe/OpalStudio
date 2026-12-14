@@ -477,18 +477,20 @@ impl Cmd {
             Cmd::ReapplyPlacement => i(
                 "Re-apply Placement",
                 icons::REAPPLY,
-                "Place the active layer again as the expressions it was placed by say, now.",
+                "Place the active layer again as what it was placed by says, now.",
                 "A layer placed with numbers that name the canvas or other layers (Logo.right + \
-                 5mm, typed into the box's numbers or given by a script) remembers them. Once what \
-                 they name has moved, this works them out again and puts the layer (and those \
-                 placed with it) where they say now, as one step of history. The box's numbers \
-                 list them, under Placed by. Placing the layer with the box again replaces them.",
+                 5mm, typed into the box's numbers or given by a script), or with a position \
+                 measured from another layer (aligned with it by the box's Align to, say), \
+                 remembers them. Once what they name or measure from has moved, this works them \
+                 out again and puts the layer (and those placed with it) where they say now, as \
+                 one step of history. The box's numbers list them, under Placed by. Placing the \
+                 layer with the box again replaces them.",
                 &[],
             ),
             Cmd::ReapplyAllPlacements => i(
                 "Re-apply All Placements",
                 icons::REAPPLY_ALL,
-                "Place every layer placed by expressions again, as they say now.",
+                "Place every layer placed by expressions, or from another layer, again, as they say now.",
                 "Re-applies each placement in the image, as one step of history, each after those \
                  it is placed relative to: a layer placed by another that is placed by a third \
                  follows both. Layers placed relative to one another in a loop are left as they \
@@ -1750,7 +1752,11 @@ pub fn availability(st: &AppState, cmd: Cmd) -> Result<(), String> {
             }
             let layer = d.active_layer().filter(|&l| d.doc().layer(l).is_some()).ok_or("Select a layer first.")?;
             if d.doc().layer(layer).is_some_and(|l| l.placed.is_none()) {
-                return Err("The active layer was not placed by expressions naming the canvas or other layers.".into());
+                return Err(
+                    "The active layer was not placed by expressions naming the canvas or other layers, nor from \
+                     another layer."
+                        .into(),
+                );
             }
             // It moves every layer placed with it.
             let (_, layers) = crate::transform::placement_group(d.doc(), layer)?;
@@ -1767,7 +1773,11 @@ pub fn availability(st: &AppState, cmd: Cmd) -> Result<(), String> {
             let mut any = false;
             d.doc().for_each_layer(&mut |l, _| any |= l.placed.is_some());
             if !any {
-                return Err("No layer in the image was placed by expressions naming the canvas or other layers.".into());
+                return Err(
+                    "No layer in the image was placed by expressions naming the canvas or other layers, nor from \
+                     another layer."
+                        .into(),
+                );
             }
             Ok(())
         }

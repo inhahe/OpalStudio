@@ -1506,19 +1506,24 @@ the selection itself (see *Transform Selection*).
   pixels along each axis it is a whole number of pixels across (to the nearest, ties
   toward the top left, as a paste is centered; worked out from the whole size, not the
   bounds' difference, whose rounding would tip a tie from frame to frame), so that a
-  picture of odd size centered
-  stays sharp, flipped or turned a quarter as well, and a selection's edges whole. Its x and
-  y are entered as if typed: from the point aligned with, where the box's own point (as a
-  placement reads it back, where its name says) is on it (an upright box), so that a
-  placement can keep it aligned with that layer (`box_fields::align_entries`); else as the
-  fields measure them. The button whose placing
-  holds already is shown chosen, and pressing it moves nothing but enters its x and y all
-  the same (a paste aligned with a layer it lies on already is aligned with it as much);
-  the one under the pointer,
-  or else with the focus, shows on the canvas where it would put the box, as an outline
-  faintly filled. Like the grids of points, it is one stop for Tab (a button whose placing
-  holds, else the center's), and the arrow keys move the focus within it. The dots of the measuring grids looked like the places to put the
-  box, and choosing one moved nothing: this grid is what moves it.
+  picture of odd size centered stays sharp, flipped or turned a quarter as well, and a
+  selection's edges whole. Aligning a box that places layers (the transform box) with a
+  layer enters its x and y as if typed, from that layer's point, where the box's own point
+  (as a placement reads it back, where its name says) is on it (an upright box, as near as
+  a pixel), so that its placement keeps it aligned with that layer, for Re-apply to follow
+  (`box_fields::align_entries`). Aligned with the canvas or the selection, which a
+  placement does not keep, or a turned box by its bounds, nothing is entered: it would only
+  take the place of a number typed before, which the placement keeps while the box is still
+  where it says and drops once the box has moved. The button whose placing holds already is
+  shown chosen; pressing it moves nothing, but aligned with a layer enters its x and y all
+  the same (a paste aligned with a layer it lies on already is aligned with it as much), as
+  its tooltip says. The one under the pointer, or else with the focus, shows on the canvas
+  where it would put the box, as an outline faintly filled. Like the grids of points, it is
+  one stop for Tab (a button whose placing holds, else the center's), and the arrow keys
+  move the focus within it. The dots of the measuring grids looked like the places to put
+  the box, and choosing one moved nothing: this grid is what moves it. Under *Placed by*, a
+  position kept from a layer says which ("x = 0, from the center of “Logo”"): a plain 0
+  would read as no place at all.
 - **What the position measures** (the line "x, y: …", opened): the position is that of the
   box's point (**Box point**, a 3 × 3 grid, a preference: its top-left corner unless
   another is chosen), turned with it; a size typed scales along the box's own sides about
@@ -2636,9 +2641,9 @@ numbers (*Paste and transform*): a length such as `8.5in` is the simplest expres
     (`x + 1cm`), naming a layer that moves with it (one it places, in one, or holding one),
     or counting from such a layer. Nor one naming nothing of the image, which would come
     out the same, unless it is a position counted from a layer (a plain 0 from a layer's
-    center, as aligning with it gives, is the layer's center wherever it has gone: kept,
-    as a script's plain number counted from a layer is given as an expression for the
-    same reason). One counted from the canvas plainly is not kept: centering a paste on the
+    center, as aligning with it gives, is the layer's center wherever it has gone: kept;
+    a script's plain x and y are given to the box too, in pixels, for this rule alone to
+    decide). One counted from the canvas plainly is not kept: centering a paste on the
     canvas is a one-off, and kept, it would put the layer back, however it had been moved
     since, at every Re-apply All Placements. Nor the sides and position of a rectangle the
     box was fitted into (`fit` inside or cover: they are the rectangle's), nor a number

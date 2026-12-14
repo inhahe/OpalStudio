@@ -211,6 +211,9 @@ pub struct Fields<'a> {
     /// Whether the box round what is selected can be counted from and aligned with: not for
     /// the box round the selection's own shape, which would move what it is aligned with.
     pub selection: bool,
+    /// Whether the box places layers, which keep how they were placed (the transform box's
+    /// placement: see `transform::placement_made`), so that aligning it enters its numbers.
+    pub places: bool,
 }
 
 /// A number entered in a box's fields (typed, or by the Align grid), as text, and how it is
@@ -366,7 +369,8 @@ pub fn fields(
             m.picked[1] |= menu.picked;
             ui.end_row();
             ui.label("");
-            let picked = align_grid(ui, &holds, &called(doc, m.align_to), how.salt);
+            let keeps = how.places && matches!(m.align_to, Base::Layer(_));
+            let picked = align_grid(ui, &holds, &called(doc, m.align_to), keeps, how.salt);
             if let Some(i) = picked.shown {
                 let [dx, dy] = moves[i];
                 show_where(ui.ctx(), how.doc, how.corners.map(|[x, y]| [x + dx, y + dy]));
@@ -375,15 +379,17 @@ pub fn fields(
                 // One whose placing holds moves nothing (not even by what working it out again
                 // comes to, a hair's breadth for a turned box), but is entered all the same: a
                 // paste aligned with a layer it lies on already is aligned with it as much.
-                let [dx, dy] = if holds[i] { [0.0, 0.0] } else { moves[i] };
+                let [dx, dy] = moves[i];
                 if !holds[i] {
                     (p.x, p.y) = (before.x + dx, before.y + dy);
                     // The numbers above, and the box, were shown where it was: shown at once
                     // where it is.
                     ui.ctx().request_discard("a box aligned");
                 }
-                let [ox, oy] = (how.point_of)(i);
-                entered.extend(align_entries(p, [ox + dx, oy + dy], m, i, &onto));
+                if how.places {
+                    let [ox, oy] = (how.point_of)(i);
+                    entered.extend(align_entries([ox + dx, oy + dy], m.align_to, i, &onto));
+                }
             }
             ui.end_row();
         },
@@ -420,7 +426,9 @@ struct Picked {
 /// holds already (`holds`) drawn chosen, and read out as "Align: Top left". Like the grids of
 /// points, it is one stop for Tab (a button whose placing holds, else the center's), and the
 /// arrow keys move the focus within it; Enter or Space presses the button with the focus.
-fn align_grid(ui: &mut egui::Ui, holds: &[bool; 9], onto: &str, salt: &str) -> Picked {
+/// `keeps`: whether aligning is kept with the layers the box places (with a layer), which the
+/// tooltip of a button whose placing holds says pressing it does.
+fn align_grid(ui: &mut egui::Ui, holds: &[bool; 9], onto: &str, keeps: bool, salt: &str) -> Picked {
     let at_id = egui::Id::unique(("box-align-at", salt));
     let at = ui.data(|d| d.get_temp::<usize>(at_id)).unwrap_or_else(|| holds.iter().position(|&h| h).unwrap_or(4));
     let (mut ids, mut focused) = ([egui::Id::NULL; 9], None);
@@ -432,7 +440,7 @@ fn align_grid(ui: &mut egui::Ui, holds: &[bool; 9], onto: &str, salt: &str) -> P
                 let sense = if i == at { egui::Sense::click() } else { egui::Sense::CLICK };
                 let (rect, r) = ui.allocate_exact_size(egui::vec2(26.0, 20.0), sense);
                 let r = r.on_hover_ui(|ui| {
-                    ui.label(align_tip(i, onto, holds[i]));
+                    ui.label(align_tip(i, onto, holds[i], keeps));
                 });
                 r.widget_info(|| {
                     egui::WidgetInfo::selected(egui::Role::Button, true, holds[i], format!("Align: {}", POINTS[i].1))
@@ -484,8 +492,9 @@ fn align_grid(ui: &mut egui::Ui, holds: &[bool; 9], onto: &str, salt: &str) -> P
 }
 
 /// What the Align grid's button `i` does, said on hover: putting the box against `onto` (as
-/// a sentence names it), and whether it is there (`holds`).
-fn align_tip(i: usize, onto: &str, holds: bool) -> String {
+/// a sentence names it), and whether it is there (`holds`), and if so, what pressing it does
+/// all the same (`keeps`: aligns the layers it places with that layer, for Re-apply).
+fn align_tip(i: usize, onto: &str, holds: bool, keeps: bool) -> String {
     let name = POINTS[i].1.to_lowercase();
     let tip = match i {
         4 => format!("Center the box on {onto}."),
@@ -493,7 +502,13 @@ fn align_tip(i: usize, onto: &str, holds: bool) -> String {
         3 | 5 => format!("Put the box against the {name} side of {onto}, centered along it."),
         _ => format!("Put the box against the {name} of {onto}, centered along it."),
     };
-    if holds { format!("{tip} (It is there.)") } else { tip }
+    match (holds, keeps) {
+        (true, true) => {
+            format!("{tip} It is there; pressed, it stays aligned so: Re-apply Placement puts it back there.")
+        }
+        (true, false) => format!("{tip} (It is there.)"),
+        (false, _) => tip,
+    }
 }
 
 /// How far the Align grid's point `i` moves the box whose corners are `corners` (in the
@@ -524,22 +539,26 @@ pub(crate) fn aligning(corners: &[[f64; 2]; 4], i: usize, onto: &FRect) -> [f64;
     by
 }
 
-/// What the Align grid's point `i` enters for the box `p` it has put there (its numbers, as
-/// `m` measures them; `own`, its own point `i`, in the document), against `onto` (what
-/// `m.align_to` is): its x and y from that point of what it aligned with, where the box's own
-/// point is there (an upright box, on whole pixels: as near as a pixel), so that a placement
-/// can keep it aligned with that; else as the fields measure them.
-fn align_entries(p: &Params, own: [f64; 2], m: &Measure, i: usize, onto: &FRect) -> [Entered; 2] {
-    let typed = |v: f64| if v.abs() < 1e-9 { "0".to_owned() } else { format!("{v}px") };
+/// What the Align grid's point `i` enters for the box it has put there (`own`, its own point
+/// `i`, in the document), aligned with `onto` (what `with` is): its x and y from that point of
+/// a layer, where the box's own point is there (an upright box, on whole pixels: as near as a
+/// pixel), so that a placement keeps it aligned with that layer. Else nothing: aligned with
+/// the canvas or the selection, which a placement does not keep, or by its bounds, which a
+/// turned box's own point is not on, it would only take the place of a number entered
+/// before, which a placement keeps while the box is still where it says, and drops once the
+/// box has moved (`transform::placement_made`).
+fn align_entries(own: [f64; 2], with: Base, i: usize, onto: &FRect) -> Vec<Entered> {
     let t = point_on(onto, i);
     let off = [own[0] - t[0], own[1] - t[1]];
-    let [x, y] = if off.iter().all(|o| o.abs() < 1.0) {
-        let at = Some((i, Origin { base: m.align_to, point: i }));
-        [(typed(off[0]), at), (typed(off[1]), at)]
-    } else {
-        [(typed(p.x), None), (typed(p.y), None)]
-    };
-    [Entered { number: BoxNumber::X, text: x.0, at: x.1 }, Entered { number: BoxNumber::Y, text: y.0, at: y.1 }]
+    if !matches!(with, Base::Layer(_)) || off.iter().any(|o| o.abs() >= 1.0) {
+        return Vec::new();
+    }
+    let typed = |v: f64| if v.abs() < 1e-9 { "0".to_owned() } else { format!("{v}px") };
+    let at = Some((i, Origin { base: with, point: i }));
+    vec![
+        Entered { number: BoxNumber::X, text: typed(off[0]), at },
+        Entered { number: BoxNumber::Y, text: typed(off[1]), at },
+    ]
 }
 
 /// Whether the pointer or the focus is in `rect` of the fields of `ui`, as far as shown.
@@ -867,6 +886,7 @@ pub fn transform(ui: &mut egui::Ui, st: &mut AppState, id: DocId, salt: &str) {
             [q.x, q.y]
         },
         selection: !s.moves_the_selection(),
+        places: true,
     };
     let mut entered = Vec::new();
     let typed = fields(ui, &mut q, &mut m, before, ppi, &how, &mut entered);
@@ -934,13 +954,21 @@ fn placed_by(ui: &mut egui::Ui, placement: &opal_core::document::Placement, doc:
                 Some(id) => format!("“{}”", names(id).unwrap_or_else(|| format!("layer {}", id.0))),
                 None => "the canvas".to_owned(),
             };
+            let from_point = POINTS[usize::from(p.from_anchor).min(8)].1.to_lowercase();
             let how = format!(
-                "The box's {} from the {} of {from}; a bare number in {}.",
+                "The box's {} from the {from_point} of {from}; a bare number in {}.",
                 POINTS[usize::from(p.anchor).min(8)].1.to_lowercase(),
-                POINTS[usize::from(p.from_anchor).min(8)].1.to_lowercase(),
                 p.unit
             );
-            ui.label(format!("{} = {text}", p.number.name())).on_hover_text(how);
+            // A position from a layer says which: it follows that layer (a plain 0 from it
+            // most of all, which would read as no place at all).
+            let label = match (p.number, p.from_layer) {
+                (BoxNumber::X | BoxNumber::Y, Some(_)) => {
+                    format!("{} = {text}, from the {from_point} of {from}", p.number.name())
+                }
+                _ => format!("{} = {text}", p.number.name()),
+            };
+            ui.label(label).on_hover_text(how);
         }
         let tip = "Work these out again, as things are now, and put the box where they say.";
         again = ui.button(format!("{}  Re-apply", crate::icons::REAPPLY)).on_hover_text(tip).clicked();
@@ -1078,6 +1106,7 @@ pub fn crop(ui: &mut egui::Ui, st: &mut AppState, id: DocId, salt: &str) {
             [q.x, q.y]
         },
         selection: true,
+        places: false,
     };
     if fields(ui, &mut p, &mut m, doc, ppi, &how, &mut Vec::new()) {
         d.hold_crop(EditBox::from_numbers(&p, from, at));
@@ -1123,6 +1152,7 @@ pub fn selection(ui: &mut egui::Ui, st: &mut AppState, id: DocId, salt: &str) {
             [q.x, q.y]
         },
         selection: false,
+        places: false,
     };
     if fields(ui, &mut p, &mut m, doc, ppi, &how, &mut Vec::new()) {
         let shape = EditBox::from_numbers(&p, from, at).shape(&shape);
@@ -1218,6 +1248,27 @@ mod tests {
         assert_eq!(counted_from(gone, &doc, true), Origin::default());
         assert_eq!(counted_from(center_of_a, &doc, true), center_of_a);
         let _ = b;
+    }
+
+    /// Aligning enters x and y only where a placement can keep them: from the point of a layer
+    /// aligned with, the box's own point on it (as near as a pixel). Aligned with the canvas
+    /// or the selection, or a turned box's own point off it, nothing: what was entered before
+    /// is left for the placement to keep while it holds.
+    #[test]
+    fn aligning_enters_x_and_y_only_from_a_layer_aligned_with() {
+        let onto = FRect { x0: 100.0, y0: 50.0, x1: 200.0, y1: 150.0 };
+        let center = [150.0, 100.0];
+        let layer = Base::Layer(LayerId(7));
+        let entered = |own, with| {
+            align_entries(own, with, 4, &onto).into_iter().map(|e| (e.number, e.text, e.at)).collect::<Vec<_>>()
+        };
+        let at = Some((4, Origin { base: layer, point: 4 }));
+        assert_eq!(entered(center, layer), [(BoxNumber::X, "0".to_owned(), at), (BoxNumber::Y, "0".to_owned(), at)]);
+        // Half a pixel off, on whole pixels: from the layer's center all the same.
+        assert_eq!(entered([149.5, 100.0], layer)[0].1, "-0.5px");
+        assert!(entered(center, Base::Canvas).is_empty(), "entered aligned with the canvas");
+        assert!(entered(center, Base::Selection).is_empty(), "entered aligned with the selection");
+        assert!(entered([150.0, 112.0], layer).is_empty(), "entered with the box's own point off the layer's");
     }
 
     #[test]

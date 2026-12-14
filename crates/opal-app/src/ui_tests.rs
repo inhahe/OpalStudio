@@ -1620,11 +1620,12 @@ fn the_align_grid_puts_a_paste_where_it_is_clicked_and_shows_where_first() {
     h.get(align_button("Bottom")).click();
     h.run();
     assert_eq!(corner(&h), (175.0, 260.0), "not against the bottom, centered along it");
-    // As typed: its x and y from the point it was aligned with (the canvas's bottom middle,
-    // its own bottom middle on it), whatever the fields measure.
+    // Aligned with the canvas, nothing entered (a placement keeps no position from the
+    // canvas, plainly): aligning with a layer enters its x and y (see
+    // `a_paste_aligned_with_a_layer_keeps_that_as_its_placement`).
     let d = h.state().state().active().unwrap();
-    let given: Vec<_> = d.transform.as_ref().unwrap().given.iter().map(|g| (g.anchor, g.origin.point)).collect();
-    assert_eq!(given.last(), Some(&(7, 7)), "not entered from the point aligned with: {given:?}");
+    let given = &d.transform.as_ref().unwrap().given;
+    assert!(given.is_empty(), "entered aligned with the canvas: {} numbers", given.len());
     // The pointer on Top right: the box shown where it would go (its outline's left side is
     // at x 350), and left where it is.
     h.get(align_button("Top right")).hover();
