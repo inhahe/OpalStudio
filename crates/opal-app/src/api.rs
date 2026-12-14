@@ -4717,7 +4717,8 @@ mod tests {
         now(&mut st, "new", json!({ "width": 30, "height": 20 })).unwrap();
         let (a, b) = (st.docs[0].id, st.docs[1].id);
         st.show_doc(a);
-        let missing = file_in("place-back", "missing.png");
+        let dir = Scratch::new("place-back");
+        let missing = dir.file("missing.png");
         let placed = call(&mut st, "place", json!({ "document": b.0, "path": missing }));
         assert!(placed.is_err(), "{placed:?}");
         assert_eq!(st.active_doc, Some(a), "left on the image the call named");
@@ -4726,7 +4727,8 @@ mod tests {
     #[test]
     fn files_open_as_layers_of_the_image_or_of_a_new_one() {
         let mut st = AppState::new();
-        let file = |name: &str| file_in("layers", name);
+        let dir = Scratch::new("layers");
+        let file = |name: &str| dir.file(name);
         let (a, b, missing) =
             (png_at(file("layers-a.png"), 40, 20), png_at(file("layers-b.png"), 10, 10), file("layers-none.png"));
         let bounds = |st: &AppState, id: u64| st.active().unwrap().doc().layer(LayerId(id)).unwrap().bounds().unwrap();
@@ -4785,7 +4787,6 @@ mod tests {
         assert!(why.contains("under way") && why.contains("Left out "), "{why}");
         drop(held);
         st.finish_edits();
-        std::fs::remove_dir_all(missing.parent().unwrap()).ok();
     }
 
     #[test]
@@ -4814,7 +4815,8 @@ mod tests {
             Ok::<(), String>(())
         })
         .unwrap();
-        let out = file_in("metadata-notes", "big.jpg");
+        let dir = Scratch::new("metadata-notes");
+        let out = dir.file("big.jpg");
         let answer = call(&mut st, "export", json!({ "path": out.display().to_string(), "metadata": "all" })).unwrap();
         assert!(answer["notes"].to_string().contains("EXIF was left out"), "{answer}");
         // A description given as it is, of XMP another program wrote in its own form: no state.
@@ -4830,12 +4832,12 @@ mod tests {
         let before = st.active().unwrap().history.current();
         now(&mut st, "set_metadata", json!({ "changes": { "description": { "title": "Harbour" } } })).unwrap();
         assert_eq!(st.active().unwrap().history.current(), before, "a change to nothing made a state");
-        std::fs::remove_dir_all(out.parent().unwrap()).ok();
     }
 
     #[test]
     fn a_photographs_metadata_is_kept_edited_saved_and_exported_as_chosen() {
-        let file = |name: &str| file_in("metadata", name);
+        let dir = Scratch::new("metadata");
+        let file = |name: &str| dir.file(name);
         // A photograph as a camera leaves it: taken at a place, by a camera with a serial
         // number; turned a quarter by its orientation.
         let photo = file("photo.jpg");
@@ -4911,7 +4913,6 @@ mod tests {
         // A file not an image's: refused.
         let why = now(&mut again, "set_file_metadata", json!({ "path": path(&opal), "changes": {} })).unwrap_err();
         assert!(why.contains("in place"), "{why}");
-        std::fs::remove_dir_all(photo.parent().unwrap()).ok();
     }
 
     #[test]
@@ -5383,8 +5384,8 @@ mod tests {
         let mut st = AppState::new();
         let ctx = egui::Context::default();
         now(&mut st, "new", json!({ "width": 40, "height": 20 })).unwrap();
-        let dir = std::env::temp_dir().join(format!("opal-api-files-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let scratch = Scratch::new("files");
+        let dir = scratch.0.as_path();
         // A file of another kind, there already: saving "as" it adds .opal, as the dialog does.
         let photo = dir.join("photo.jpg");
         std::fs::write(&photo, b"not to be lost").unwrap();
@@ -5422,7 +5423,6 @@ mod tests {
         // A relative path: the editor's folder is not the caller's.
         let relative = now(&mut st, "export", json!({ "path": "sky.png" })).unwrap_err();
         assert!(relative.contains("absolute"), "{relative}");
-        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
@@ -5549,22 +5549,44 @@ mod tests {
         assert!(far.contains("100 yd, which is 360000 pixels at 100 pixels per inch"), "{far}");
     }
 
-    /// Where a file called `name` that a test places is written.
-    fn place_path(name: &str) -> std::path::PathBuf {
-        file_in("place", name)
+    /// A folder of a test's own in the temporary folder, removed with what is in it when
+    /// dropped: when the test ends, failed too. No two tests share one (the process's id and
+    /// a count are in its name), so that one removing its own takes no other's files with it.
+    struct Scratch(std::path::PathBuf);
+
+    impl Scratch {
+        /// A new folder, named after `what`.
+        fn new(what: &str) -> Scratch {
+            static MADE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+            let n = MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let dir = std::env::temp_dir().join(format!("opal-api-{what}-{}-{n}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            Scratch(dir)
+        }
+
+        /// Where a file called `name` in it is, or would be.
+        fn file(&self, name: &str) -> std::path::PathBuf {
+            self.0.join(name)
+        }
+
+        /// A `w × h` PNG of one color, written in it as `name`; its path.
+        fn png(&self, name: &str, w: u32, h: u32) -> String {
+            png_at(self.file(name), w, h).display().to_string()
+        }
+
+        /// A white JPEG `w × h` pixels at `ppi` pixels per inch across and down (none
+        /// recorded if `None`), written in it as `name`; its path.
+        fn jpeg(&self, name: &str, w: u32, h: u32, ppi: Option<[u16; 2]>) -> String {
+            let path = self.file(name);
+            crate::paste::testing::white_jpeg(&path, w, h, ppi);
+            path.display().to_string()
+        }
     }
 
-    /// A file called `name` in a temporary folder of `folder`'s own (a test removing its
-    /// folder takes no other test's files with it).
-    fn file_in(folder: &str, name: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("opal-api-{folder}-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir.join(name)
-    }
-
-    /// A `w × h` PNG of one color, written to a file of its own; its path.
-    fn png_file(name: &str, w: u32, h: u32) -> std::path::PathBuf {
-        png_at(place_path(name), w, h)
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            std::fs::remove_dir_all(&self.0).ok();
+        }
     }
 
     /// A `w × h` PNG of one color, written at `path`; the path.
@@ -5578,7 +5600,8 @@ mod tests {
         let _turn = crate::background::testing::turn();
         let mut st = AppState::new();
         now(&mut st, "new", json!({ "width": 200, "height": 100, "resolution": 100 })).unwrap();
-        let path = png_file("strip.png", 40, 20).display().to_string();
+        let dir = Scratch::new("place");
+        let path = dir.png("strip.png", 40, 20);
         // Fitted inside a 1-inch square, centered on it: plain numbers in the call's unit,
         // the others in their own.
         let given =
@@ -5621,7 +5644,6 @@ mod tests {
         assert!(st.active().unwrap().transform.is_none(), "the refused box was left open");
         let missing = call(&mut st, "place", json!({ "path": format!("{path}.gone") })).unwrap_err();
         assert!(missing.starts_with("place:"), "{missing}");
-        std::fs::remove_dir_all(std::path::Path::new(&path).parent().unwrap()).ok();
     }
 
     #[test]
@@ -5707,7 +5729,8 @@ mod tests {
         let ctx = egui::Context::default();
         let mut st = AppState::new();
         now(&mut st, "new", json!({ "width": 100, "height": 100 })).unwrap();
-        let path = png_file("run.png", 10, 10).display().to_string();
+        let dir = Scratch::new("place");
+        let path = dir.png("run.png", 10, 10);
         let states = st.active().unwrap().history.nodes().count();
         // Each call made in the run's group, as the server makes a script's.
         let call = |st: &mut AppState, name: &str, given: Value| st.call_from(&[7], true, name, &args(given), &ctx);
@@ -5733,7 +5756,6 @@ mod tests {
         let d = st.active().unwrap();
         assert_eq!(d.history.undo_label(), Some("Script: run"));
         assert_eq!(d.history.nodes().count(), states + 1, "the run is not one state");
-        std::fs::remove_dir_all(std::path::Path::new(&path).parent().unwrap()).ok();
     }
 
     #[test]
@@ -5897,14 +5919,6 @@ mod tests {
         assert_eq!(st.active().unwrap().doc().resolution, 300.0, "the copy's resolution was lost");
     }
 
-    /// A white JPEG `w × h` pixels at `ppi` pixels per inch across and down (none recorded
-    /// if `None`), written to a file of the test's own; its path.
-    fn jpeg_at(name: &str, w: u32, h: u32, ppi: Option<[u16; 2]>) -> String {
-        let path = place_path(name);
-        crate::paste::testing::white_jpeg(&path, w, h, ppi);
-        path.display().to_string()
-    }
-
     /// The box of what a call answered: its position, width and height.
     fn box_of(v: &Value) -> [f64; 4] {
         ["x", "y", "width", "height"].map(|k| v["box"][k].as_f64().unwrap())
@@ -5914,9 +5928,10 @@ mod tests {
     fn a_file_is_placed_at_its_print_size_unless_asked_otherwise() {
         let _turn = crate::background::testing::turn();
         let mut st = AppState::new();
+        let dir = Scratch::new("place");
         now(&mut st, "new", json!({ "width": 400, "height": 300, "resolution": 100 })).unwrap();
         // 90 pixels at 300 ppi are 0.3 in: 30 pixels at 100 ppi.
-        let logo = jpeg_at("logo.jpg", 90, 60, Some([300, 300]));
+        let logo = dir.jpeg("logo.jpg", 90, 60, Some([300, 300]));
         let width = |v: Value| box_of(&v)[2];
         assert_eq!(width(call(&mut st, "place", json!({ "path": logo })).unwrap()), 30.0);
         assert_eq!(width(call(&mut st, "place", json!({ "path": logo, "print_size": false })).unwrap()), 90.0);
@@ -5924,11 +5939,11 @@ mod tests {
         now(&mut st, "set_preference", json!({ "key": "transform.place_print_size", "value": false })).unwrap();
         assert_eq!(width(call(&mut st, "place", json!({ "path": logo })).unwrap()), 90.0);
         // A file that does not say its resolution: pixel for pixel either way.
-        let shot = jpeg_at("shot.jpg", 90, 60, None);
+        let shot = dir.jpeg("shot.jpg", 90, 60, None);
         assert_eq!(width(call(&mut st, "place", json!({ "path": shot, "print_size": true })).unwrap()), 90.0);
         // Pixels that are not square: 200 × 100 at 200 ppi across and 100 down is an inch
         // each way, so 100 pixels each way here.
-        let fax = jpeg_at("fax.jpg", 200, 100, Some([200, 100]));
+        let fax = dir.jpeg("fax.jpg", 200, 100, Some([200, 100]));
         let b = box_of(&call(&mut st, "place", json!({ "path": fax, "print_size": true })).unwrap());
         assert_eq!(b, [150.0, 100.0, 100.0, 100.0]);
         // The box switches between the two, about its center, and back.
@@ -5946,25 +5961,25 @@ mod tests {
         assert_eq!(center(d).1, 30.0);
         d.cancel_transform();
         // A file at the image's own resolution has nothing to switch.
-        let same = jpeg_at("same.jpg", 90, 60, Some([100, 100]));
+        let same = dir.jpeg("same.jpg", 90, 60, Some([100, 100]));
         st.place_file(std::path::Path::new(&same), None, true).unwrap();
         let d = st.active_mut().unwrap();
         assert!(d.toggle_print_size().is_err() && d.transform.as_ref().unwrap().params().width == 90.0);
         d.cancel_transform();
-        std::fs::remove_dir_all(std::path::Path::new(&logo).parent().unwrap()).ok();
     }
 
     #[test]
     fn a_placed_file_s_switch_gives_what_placing_it_so_gives() {
         let _turn = crate::background::testing::turn();
         let mut st = AppState::new();
+        let dir = Scratch::new("place");
         now(&mut st, "new", json!({ "width": 400, "height": 300, "resolution": 200 })).unwrap();
         let place = |st: &mut AppState, path: &str, on: bool| {
             box_of(&call(st, "place", json!({ "path": path, "print_size": on })).unwrap())
         };
         // The canvas's pixels at half its resolution print twice its size, and are fitted
         // back to exactly the canvas.
-        let half = jpeg_at("half.jpg", 400, 300, Some([100, 100]));
+        let half = dir.jpeg("half.jpg", 400, 300, Some([100, 100]));
         assert_eq!(place(&mut st, &half, true), [0.0, 0.0, 400.0, 300.0]);
         // Larger than the canvas at its print size only: fitted to it there, its own size
         // pixel for pixel, and the switch gives each, either way. (The call commits its
@@ -5974,7 +5989,7 @@ mod tests {
         };
         let cancel = |st: &mut AppState| st.active_mut().unwrap().cancel_transform();
         now(&mut st, "resize_image", json!({ "resolution": 100 })).unwrap();
-        let wide = jpeg_at("wide.jpg", 300, 200, Some([50, 50]));
+        let wide = dir.jpeg("wide.jpg", 300, 200, Some([50, 50]));
         let width = |st: &AppState| st.active().unwrap().transform.as_ref().unwrap().params().width;
         for on in [true, false] {
             let [w0, w1] = if on { [400.0, 300.0] } else { [300.0, 400.0] };
@@ -5988,7 +6003,7 @@ mod tests {
         }
         // Switched to its own pixels, upright, it is on whole pixels, as placing it so is:
         // 91 × 61 pixels at 300 ppi are 30.33 × 20.33 here, centered at (200, 150).
-        let odd = jpeg_at("odd.jpg", 91, 61, Some([300, 300]));
+        let odd = dir.jpeg("odd.jpg", 91, 61, Some([300, 300]));
         open(&mut st, &odd, true);
         let d = st.active_mut().unwrap();
         d.toggle_print_size().unwrap();
@@ -5999,7 +6014,7 @@ mod tests {
         cancel(&mut st);
         // A resolution too far from the image's to scale by: pixel for pixel, and said.
         now(&mut st, "resize_image", json!({ "resolution": 0.01 })).unwrap();
-        let fine = jpeg_at("fine.jpg", 10, 10, Some([65000, 65000]));
+        let fine = dir.jpeg("fine.jpg", 10, 10, Some([65000, 65000]));
         let v = call(&mut st, "place", json!({ "path": fine, "print_size": true })).unwrap();
         assert_eq!(box_of(&v)[2], 10.0);
         assert!(v["notes"].to_string().contains("too far from the image's"), "{v}");
@@ -6007,7 +6022,6 @@ mod tests {
         let why = st.active_mut().unwrap().toggle_print_size().unwrap_err();
         assert!(why.contains("no print size to switch to"), "{why}");
         cancel(&mut st);
-        std::fs::remove_dir_all(std::path::Path::new(&half).parent().unwrap()).ok();
     }
 
     #[test]
@@ -6018,7 +6032,8 @@ mod tests {
         now(&mut st, "new", json!({ "width": "2in", "height": "1in", "resolution": "72 * 2" })).unwrap();
         let c = st.active().unwrap().doc().canvas;
         assert_eq!((c.width, c.height, st.active().unwrap().doc().resolution), (288, 144, 144.0));
-        let path = png_file("logo.png", 40, 20).display().to_string();
+        let dir = Scratch::new("place");
+        let path = dir.png("logo.png", 40, 20);
         let logo = call(&mut st, "place", json!({ "path": path, "name": "Logo", "x": 10, "y": 20 })).unwrap();
         let logo = logo["layer"].clone();
         let bounds = |st: &AppState, layer: &Value| {
@@ -6059,7 +6074,6 @@ mod tests {
         assert!(kind.contains("an angle, not a length"), "{kind}");
         let unread = now(&mut st, "transform", json!({ "layers": [logo], "x": "1 +" })).unwrap_err();
         assert!(unread.contains("Something is missing at the end"), "{unread}");
-        std::fs::remove_dir_all(std::path::Path::new(&path).parent().unwrap()).ok();
     }
 
     /// A position given as a plain number counted from a layer (as the Align grid gives it,
@@ -6071,7 +6085,8 @@ mod tests {
         let _turn = crate::background::testing::turn();
         let mut st = AppState::new();
         now(&mut st, "new", json!({ "width": 200, "height": 100, "resolution": 100 })).unwrap();
-        let path = png_file("counted.png", 10, 10).display().to_string();
+        let dir = Scratch::new("place");
+        let path = dir.png("counted.png", 10, 10);
         let id = |v: &Value| LayerId(v["layer"].as_u64().unwrap());
         let logo = id(&call(&mut st, "place", json!({ "path": path, "name": "Logo", "x": 20, "y": 30 })).unwrap());
         let placed = |st: &AppState, l: LayerId| st.active().unwrap().doc().layer(l).unwrap().placed.clone();
@@ -6110,7 +6125,6 @@ mod tests {
         now(&mut st, "transform", json!({ "layers": [logo.0], "x": 30, "y": 20 })).unwrap();
         now(&mut st, "reapply_placement", json!({ "layer": beside.0 })).unwrap();
         assert_eq!(corner(&st, beside), (50.0, 20.0), "Re-apply did not keep it 0.1 in from the logo");
-        std::fs::remove_dir_all(std::path::Path::new(&path).parent().unwrap()).ok();
     }
 
     #[test]
@@ -6118,7 +6132,8 @@ mod tests {
         let _turn = crate::background::testing::turn();
         let mut st = AppState::new();
         now(&mut st, "new", json!({ "width": 200, "height": 100, "resolution": 100 })).unwrap();
-        let path = png_file("piece.png", 10, 10).display().to_string();
+        let dir = Scratch::new("place");
+        let path = dir.png("piece.png", 10, 10);
         let id = |v: &Value| LayerId(v["layer"].as_u64().unwrap());
         let logo = id(&call(&mut st, "place", json!({ "path": path, "name": "Logo", "x": 20, "y": 30 })).unwrap());
         let placed = |st: &AppState, l: LayerId| st.active().unwrap().doc().layer(l).unwrap().placed.clone();
@@ -6157,7 +6172,7 @@ mod tests {
         let shown = Expr::parse(&p.numbers[0].expr).unwrap().text(&|l| doc.layer(l).map(|l| l.name.clone()));
         assert_eq!(shown, "layer(\"Brand mark\").right + 5");
         // Saved and opened again, it is kept.
-        let file = place_path("placed.opal");
+        let file = dir.file("placed.opal");
         call(&mut st, "save_as", json!({ "path": file.display().to_string() })).unwrap();
         call(&mut st, "close", json!({})).unwrap();
         call(&mut st, "open", json!({ "path": file.display().to_string() })).unwrap();
@@ -6188,7 +6203,6 @@ mod tests {
         let d = st.active().unwrap();
         assert!(d.transform.is_none() && left(&st, mark) == before);
         assert!(d.is_selected(copy) && !d.is_selected(mark), "the selection was not put back");
-        std::fs::remove_dir_all(file.parent().unwrap()).ok();
     }
 
     #[test]
@@ -6196,7 +6210,8 @@ mod tests {
         let _turn = crate::background::testing::turn();
         let mut st = AppState::new();
         now(&mut st, "new", json!({ "width": 200, "height": 100, "resolution": 100 })).unwrap();
-        let path = png_file("piece.png", 10, 10).display().to_string();
+        let dir = Scratch::new("place");
+        let path = dir.png("piece.png", 10, 10);
         let id = |v: &Value| LayerId(v["layer"].as_u64().unwrap());
         let logo = id(&call(&mut st, "place", json!({ "path": path, "name": "Logo", "x": 20, "y": 30 })).unwrap());
         let placed = |st: &AppState, l: LayerId| st.active().unwrap().doc().layer(l).unwrap().placed.clone();
@@ -6263,7 +6278,6 @@ mod tests {
         now(&mut st, "reapply_placement", json!({ "layer": group.0 })).unwrap();
         let b = st.active().unwrap().doc().layer(group).unwrap().bounds().unwrap();
         assert_eq!(b.x0, 10.0, "the group was not placed so again");
-        std::fs::remove_dir_all(std::path::Path::new(&path).parent().unwrap()).ok();
     }
 
     #[test]
@@ -6271,7 +6285,8 @@ mod tests {
         let _turn = crate::background::testing::turn();
         let mut st = AppState::new();
         now(&mut st, "new", json!({ "width": 400, "height": 100, "resolution": 100 })).unwrap();
-        let path = png_file("piece.png", 10, 10).display().to_string();
+        let dir = Scratch::new("place");
+        let path = dir.png("piece.png", 10, 10);
         let id = |v: &Value| LayerId(v["layer"].as_u64().unwrap());
         let place = |st: &mut AppState, name: &str, x: &str| {
             id(&call(st, "place", json!({ "path": path, "name": name, "x": x })).unwrap())
@@ -6341,7 +6356,6 @@ mod tests {
             (None, std::collections::HashSet::new()),
             "the selection was not left as it was"
         );
-        std::fs::remove_dir_all(std::path::Path::new(&path).parent().unwrap()).ok();
     }
 
     #[test]
@@ -6349,7 +6363,8 @@ mod tests {
         let _turn = crate::background::testing::turn();
         let mut st = AppState::new();
         now(&mut st, "new", json!({ "width": 200, "height": 100, "resolution": 100 })).unwrap();
-        let path = png_file("mark.png", 10, 10).display().to_string();
+        let dir = Scratch::new("place");
+        let path = dir.png("mark.png", 10, 10);
         let mark = call(&mut st, "place", json!({ "path": path, "x": 50, "y": 20 })).unwrap()["layer"].clone();
         let bounds = |st: &AppState, layer: &Value| {
             let id = LayerId(layer.as_u64().unwrap());
@@ -6400,7 +6415,6 @@ mod tests {
         let nothing = call(&mut st, "place", json!({ "path": path, "from_layer": empty })).unwrap_err();
         assert!(nothing.contains("holds nothing"), "{nothing}");
         assert!(st.active().unwrap().transform.is_none(), "a refused box was left open");
-        std::fs::remove_dir_all(std::path::Path::new(&path).parent().unwrap()).ok();
     }
 
     #[test]
@@ -6413,13 +6427,13 @@ mod tests {
         st.show_doc(a);
         // Held by a dialog while the user goes to another image.
         st.rotate_by = Some(crate::image_ops::RotateBy { degrees: 30.0, grow: true });
-        let missing = file_in("place-moved-on", "missing.png");
+        let dir = Scratch::new("place-moved-on");
+        let missing = dir.file("missing.png");
         let reply = st.call("place", &args(json!({ "document": b.0, "path": missing })), &egui::Context::default());
         st.show_doc(c);
         st.rotate_by = None;
         assert!(answered(&mut st, reply).is_err());
         assert_eq!(st.active_doc, Some(c), "taken back from where the user went");
-        std::fs::remove_dir_all(missing.parent().unwrap()).ok();
     }
 
     #[test]
@@ -6427,7 +6441,8 @@ mod tests {
         let mut st = AppState::new();
         let ctx = egui::Context::default();
         now(&mut st, "new", json!({ "width": 40, "height": 20 })).unwrap();
-        let file = |name: &str| file_in("notified", name);
+        let dir = Scratch::new("notified");
+        let file = |name: &str| dir.file(name);
         let (good, missing) = (png_at(file("good.png"), 10, 10), file("missing.png"));
         let params = args(json!({ "paths": [good, missing] }));
         let reply = st.call_from(&[], false, "open_as_layers", &params, &ctx);
@@ -6445,7 +6460,6 @@ mod tests {
         let reply = st.call_from(&[], false, "place", &args(json!({ "path": wide })), &ctx);
         answered(&mut st, reply).unwrap();
         assert!(st.messages.iter().any(|m| m.body.contains("color profile")), "{:?}", st.messages);
-        std::fs::remove_dir_all(wide.parent().unwrap()).ok();
     }
 
     #[test]
@@ -6458,7 +6472,8 @@ mod tests {
         let lower = st.docs[1].doc().layers[0].id;
         st.show_doc(a);
         st.rotate_by = Some(crate::image_ops::RotateBy { degrees: 30.0, grow: true });
-        let missing = file_in("place-layers", "missing.png");
+        let dir = Scratch::new("place-layers");
+        let missing = dir.file("missing.png");
         let reply = st.call("place", &args(json!({ "document": b.0, "path": missing })), &egui::Context::default());
         // The user, still on b, chooses its lower layer while the file is read.
         st.doc_mut(b).unwrap().select_only(lower);
@@ -6466,7 +6481,6 @@ mod tests {
         assert!(answered(&mut st, reply).is_err());
         assert_eq!(st.active_doc, Some(a), "not put back on the image the user was on");
         assert_eq!(st.doc(b).unwrap().active_layer(), Some(lower), "the layer chosen meanwhile undone");
-        std::fs::remove_dir_all(missing.parent().unwrap()).ok();
     }
 
     #[test]
@@ -6642,7 +6656,8 @@ mod tests {
         // one; opened again, they are there.
         call(&mut st, "clear_color_samplers", json!({})).unwrap();
         now(&mut st, "add_color_sampler", json!({ "x": 7, "y": 8, "shown_as": "oklch" })).unwrap();
-        let path = file_in("samplers", "pinned.opal");
+        let dir = Scratch::new("samplers");
+        let path = dir.file("pinned.opal");
         call(&mut st, "save_as", json!({ "path": path.display().to_string() })).unwrap();
         assert!(!st.active().unwrap().is_dirty(), "unsaved after saving");
         now(&mut st, "move_color_sampler", json!({ "number": 1, "x": 9 })).unwrap();
@@ -6652,6 +6667,5 @@ mod tests {
         let read = now(&mut st, "color_samplers", json!({})).unwrap();
         assert_eq!((read[0]["at"].clone(), read[0]["color"]["shown_as"].clone()), (json!([7, 8]), json!("oklch")));
         assert!(!st.active().unwrap().is_dirty(), "unsaved as opened");
-        std::fs::remove_dir_all(path.parent().unwrap()).ok();
     }
 }
