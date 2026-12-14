@@ -166,14 +166,15 @@ comes first.
   live while adjustments are previewed; read by scripts.
 
 ## A. AI selection and extraction (right after milestones 2 and N)
-Under way. Done: ONNX Runtime with DirectML, the model manager but for the non-commercial
-models, Select subject with BiRefNet (general, lite, portrait), and the AI Object tool with
-SAM 2.1 (clicks in and out of the object, a box round it; four sizes). Waiting on a decision:
-RMBG-2.0, gated on Hugging Face (downloading it needs the user's account and a token).
+Under way. Done: ONNX Runtime with DirectML, the model manager (non-commercial and gated
+models too: RMBG-2.0, downloaded with the user's own Hugging Face token, kept in Windows
+Credential Manager), Select subject with BiRefNet (general, lite, portrait) or RMBG-2.0, and
+the AI Object tool with SAM 2.1 (clicks in and out of the object, a box round it; four
+sizes).
 - ONNX Runtime with DirectML; the model manager (download on first use, license shown,
   delete from Preferences). *(new)* Models under non-commercial terms offered beside the
-  default where they do better (RMBG-2.0 for Select subject), marked so; *My use is
-  non-commercial* makes them the default (`design.md`, *AI object and paint-the-area
+  default where they do better (RMBG-2.0 for Select subject), marked so, and never the
+  default: choosing one is the user's own act (`design.md`, *AI object and paint-the-area
   selection*).
 - Select subject (BiRefNet); the AI object and paint-the-area tool (SAM 2.1); matting
   (ViTMatte) and color decontamination. *(new)* Refining an edge as one step of the recipe:

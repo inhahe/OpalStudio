@@ -3481,9 +3481,6 @@ impl AppState {
         if self.ai.store.has(model) {
             return Reply::Now(Ok(crate::ai::model_json(self, model)));
         }
-        if let Some(why) = self.download_refused(model) {
-            return Reply::Now(Err(format!("download_model: {why}")));
-        }
         let n = self.later_answer();
         self.download_model(model, Some(crate::ai::Then::Answer(n)));
         // Refused (said as the call's refusal), or under way.

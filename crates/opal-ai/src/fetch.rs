@@ -472,6 +472,12 @@ mod tests {
         let (here, _) = server(body.clone(), vec![Answer::Elsewhere(Box::leak(there.into_boxed_str()))]);
         fetch(&here, Some("let-in"), &to, bytes, pointer, &mut |_, _| {}, &go).unwrap();
         assert_eq!(asked_there.lock().unwrap()[0].authorization, None, "the token went to another host");
+        // Sent elsewhere on the same host (as Hugging Face may send it): the token goes along.
+        std::fs::remove_file(&to).unwrap();
+        let (there, asked_there) = server(body.clone(), vec![Answer::Gated]);
+        let (here, _) = server(body.clone(), vec![Answer::Elsewhere(Box::leak(there.into_boxed_str()))]);
+        fetch(&here, Some("let-in"), &to, bytes, pointer, &mut |_, _| {}, &go).unwrap();
+        assert_eq!(asked_there.lock().unwrap()[0].authorization.as_deref(), Some("Bearer let-in"));
     }
 
     #[test]

@@ -21,8 +21,10 @@ pub fn keep(token: &str) -> Result<(), String> {
     if token.is_empty() {
         return Err("Paste a token first.".into());
     }
-    // (A token is letters, digits and a few signs: anything else was pasted by mistake.)
-    if token.len() > 256 || !token.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(&b)) {
+    // (A token is hf_ and letters and digits: anything else, another service's key say, was
+    // pasted by mistake.)
+    let letters = token.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(&b));
+    if !token.starts_with("hf_") || token.len() > 256 || !letters {
         return Err("That is not a Hugging Face token: one begins hf_ and has no spaces.".into());
     }
     kept::set(KEPT, token)
@@ -138,7 +140,7 @@ mod tests {
         assert_eq!(kept::get(name), Ok(Some("hf_abc".into())));
         kept::delete(name).unwrap();
         assert_eq!(kept::get(name), Ok(None));
-        for wrong in ["", "   ", "hf_a b", "Bearer hf_abc", "hf_abc\n x"] {
+        for wrong in ["", "   ", "hf_a b", "Bearer hf_abc", "hf_abc\n x", "ghp_abc", "sk-proj-abc"] {
             assert!(keep(wrong).is_err(), "{wrong:?} kept");
         }
     }

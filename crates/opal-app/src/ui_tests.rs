@@ -3734,12 +3734,18 @@ fn a_hugging_face_token_is_kept_and_forgotten_and_a_gated_model_waits_for_one() 
     st.ai = crate::ai::Ai::new(dir.path().to_path_buf());
     st.prefs_open = true;
     st.prefs_section = crate::prefs::SECTIONS.iter().position(|s| *s == "AI models").expect("the section");
+    // A download of RMBG-2.0 begun before, and one of BiRefNet lite.
+    for id in ["rmbg-2.0", "birefnet-lite"] {
+        let m = opal_ai::catalog::model(id).unwrap();
+        st.ai.store.make(m).unwrap();
+        std::fs::write(opal_ai::fetch::part_of(&st.ai.store.path(&m.files[0])), vec![0u8; 2_000_000]).unwrap();
+    }
     h.run();
-    let downloads = |h: &Harness<'static, OpalApp>| {
-        let all: Vec<bool> = h.query_all(by().label_contains("Download")).filter(|n| n.accesskit_node().role() == egui::accesskit::Role::Button).map(|n| n.accesskit_node().is_disabled()).collect();
-        all.iter().filter(|&&d| d).count()
+    let waiting = |h: &Harness<'static, OpalApp>, label: &str| {
+        let button = |n: &egui_kittest::Node<'_>| n.accesskit_node().role() == egui::accesskit::Role::Button;
+        h.query_all(by().label_contains(label)).filter(|n| button(n) && n.accesskit_node().is_disabled()).count()
     };
-    assert_eq!(downloads(&h), 1, "RMBG-2.0's Download does not wait for a token");
+    assert_eq!(waiting(&h, "Go on"), 1, "RMBG-2.0's Go on does not wait for a token");
     h.get_by_label("Token").scroll_to_me();
     h.run();
     h.get_by_label("Token").focus();
@@ -3751,7 +3757,7 @@ fn a_hugging_face_token_is_kept_and_forgotten_and_a_gated_model_waits_for_one() 
     assert_eq!(crate::secret::token(), Ok(Some("hf_test_token".into())));
     assert!(h.query(by().label_contains("A token of yours is kept")).is_some(), "not said to be kept");
     assert!(h.query(by().predicate(|n| n.value().as_deref() == Some("hf_test_token"))).is_none(), "shown again");
-    assert_eq!(downloads(&h), 0, "RMBG-2.0's Download still waits");
+    assert_eq!(waiting(&h, "Go on"), 0, "RMBG-2.0's Go on still waits");
     render(&mut h, "ai-models-token");
     h.get_by_label("Forget it").click();
     h.run();

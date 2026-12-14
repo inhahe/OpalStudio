@@ -958,9 +958,16 @@ keeps what is in both).
   Studio/Hugging Face token*, persisted on this computer alone, not roaming), never in the
   preferences file nor anywhere else the editor writes, and never shown again: *Forget it*
   takes it away. It is read when such a download begins and sent to Hugging Face alone (see
-  *Models*, *Fetching*). Without one, the download is refused, saying what to do (accept the
-  terms, make a token, keep it); refused by Hugging Face, it says which: the token not
-  accepted (401), or the account not let in yet (403). Scripts can neither see nor set it:
+  *Models*, *Fetching*), read once for a download (what is read is what is sent). Without
+  one, the download is refused, saying what to do (accept the terms, make a token of the Read
+  type, keep it). Refused by Hugging Face: a token not accepted (401) is forgotten, so that
+  another can be kept, and the user told to make one; a 403 is the account not let in yet, or
+  a fine-grained token not allowed to read gated repositories (Hugging Face does not say
+  which), and both are said. Only what begins `hf_` is kept: another service's key, pasted by
+  mistake, is refused at once. Whether one is kept is looked at again, while shown, once two
+  seconds have passed (`Ai::token_kept`), since it may be kept or forgotten elsewhere (in
+  Credential Manager itself, or by another editor); a token that cannot be read says why.
+  Scripts can neither see nor set it:
   `download_model` of a gated model is refused without one, and the `models` query says which
   models are gated (`gated`: their page) and which licenses allow commercial use. Elsewhere
   than Windows, and in tests, it is kept only while the editor runs.

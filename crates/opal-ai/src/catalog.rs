@@ -421,6 +421,8 @@ mod tests {
             assert!(m.memory.processor > m.bytes() && m.memory.card > m.bytes() / 2, "{}", m.id);
             // A model the user may not use for paid work is never one they are given unasked.
             assert!(m.license.commercial || !std::ptr::eq(default_for(m.task), m), "{}", m.id);
+            // (The AI Object tool reads logits, whatever a model says: see `object`.)
+            assert!(m.task == Task::Subject || m.output == Output::Logits, "{}", m.id);
         }
         assert_eq!(default_for(Task::Subject).id, "birefnet-general");
         assert_eq!(default_for(Task::Object).id, "sam2.1-base-plus");
