@@ -248,7 +248,8 @@ pub enum Extent {
     Nothing,
     /// Nothing outside this rectangle (the smallest that holds every pixel selected at all).
     Within(IRect),
-    /// Without bound: every pixel far enough out (the mask has been inverted).
+    /// Without bound: every pixel far enough out (the mask has been inverted, or feathered
+    /// along a curve whose outer end is above 0).
     Unbounded,
 }
 

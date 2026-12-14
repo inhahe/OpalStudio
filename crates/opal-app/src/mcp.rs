@@ -279,7 +279,6 @@ fn made_tools() -> Value {
                                     "type": "array",
                                     "items": point,
                                     "minItems": 1,
-                                    "maxItems": opal_core::modify::MOST_FALLOFF_POINTS,
                                 },
                                 // (The selection query tells it capitalized.)
                                 "interpolation": {
@@ -289,11 +288,17 @@ fn made_tools() -> Value {
                                 "periodic": { "const": false },
                             },
                             "required": ["points"],
+                            "additionalProperties": false,
                         });
                         json!({
                             "oneOf": [
                                 { "type": "string", "enum": p["choices"] },
-                                { "type": "object", "properties": { "custom": curve }, "required": ["custom"] },
+                                {
+                                    "type": "object",
+                                    "properties": { "custom": curve },
+                                    "required": ["custom"],
+                                    "additionalProperties": false,
+                                },
                             ],
                         })
                     }

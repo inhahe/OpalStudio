@@ -88,12 +88,13 @@ pub enum Kind {
 /// The help on a falloff given to a call, what a curve of its own is included.
 const FALLOFF_HELP: &str = "\"gaussian\" (as a Gaussian blur's edge), \"linear\" (straight), or a curve of its own, \
                             {\"custom\": {\"points\": [[x, y], ...]}}: x across the falloff from its outer edge (0) to \
-                            its inner (1), y how selected a pixel there is (0 to 1); 256 points at most, joined smoothly \
+                            its inner (1), y how selected a pixel there is (0 to 1), joined smoothly \
                             unless \"interpolation\" says \"linear\" or \"spline\".";
 
 /// The falloff given as `falloff` (checked: see [`Kind::Falloff`]), if one is.
 fn given_falloff(args: &Args) -> Option<opal_core::modify::Falloff> {
-    args.get("falloff").map(|v| serde_json::from_value(v.clone()).expect("checked as a falloff"))
+    use serde::Deserialize;
+    args.get("falloff").map(|v| opal_core::modify::Falloff::deserialize(v).expect("checked as a falloff"))
 }
 
 /// What a parameter left out stands for.
@@ -831,7 +832,8 @@ const QUERIES: &[(&str, &str, &[Param])] = &[
     (
         "selection",
         "What is selected in an image: the rectangle round it, as [x, y, width, height] from the canvas's \
-         corner (null if nothing is; \"unbounded\" where it reaches past every edge, inverted), and the \
+         corner (null if nothing is; \"unbounded\" where it reaches past every edge, inverted or feathered along a \
+         curve whose outer end is above 0), and the \
          steps that made it, in order: shapes (rectangles and ellipses, by their middle, size and angle, \
          and how each combines), inversions, grow steps (by, corners), feather steps (width, side, \
          falloff), smooth steps (radius) and border steps (width, side), as grow_selection, \
@@ -2317,29 +2319,36 @@ fn check_value(p: &Param, value: &Value) -> Result<(), String> {
             (min..=opal_core::selection::MOST_POINTS).contains(&a.len()) && a.iter().all(point)
         }),
         Kind::Outline => given_outline(value, true).is_some(),
-        Kind::Falloff => match serde_json::from_value::<opal_core::modify::Falloff>(value.clone()) {
-            // A curve made other than given (a point moved within 0 to 1, or one too near the
-            // next taken out), or not given as an object of points: refused, not changed quietly.
-            Ok(opal_core::modify::Falloff::Custom(curve)) => {
-                let given = value
-                    .pointer("/custom/points")
-                    .and_then(|p| serde_json::from_value::<Vec<[f64; 2]>>(p.clone()).ok());
-                let mut given = given.unwrap_or_default();
-                given.sort_by(|a, b| a[0].total_cmp(&b[0]));
-                if given != curve.points() {
-                    return Err(format!(
-                        "\"{name}\"'s curve must be {{\"custom\": {{\"points\": [[x, y], ...]}}}}, each point within 0 to 1 \
-                         and at least {} across from the next",
-                        opal_core::curve::MIN_GAP
-                    ));
-                }
-                true
+        Kind::Falloff => {
+            use serde::Deserialize;
+            // A name, or an object of a curve alone (not a name as an object's key).
+            let curve_given = value.as_object().is_some_and(|o| o.len() == 1 && o.contains_key("custom"));
+            if value.is_object() && !curve_given {
+                return Err(format!("\"{name}\" must be {}, not {value}", kind_text(p.kind)));
             }
-            Ok(_) => true,
-            // A name not one of them, or a curve not right: said so.
-            Err(why) if value.is_object() => return Err(format!("\"{name}\" is not a falloff's curve: {why}")),
-            Err(_) => false,
-        },
+            match opal_core::modify::Falloff::deserialize(value) {
+                // A curve made other than given (a point moved within 0 to 1, or one too near
+                // the next taken out), or not given as an object of points: refused, not
+                // changed quietly.
+                Ok(opal_core::modify::Falloff::Custom(curve)) => {
+                    let given = value.pointer("/custom/points").and_then(|p| Vec::<[f64; 2]>::deserialize(p).ok());
+                    let mut given = given.unwrap_or_default();
+                    given.sort_by(|a, b| a[0].total_cmp(&b[0]));
+                    if given != curve.points() {
+                        return Err(format!(
+                            "\"{name}\"'s curve must be {{\"custom\": {{\"points\": [[x, y], ...]}}}}, each point \
+                             within 0 to 1 and at least {} across from the next",
+                            opal_core::curve::MIN_GAP
+                        ));
+                    }
+                    true
+                }
+                Ok(_) => true,
+                // A name not one of them, or a curve not right: said so.
+                Err(why) if value.is_object() => return Err(format!("\"{name}\" is not a falloff's curve: {why}")),
+                Err(_) => false,
+            }
+        }
     };
     if ok { Ok(()) } else { Err(format!("\"{name}\" must be {}, not {value}", kind_text(p.kind))) }
 }

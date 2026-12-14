@@ -69,7 +69,7 @@ pub enum Side {
 
 /// The shape of a feather's falloff across its width.
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "snake_case", try_from = "FalloffData")]
+#[serde(rename_all = "snake_case")]
 pub enum Falloff {
     /// As a Gaussian blur's edge: gentle at both ends.
     #[default]
@@ -77,38 +77,17 @@ pub enum Falloff {
     /// Straight.
     Linear,
     /// The user's own: how selected a pixel `x` of the way across the falloff is, from its
-    /// outer edge (0) to its inner (1). Not periodic, and of [`MOST_FALLOFF_POINTS`] points at
-    /// most.
-    Custom(Curve),
+    /// outer edge (0) to its inner (1). Not periodic (refused when read).
+    Custom(#[serde(deserialize_with = "falloff_curve")] Curve),
 }
 
-/// The most points a custom falloff's curve may have (more are a damaged or hostile file's,
-/// or call's).
-pub const MOST_FALLOFF_POINTS: usize = 256;
-
-/// A falloff as stored or given, checked before it becomes a [`Falloff`].
-#[derive(serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum FalloffData {
-    Gaussian,
-    Linear,
-    Custom(Curve),
-}
-
-impl TryFrom<FalloffData> for Falloff {
-    type Error = String;
-
-    fn try_from(d: FalloffData) -> Result<Falloff, String> {
-        Ok(match d {
-            FalloffData::Gaussian => Falloff::Gaussian,
-            FalloffData::Linear => Falloff::Linear,
-            FalloffData::Custom(c) if c.is_periodic() => return Err("a falloff's curve does not wrap round".into()),
-            FalloffData::Custom(c) if c.points().len() > MOST_FALLOFF_POINTS => {
-                return Err(format!("a falloff's curve has {MOST_FALLOFF_POINTS} points at most"));
-            }
-            FalloffData::Custom(c) => Falloff::Custom(c),
-        })
+/// A custom falloff's curve, read: refused if it wraps round, as a falloff's does not.
+fn falloff_curve<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Curve, D::Error> {
+    let curve = <Curve as serde::Deserialize>::deserialize(d)?;
+    if curve.is_periodic() {
+        return Err(serde::de::Error::custom("a falloff's curve does not wrap round"));
     }
+    Ok(curve)
 }
 
 impl Falloff {
@@ -713,12 +692,12 @@ mod tests {
         )
         .unwrap();
         assert_eq!(linear.curve().interpolation, Interpolation::Linear);
-        // Refused: a curve that wraps round, one of too many points, none at all.
+        // Refused: a curve that wraps round, one of no points, one with a key not a curve's.
         let wraps = serde_json::json!({ "custom": { "points": [[0, 0], [0.5, 1]], "periodic": true } });
         assert!(serde_json::from_value::<Falloff>(wraps).is_err());
-        let many: Vec<[f64; 2]> = (0..=MOST_FALLOFF_POINTS).map(|i| [i as f64 / 300.0, 0.5]).collect();
-        assert!(serde_json::from_value::<Falloff>(serde_json::json!({ "custom": { "points": many } })).is_err());
         assert!(serde_json::from_value::<Falloff>(serde_json::json!({ "custom": { "points": [] } })).is_err());
+        let typo = serde_json::json!({ "custom": { "points": [[0, 0], [1, 1]], "interpolaton": "linear" } });
+        assert!(serde_json::from_value::<Falloff>(typo).is_err());
     }
 
     #[test]

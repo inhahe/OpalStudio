@@ -24,7 +24,8 @@ pub enum Interpolation {
     Spline,
 }
 
-/// The smallest horizontal distance kept between neighboring points.
+/// The horizontal distance kept between neighboring points as they are added or moved. (A
+/// curve read keeps points a little nearer, as rounding leaves them: see [`Curve::new`].)
 pub const MIN_GAP: f64 = 1e-3;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -38,8 +39,9 @@ pub struct Curve {
 }
 
 /// A curve as stored, checked before it becomes a [`Curve`]: smooth and not periodic unless
-/// it says.
+/// it says; a key not one of these refused (a script's misspelt one would be lost).
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct CurveData {
     points: Vec<[f64; 2]>,
     #[serde(default)]

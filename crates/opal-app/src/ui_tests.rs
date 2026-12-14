@@ -3652,13 +3652,22 @@ fn a_feather_s_falloff_is_a_curve_drawn_in_its_dialog() {
     assert_eq!(curve.points().len(), 7, "{:?}", curve.points());
     assert!(curve.eval(0.5) < 0.01, "{}", curve.eval(0.5));
     render(&mut h, "feather-curve");
-    // OK: the feather's, once what it makes is shown.
+    // Linear chosen to compare, then the curve again: the one drawn, not started anew.
+    for name in ["Linear", crate::dialogs::CUSTOM_FALLOFF] {
+        h.get(by().label("Falloff").role(Role::ComboBox)).click();
+        h.run();
+        h.get_by_label(name).click();
+        h.run();
+    }
+    assert_eq!(falloff(&h), Falloff::Custom(curve.clone()), "the curve drawn was lost");
+    // OK: the feather's, once what it makes is shown (worked out off the interface thread).
     h.get_by_label("OK").click();
-    for _ in 0..20 {
+    for _ in 0..1000 {
         h.run();
         if h.state().state().modifying.is_none() {
             break;
         }
+        std::thread::sleep(std::time::Duration::from_millis(5));
     }
     let d = h.state().state().active().unwrap();
     let steps = d.pixel_selection().unwrap().steps().to_vec();
@@ -3666,42 +3675,6 @@ fn a_feather_s_falloff_is_a_curve_drawn_in_its_dialog() {
         matches!(steps.last(), Some(Step::Feather { falloff: Falloff::Custom(c), .. }) if *c == curve),
         "{steps:?}"
     );
-}
-
-/// A curve editor given the most points its curve may have adds none past them: a drag on
-/// empty space then adds nothing (the Feather dialog's may have no more than a file or a call
-/// may give a falloff).
-#[test]
-fn a_curve_editor_adds_no_point_past_the_most_it_may_have() {
-    use egui::accesskit::Role;
-    use egui_kittest::kittest::by;
-    use opal_core::curve::Curve;
-    let mut h = egui_kittest::Harness::new_ui_state(
-        |ui, curve: &mut Curve| {
-            let opts = crate::curve_editor::Options {
-                most_points: Some(3),
-                ..crate::curve_editor::Options::large("most", "Test curve")
-            };
-            crate::curve_editor::curve_editor(ui, curve, &opts);
-        },
-        Curve::identity(),
-    );
-    // (The app's fonts: a point's tooltip has an arrow.)
-    crate::theme::install_fonts(&h.ctx);
-    h.run();
-    let editor = h.get(by().label("Test curve").role(Role::Canvas)).rect().shrink(4.0);
-    let at = |x: f32, y: f32| egui::pos2(editor.left() + x * editor.width(), editor.bottom() - y * editor.height());
-    for (x, y) in [(0.3, 0.6), (0.7, 0.2)] {
-        h.drag_at(at(x, y));
-        h.run();
-        for dy in [0.02, 0.05] {
-            h.hover_at(at(x, y + dy));
-            h.run();
-        }
-        h.drop_at(at(x, y + 0.05));
-        h.run();
-    }
-    assert_eq!(h.state().points().len(), 3, "{:?}", h.state().points());
 }
 
 /// The toggle of the line saying what x and y measure, its stop for Tab, is read out as the

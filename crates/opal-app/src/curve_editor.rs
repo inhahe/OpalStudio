@@ -20,15 +20,13 @@ pub struct Options<'a> {
     pub x_gradient: Option<&'a dyn Fn(f64) -> Color32>,
     /// Whether to offer the interpolation choice below the graph.
     pub show_interpolation: bool,
-    /// The most points the curve may be given (a drag on empty space adds none past them).
-    pub most_points: Option<usize>,
 }
 
 impl<'a> Options<'a> {
     /// A compact editor, as in a settings row, of the curve read out as `label`.
     pub fn small(id_salt: &'a str, label: &'a str) -> Options<'a> {
         let size = egui::vec2(180.0, 120.0);
-        Options { id_salt, label, size, histogram: None, x_gradient: None, show_interpolation: true, most_points: None }
+        Options { id_salt, label, size, histogram: None, x_gradient: None, show_interpolation: true }
     }
 
     /// A roomy editor, as in a dialog, of the curve read out as `label`.
@@ -38,6 +36,9 @@ impl<'a> Options<'a> {
 }
 
 const GRAB_RADIUS: f32 = 7.0;
+
+/// What the menu of how a curve's points are joined is labeled.
+pub const JOINED: &str = "Points joined";
 const GRADIENT_HEIGHT: f32 = 10.0;
 
 /// Shows an editable curve. The response is marked changed when the curve changes.
@@ -46,7 +47,8 @@ pub fn curve_editor(ui: &mut egui::Ui, curve: &mut Curve, opts: &Options<'_>) ->
     let inner = ui.vertical(|ui| {
         let extra = if opts.x_gradient.is_some() { GRADIENT_HEIGHT + 2.0 } else { 0.0 };
         let (outer, response) = ui.allocate_exact_size(opts.size + egui::vec2(0.0, extra), Sense::click_and_drag());
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Canvas, true, opts.label));
+        let enabled = ui.is_enabled();
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Canvas, enabled, opts.label));
         let rect = Rect::from_min_size(outer.min, opts.size).shrink(4.0);
         let id = response.id;
         let to_screen = |p: [f64; 2]| {
@@ -70,16 +72,14 @@ pub fn curve_editor(ui: &mut egui::Ui, curve: &mut Curve, opts: &Options<'_>) ->
         if response.drag_started()
             && let Some(pos) = response.interact_pointer_pos()
         {
-            let full = opts.most_points.is_some_and(|most| curve.points().len() >= most);
-            dragging = match nearest(pos, curve) {
-                Some(i) => Some(i),
-                None if full => None,
+            dragging = Some(match nearest(pos, curve) {
+                Some(i) => i,
                 None => {
                     let [x, y] = to_curve(pos);
                     changed = true;
-                    Some(curve.insert(x, y))
+                    curve.insert(x, y)
                 }
-            };
+            });
         }
         if response.dragged()
             && let (Some(i), Some(pos)) = (dragging, response.interact_pointer_pos())
@@ -172,12 +172,7 @@ pub fn curve_editor(ui: &mut egui::Ui, curve: &mut Curve, opts: &Options<'_>) ->
         let shown = hovered.or(dragging).and_then(|i| curve.points().get(i).copied());
         let response = match shown {
             Some([x, y]) => response.on_hover_text(format!("{x:.3} → {y:.3}")),
-            None => match opts.most_points {
-                Some(most) if curve.points().len() >= most => response.on_hover_text(format!(
-                    "It has the {most} points it may have: drag one to move it; right-click one to remove it."
-                )),
-                _ => response.on_hover_text("Drag to add or move a point; right-click a point to remove it."),
-            },
+            None => response.on_hover_text("Drag to add or move a point; right-click a point to remove it."),
         };
 
         if opts.show_interpolation {
@@ -186,23 +181,21 @@ pub fn curve_editor(ui: &mut egui::Ui, curve: &mut Curve, opts: &Options<'_>) ->
                 Interpolation::Smooth => "Smooth (no overshoot)",
                 Interpolation::Spline => "Spline (may overshoot)",
             };
-            let menu = egui::ComboBox::from_id_salt(("interp", opts.id_salt))
-                .selected_text(label(curve.interpolation))
-                .show_ui(ui, |ui| {
-                    for i in [Interpolation::Smooth, Interpolation::Linear, Interpolation::Spline] {
-                        if ui.selectable_label(curve.interpolation == i, label(i)).clicked() && curve.interpolation != i
-                        {
-                            curve.interpolation = i;
-                            changed = true;
+            ui.horizontal(|ui| {
+                let named = ui.label(JOINED);
+                let menu = egui::ComboBox::from_id_salt(("interp", opts.id_salt))
+                    .selected_text(label(curve.interpolation))
+                    .show_ui(ui, |ui| {
+                        for i in [Interpolation::Smooth, Interpolation::Linear, Interpolation::Spline] {
+                            if ui.selectable_label(curve.interpolation == i, label(i)).clicked()
+                                && curve.interpolation != i
+                            {
+                                curve.interpolation = i;
+                                changed = true;
+                            }
                         }
-                    }
-                });
-            menu.response.widget_info(|| {
-                egui::WidgetInfo::labeled(
-                    egui::Role::ComboBox,
-                    true,
-                    format!("{}: how its points are joined", opts.label),
-                )
+                    });
+                let _ = menu.response.labelled_by(named.id);
             });
         }
         response

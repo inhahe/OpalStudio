@@ -882,14 +882,14 @@ fn modifier_fields(
     use opal_core::selection::Step;
     // A menu of `options`, each with its name, the one `value` is marked.
     fn choice<T: PartialEq + Copy>(ui: &mut egui::Ui, label: &str, salt: &str, value: &mut T, options: &[(T, &str)]) {
-        ui.label(label);
+        let named = ui.label(label);
         let shown = options.iter().find(|(v, _)| v == value).map_or("", |(_, name)| *name);
         let menu = egui::ComboBox::from_id_salt(salt).selected_text(shown).show_ui(ui, |ui| {
             for (v, name) in options {
                 ui.selectable_value(value, *v, *name);
             }
         });
-        menu.response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, label));
+        let _ = menu.response.labelled_by(named.id);
         ui.end_row();
     }
     match step {
@@ -914,19 +914,16 @@ fn modifier_fields(
                 ui.end_row();
                 let sides = [(Side::Inward, "Inward"), (Side::Outward, "Outward"), (Side::Centered, "Centered")];
                 choice(ui, "Falls off", "feather-side", side, &sides);
-                ui.label("Falloff");
-                falloff_menu(ui, falloff);
+                let named = ui.label("Falloff");
+                falloff_menu(ui, falloff, named.id);
                 ui.end_row();
             });
             if let Falloff::Custom(curve) = falloff {
                 ui.add_space(4.0);
-                // (No more points than a file or a call may give it.)
-                let most_points = Some(opal_core::modify::MOST_FALLOFF_POINTS);
-                let opts = crate::curve_editor::Options {
-                    most_points,
-                    ..crate::curve_editor::Options::large("feather-curve", FALLOFF_CURVE)
-                };
-                crate::curve_editor::curve_editor(ui, curve, &opts);
+                let opts = crate::curve_editor::Options::large("feather-curve", FALLOFF_CURVE);
+                if crate::curve_editor::curve_editor(ui, curve, &opts).changed() {
+                    ui.data_mut(|d| d.insert_temp(drawn_falloff_id(), curve.clone()));
+                }
                 ui.label(
                     RichText::new(
                         "Across the falloff, from its outer edge (left) to its inner edge (right): how selected \
@@ -935,6 +932,27 @@ fn modifier_fields(
                     .small()
                     .color(palette.weak_text),
                 );
+                // Ends not at 0 and 1 reach past the falloff, far off too: said, as a slip of a
+                // pixel would otherwise select the whole plane faintly, unseen.
+                let percent = |v: f64| crate::number_field::show_number(v * 100.0, 0..=1);
+                let (outer, inner) = (curve.eval(0.0), curve.eval(1.0));
+                let warn = |ui: &mut egui::Ui, text: String| {
+                    ui.label(RichText::new(text).small().color(palette.changed));
+                };
+                if outer > 0.0 {
+                    let text = format!(
+                        "Its left end is at {}%: all outside the falloff, as far as there is, is that much selected.",
+                        percent(outer)
+                    );
+                    warn(ui, text);
+                }
+                if inner < 1.0 {
+                    let text = format!(
+                        "Its right end is at {}%: all inside the falloff is only that much selected.",
+                        percent(inner)
+                    );
+                    warn(ui, text);
+                }
             }
         }
         Step::Smooth { radius } => {
@@ -972,9 +990,15 @@ pub const CUSTOM_FALLOFF: &str = "Custom curve";
 /// What the editor of a feather's falloff curve is read out as.
 pub const FALLOFF_CURVE: &str = "Falloff curve";
 
-/// A menu of a feather's falloffs: Gaussian, linear, or a curve of the user's own, which
-/// starts as the shape chosen before it.
-fn falloff_menu(ui: &mut egui::Ui, falloff: &mut opal_core::modify::Falloff) {
+/// Where the curve last drawn in a Feather dialog is kept, for the session.
+fn drawn_falloff_id() -> egui::Id {
+    egui::Id::unique("feather-drawn-curve")
+}
+
+/// A menu of a feather's falloffs, labeled by `named`: Gaussian, linear, or a curve of the
+/// user's own, which starts as the curve last drawn (switching away and back keeps it), else
+/// as the shape chosen before it.
+fn falloff_menu(ui: &mut egui::Ui, falloff: &mut opal_core::modify::Falloff, named: egui::Id) {
     use opal_core::modify::Falloff;
     let shown = match falloff {
         Falloff::Gaussian => "Gaussian",
@@ -989,10 +1013,11 @@ fn falloff_menu(ui: &mut egui::Ui, falloff: &mut opal_core::modify::Falloff) {
         }
         let custom = matches!(falloff, Falloff::Custom(_));
         if ui.selectable_label(custom, CUSTOM_FALLOFF).clicked() && !custom {
-            *falloff = Falloff::Custom(falloff.curve());
+            let drawn = ui.data(|d| d.get_temp::<opal_core::curve::Curve>(drawn_falloff_id()));
+            *falloff = Falloff::Custom(drawn.unwrap_or_else(|| falloff.curve()));
         }
     });
-    menu.response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, "Falloff"));
+    let _ = menu.response.labelled_by(named);
 }
 
 fn preferences(ctx: &egui::Context, st: &mut AppState) {

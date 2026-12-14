@@ -601,17 +601,20 @@ pixel grid, only by quarter turns and flips. Otherwise the selection up to them 
 its mask.
 
 A feather's falloff may be a curve of the user's own (`Falloff::Custom`): *Custom curve* in
-the Feather dialog's menu shows the curve editor, starting as the shape chosen before it
-(`Falloff::curve`: Linear's straight line, the Gaussian's through six points of it); x runs
-across the falloff from its outer edge to its inner, y is how selected a pixel there is. It
-need not reach 0 or 1 at its ends: what lies beyond the falloff, inside or out, is as
-selected as its end there says, far off too. The selection panel's button opens it as it
-was, to change. Its curve is prepared once for a feather (`curve::Sampler`), not at each
-pixel. Scripts give it as `{"custom": {"points": [[x, y], …]}}` (`interpolation` "linear",
-"smooth" or "spline", smooth if not given), as the `selection` query tells it. A curve that
-wraps round, or of more than 256 points (`MOST_FALLOFF_POINTS`), is refused, by a call or in
-a file; one with a point outside 0 to 1, by a call (a file's is moved within, as any curve
-read is).
+the Feather dialog's menu shows the curve editor, starting as the curve last drawn in a
+Feather dialog this session (so that Gaussian or Linear chosen to compare loses nothing),
+else as the shape chosen before it (`Falloff::curve`: Linear's straight line, the Gaussian's
+through six points of it); x runs across the falloff from its outer edge to its inner, y is
+how selected a pixel there is. It need not reach 0 or 1 at its ends: what lies beyond the
+falloff, inside or out, is as selected as its end there says, far off too, and the dialog
+says so when an end is not (a pixel's slip would otherwise select the whole plane faintly,
+unseen). The selection panel's button opens it as it was, to change. Its curve is prepared
+once for a feather (`curve::Sampler`), not at each pixel. Scripts give it as
+`{"custom": {"points": [[x, y], …]}}` (`interpolation` "linear", "smooth" or "spline", either
+case, smooth if not given), as the `selection` query tells it. A curve that wraps round, or
+with a key not a curve's, is refused, by a call or in a file; one that would be made other
+than given (a point outside 0 to 1, or nearer the next than the gap points keep), by a call.
+Its points need no cap: a curve keeps them at least a thousandth apart across.
 
 ### The outline tool
 
