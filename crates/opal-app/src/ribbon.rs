@@ -21,6 +21,14 @@ const LABEL_H: f32 = 16.0;
 const SINGLE_H: f32 = 30.0;
 const GROUP_PAD: f32 = 6.0;
 const TOOL_SIZE: f32 = 30.0;
+/// From the tools' right end to the groups' left, the separator between.
+const TOOLS_GAP: f32 = 10.0;
+/// Between two tabs.
+const TAB_GAP: f32 = 2.0;
+/// The command search box's least width, and the room kept besides it at the tab row's
+/// right end (the size toggle) and between it and the last tab.
+const SEARCH_MIN_W: f32 = 120.0;
+const SEARCH_ROOM: f32 = 60.0;
 
 /// How a group is drawn, from roomiest to most compact.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -243,66 +251,119 @@ pub fn ribbon_ui(ui: &mut egui::Ui, st: &mut AppState) {
     st.ribbon.hovered_tool = None;
     st.ribbon.hovered_group = None;
     let tabs = tab_keytips();
-    tab_row(ui, st, &tabs);
     let tools_here = st.prefs.choice("ui.tools") == "ribbon";
     let single = single_line(st);
+    // The tools' width, when they are on the ribbon: the tabs begin after them.
+    let tools_w = tools_here.then(|| tools_width(single));
+    let tabs_after_tools = tab_row(ui, st, &tabs, tools_w);
     let body_h = if single { SINGLE_H } else { LARGE_H + LABEL_H + 4.0 };
     let (body, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), body_h), Sense::hover());
     let painter = ui.painter_at(body);
     painter.rect_filled(body, 0.0, st.palette.ribbon);
     let mut x = body.left() + 6.0;
-    if tools_here {
-        let w = tools_group(ui, st, Rect::from_min_max(Pos2::new(x, body.top()), body.max), single);
+    if let Some(w) = tools_w {
+        tools_group(ui, st, Rect::from_min_max(Pos2::new(x, body.top()), body.max), single);
         x += w;
+        // (Carried on from the tab row's, when the tabs begin after the tools.)
+        let top = if tabs_after_tools { body.top() } else { body.top() + 4.0 };
         painter.rect_filled(
-            Rect::from_min_max(Pos2::new(x + 2.0, body.top() + 4.0), Pos2::new(x + 4.0, body.bottom() - 4.0)),
-            1.0,
+            Rect::from_min_max(Pos2::new(x + 2.0, top), Pos2::new(x + 4.0, body.bottom() - 4.0)),
+            0.0,
             st.palette.separator,
         );
-        x += 10.0;
+        x += TOOLS_GAP;
     }
     let tab = st.ribbon.tab.min(RIBBON.len() - 1);
     let area = Rect::from_min_max(Pos2::new(x, body.top()), Pos2::new(body.right() - 6.0, body.bottom()));
     groups(ui, st, tab, area, single);
 }
 
-fn tab_row(ui: &mut egui::Ui, st: &mut AppState, keys: &[char]) {
+/// The tab row: the tabs, and at the right end the command search and the ribbon size
+/// toggle. `tools` is the tools' width when they are on the ribbon. The tabs begin after
+/// them, over the groups the tabs change, and the tools' block fills the row above them as
+/// well; unless the tabs would not fit there, when they begin at the left. Returns whether
+/// they begin after the tools.
+///
+/// The tabs bear a menu bar's names, so they are drawn as tabs, not as a menu bar's words:
+/// each a shape of its own, the one shown taller, with the accent along its top and open
+/// into the ribbon below, a line running under the others.
+fn tab_row(ui: &mut egui::Ui, st: &mut AppState, keys: &[char], tools: Option<f32>) -> bool {
     let (row, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), TAB_HEIGHT), Sense::hover());
-    ui.painter().rect_filled(row, 0.0, st.palette.tab_bar);
-    let mut x = row.left() + 8.0;
+    let painter = ui.painter().clone();
+    let p = st.palette;
+    painter.rect_filled(row, 0.0, p.tab_bar);
     let font = FontId::proportional(13.5);
+    let widths: Vec<f32> = RIBBON
+        .iter()
+        .map(|t| painter.layout_no_wrap(t.name.to_owned(), font.clone(), Color32::WHITE).size().x + 24.0)
+        .collect();
+    let tabs_w: f32 = widths.iter().map(|w| w + TAB_GAP).sum();
+    let after_tools = tools
+        .map(|w| row.left() + 6.0 + w + TOOLS_GAP)
+        .filter(|&x| x + tabs_w <= row.right() - SEARCH_MIN_W - SEARCH_ROOM);
+    let mut x = after_tools.unwrap_or(row.left() + 6.0);
+    // The line the tabs stand on, the ribbon's top edge, from the tools' separator.
+    let line_from = match after_tools {
+        Some(x) => {
+            // (The separator's place in the ribbon below: see `ribbon_ui`.)
+            let sep = x - TOOLS_GAP + 2.0;
+            painter.rect_filled(Rect::from_min_max(row.min, Pos2::new(sep, row.bottom())), 0.0, p.ribbon);
+            painter.rect_filled(
+                Rect::from_min_max(Pos2::new(sep, row.top() + 4.0), Pos2::new(sep + 2.0, row.bottom())),
+                0.0,
+                p.separator,
+            );
+            sep + 2.0
+        }
+        None => row.left(),
+    };
+    painter.rect_filled(
+        Rect::from_min_max(Pos2::new(line_from, row.bottom() - 1.0), row.max),
+        0.0,
+        p.separator,
+    );
+    let radius = egui::CornerRadius { nw: 5, ne: 5, sw: 0, se: 0 };
+    let inner_radius = egui::CornerRadius { nw: 4, ne: 4, sw: 0, se: 0 };
     for (i, t) in RIBBON.iter().enumerate() {
-        let w = ui.painter().layout_no_wrap(t.name.to_owned(), font.clone(), Color32::WHITE).size().x + 24.0;
-        let rect = Rect::from_min_size(Pos2::new(x, row.top() + 2.0), Vec2::new(w, TAB_HEIGHT - 2.0));
+        let w = widths[i];
+        let rect = Rect::from_min_max(Pos2::new(x, row.top() + 2.0), Pos2::new(x + w, row.bottom()));
         let r = ui.interact(rect, ui.scope_id().with(("ribbon-tab", i)), Sense::click());
         let selected = st.ribbon.tab == i;
         r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, selected, t.name));
+        let shape = if selected { rect } else { rect.with_min_y(row.top() + 5.0) };
+        let fill = if selected {
+            p.ribbon
+        } else {
+            p.tab_bar.lerp_to_gamma(p.ribbon, if r.hovered() { 0.8 } else { 0.35 })
+        };
+        painter.rect_filled(shape, radius, p.separator);
+        // The one shown covers the line, open into the ribbon; the others stand on it.
+        let bottom = if selected { row.bottom() } else { row.bottom() - 1.0 };
+        let inner = Rect::from_min_max(shape.min + Vec2::splat(1.0), Pos2::new(shape.right() - 1.0, bottom));
+        painter.rect_filled(inner, inner_radius, fill);
         if selected {
-            ui.painter().rect_filled(rect, egui::CornerRadius { nw: 5, ne: 5, sw: 0, se: 0 }, st.palette.ribbon);
-            ui.painter().rect_filled(
-                Rect::from_min_max(
-                    Pos2::new(rect.left() + 8.0, rect.bottom() - 3.0),
-                    Pos2::new(rect.right() - 8.0, rect.bottom() - 1.0),
-                ),
-                1.0,
-                st.palette.accent,
-            );
-        } else if r.hovered() {
-            ui.painter().rect_filled(
-                rect,
-                egui::CornerRadius { nw: 5, ne: 5, sw: 0, se: 0 },
-                st.palette.ribbon.gamma_multiply(0.6),
-            );
+            painter.rect_filled(Rect::from_min_size(inner.min, Vec2::new(inner.width(), 2.0)), inner_radius, p.accent);
         }
-        let color = if selected { st.palette.strong_text } else { st.palette.weak_text };
-        ui.painter().text(rect.center(), Align2::CENTER_CENTER, t.name, font.clone(), color);
+        let color = if selected || r.hovered() { p.strong_text } else { p.weak_text };
+        painter.text(shape.center(), Align2::CENTER_CENTER, t.name, font.clone(), color);
+        let r = r.on_hover_ui(|ui| {
+            ui.label(RichText::new(format!("{} tab", t.name)).strong());
+            let groups: Vec<&str> = t.groups.iter().map(|g| g.name).collect();
+            let groups = groups.join(", ");
+            ui.label(if selected {
+                format!("Its commands are on the ribbon below: {groups}.")
+            } else {
+                format!("Click it to show its commands on the ribbon below: {groups}.")
+            });
+            ui.label(RichText::new(format!("Alt+{}", keys[i])).color(p.weak_text));
+        });
         if r.clicked() {
             st.ribbon.tab = i;
         }
         if st.ribbon.keytips == Keytips::Tabs {
-            keytip(ui, st, rect.center_bottom(), keys[i]);
+            keytip(ui, st, shape.center_bottom(), keys[i]);
         }
-        x += w + 2.0;
+        x += w + TAB_GAP;
     }
     // Command search and the ribbon size toggle, at the right end.
     let toggle = Rect::from_min_size(Pos2::new(row.right() - 30.0, row.top() + 3.0), Vec2::new(24.0, TAB_HEIGHT - 6.0));
@@ -323,12 +384,13 @@ fn tab_row(ui: &mut egui::Ui, st: &mut AppState, keys: &[char]) {
     if r.clicked() {
         st.queue.push(Cmd::ToggleRibbon);
     }
-    let search_w = 260.0f32.min((row.right() - x - 60.0).max(120.0));
+    let search_w = 260.0f32.min((row.right() - x - SEARCH_ROOM).max(SEARCH_MIN_W));
     let search = Rect::from_min_size(
         Pos2::new(toggle.left() - search_w - 8.0, row.top() + 3.0),
         Vec2::new(search_w, TAB_HEIGHT - 6.0),
     );
     search_box(ui, st, search);
+    after_tools.is_some()
 }
 
 /// The width a group needs at a stage.
@@ -665,11 +727,20 @@ fn ribbon_button(ui: &mut egui::Ui, st: &mut AppState, cmd: Cmd, rect: Rect, sty
     }
 }
 
-/// The tools, pinned at the ribbon's left end: two rows of icon buttons. Returns its width.
-fn tools_group(ui: &mut egui::Ui, st: &mut AppState, area: Rect, single: bool) -> f32 {
-    let rows = if single { 1 } else { 2 };
-    let n = ToolId::ALL.len();
-    let cols = n.div_ceil(rows);
+/// How many rows of tools the ribbon has: one in the single-line ribbon.
+fn tool_rows(single: bool) -> usize {
+    if single { 1 } else { 2 }
+}
+
+/// The width of the tools on the ribbon.
+fn tools_width(single: bool) -> f32 {
+    (ToolId::ALL.len().div_ceil(tool_rows(single)) as f32 * (TOOL_SIZE + 2.0)).max(40.0)
+}
+
+/// The tools, pinned at the ribbon's left end: two rows of icon buttons, [`tools_width`]
+/// wide.
+fn tools_group(ui: &mut egui::Ui, st: &mut AppState, area: Rect, single: bool) {
+    let rows = tool_rows(single);
     let label_h = if single { 0.0 } else { LABEL_H };
     let top = area.top() + 3.0;
     for (i, &t) in ToolId::ALL.iter().enumerate() {
@@ -680,11 +751,10 @@ fn tools_group(ui: &mut egui::Ui, st: &mut AppState, area: Rect, single: bool) -
         );
         tool_button(ui, st, t, rect);
     }
-    let w = cols as f32 * (TOOL_SIZE + 2.0);
     if !single {
         let lrect = Rect::from_min_max(
             Pos2::new(area.left(), area.bottom() - label_h - 2.0),
-            Pos2::new(area.left() + w.max(40.0), area.bottom()),
+            Pos2::new(area.left() + tools_width(single), area.bottom()),
         );
         ui.painter().text(
             lrect.center(),
@@ -694,7 +764,6 @@ fn tools_group(ui: &mut egui::Ui, st: &mut AppState, area: Rect, single: bool) -
             st.palette.weak_text,
         );
     }
-    w.max(40.0)
 }
 
 /// A tool button, as used in the ribbon and in the side strips.

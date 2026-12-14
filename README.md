@@ -213,8 +213,9 @@ cargo test --workspace                     # all tests, interface tests included
 - **The interface.**
   - A ribbon of commands whose groups shrink to fit the window, with tooltips that say
     why a disabled command cannot run.
-  - Alt shows a letter on every tab and button; Ctrl+K searches for any command; F1
-    opens help for the button under the pointer.
+  - Alt shows a letter on every tab and button, and Alt with a tab's letter (Alt+H) opens
+    that tab with its buttons' letters shown; Ctrl+K searches for any command; F1 opens
+    help for the button under the pointer.
   - While a mouse button is held on the image, keys that would change it do nothing (the
     status bar says so); Esc, Space, the zoom keys and Ctrl+R (the rulers) still work.
   - Tools are pinned to the ribbon or a side strip.

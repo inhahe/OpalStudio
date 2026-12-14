@@ -849,6 +849,15 @@ it would carry on past an undo or a deselect and leave states nobody meant.
 - Tabs of grouped command buttons, each with an icon and a short label: File, Home, Image,
   Layer, Select, Adjust and View to begin with; Filter, Vector, Photo (shortcuts made of
   ordinary layers: *Photographs*) and others as features arrive.
+- **Tabs, not menus:** the tabs bear a menu bar's names (File, Home, View), and a click on
+  one that opened no menu left testers wondering what they were. So they are drawn as
+  tabs: each a shape of its own, the one shown taller, with the accent along its top and
+  open into the ribbon below, a line running under the others. They begin over the groups
+  they change, after the tools, which no tab changes, and whose block fills the tab row's
+  height as well (unless the tabs would not fit there beside the search box, when they
+  begin at the left). A tab's tooltip says that clicking it shows its commands below, and
+  which groups those are. And Alt with a tab's letter, which elsewhere opens a menu, opens
+  the tab with its buttons' keytips shown, as in Office (see *Keytips*).
 - **Tabs that apply only to some objects** (Text, Shape, and later others) are always
   present. They are dimmed while nothing they apply to is selected, and light up when
   something is. A dimmed tab can still be opened to browse its commands, which are disabled
@@ -866,6 +875,11 @@ it would carry on past an undo or a deselect and leave states nobody meant.
   (Cut's X, so that Copy keeps C), a digit where the tab has run out of letters; a command
   added later takes a letter left free. A test holds every button on the table, and each
   unique on its tab. Tools get none: their own single keys (H, Z) already work without Alt.
+  Alt held with a tab's letter (Alt+H) opens that tab with its buttons' keytips shown, as
+  its letter does after Alt alone; not while a field has the keyboard (where Alt alone does
+  nothing either), and not while a tab's buttons show theirs, whose letters they are then
+  (Alt still held). A tool's key pressed with Alt does nothing: Alt and a letter belong to
+  the ribbon (egui matches a key whatever Alt is doing, so Alt+H chose the Hand tool).
 - **Command search:** a search box at the ribbon's right end finds any command by name.
 - **Sizes:** full (icons and labels) or a single line. As the window narrows, groups shrink
   in steps, from the right: large buttons become small ones, small ones their icons alone
@@ -876,7 +890,8 @@ it would carry on past an undo or a deselect and leave states nobody meant.
 ### Tools
 
 - The tool buttons sit in a group pinned at the left end of the ribbon, the same on every
-  tab and styled so it reads as separate from the tabs. A single-line ribbon still shows
+  tab and styled so it reads as separate from the tabs: its block fills the ribbon's whole
+  height, the tab row's too, and the tabs begin after it. A single-line ribbon still shows
   them, and when the window narrows the command groups collapse first.
 - The group can be moved to a vertical strip at either side of the window, for narrow
   screens or by preference.

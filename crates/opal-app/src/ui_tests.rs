@@ -1231,6 +1231,72 @@ fn keytips_open_a_tab_and_run_a_command() {
     assert_eq!(h.state().state().active().unwrap().doc().layers.len(), 2);
 }
 
+/// Alt with a tab's letter, which elsewhere opens a menu, opens the tab with its buttons'
+/// keytips, rather than choosing the tool of the same letter; and Alt with a tool's letter
+/// that is no tab's chooses nothing.
+#[test]
+fn alt_and_a_tab_s_letter_opens_the_tab_with_its_keytips() {
+    use crate::state::Keytips;
+    let _gpu = gpu_lock();
+    let mut h = harness();
+    new_image(&mut h, 32, 32, opal_core::units::DEFAULT_PPI);
+    h.state_mut().state_mut().set_tool(crate::tools::ToolId::Move);
+    h.run();
+    // H is the Home tab's letter, and the Hand tool's key.
+    h.key_press_modifiers(egui::Modifiers::ALT, egui::Key::H);
+    h.run();
+    assert_eq!(h.state().state().ribbon.tab, 1);
+    assert_eq!(h.state().state().ribbon.keytips, Keytips::Buttons(1));
+    assert_eq!(h.state().state().tool(), crate::tools::ToolId::Move, "Alt+H chose a tool");
+    h.key_press(egui::Key::N);
+    h.run();
+    assert_eq!(h.state().state().ribbon.keytips, Keytips::Off);
+    assert_eq!(h.state().state().active().unwrap().doc().layers.len(), 2);
+    // M is the Select tool's key, and no tab's.
+    h.key_press_modifiers(egui::Modifiers::ALT, egui::Key::M);
+    h.run();
+    assert_eq!(h.state().state().tool(), crate::tools::ToolId::Move, "Alt+M chose a tool");
+    assert_eq!(h.state().state().ribbon.keytips, Keytips::Off);
+    // While a tab's buttons show their keytips, Alt with a letter is a button's: F on the
+    // Home tab is Zoom to Fit, not the File tab.
+    h.key_press_modifiers(egui::Modifiers::ALT, egui::Key::H);
+    h.run();
+    h.key_press_modifiers(egui::Modifiers::ALT, egui::Key::F);
+    h.run();
+    assert_eq!(h.state().state().ribbon.tab, 1, "Alt+F took the File tab over Home's F");
+    assert_eq!(h.state().state().ribbon.keytips, Keytips::Off);
+}
+
+/// The tabs begin over the groups they change, after the tools, which no tab changes; with
+/// the tools at a side, at the left.
+#[test]
+fn the_tabs_begin_after_the_tools() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::{NodeT, by};
+    let _gpu = gpu_lock();
+    let mut h = harness();
+    h.run();
+    let first_tab = |h: &Harness<'static, OpalApp>| h.get(by().label(crate::commands::RIBBON[0].name).role(Role::Tab)).rect();
+    let tools_right = |h: &Harness<'static, OpalApp>| {
+        h.query_all(by().role(Role::RadioButton))
+            .filter(|n| n.accesskit_node().label().is_some_and(|l| l.ends_with(" tool")))
+            .map(|n| n.rect().right())
+            .fold(f32::MIN, f32::max)
+    };
+    assert!(tools_right(&h) > 0.0, "no tools on the ribbon");
+    assert!(
+        first_tab(&h).left() > tools_right(&h),
+        "the first tab, at {:?}, is over the tools, which end at {}",
+        first_tab(&h),
+        tools_right(&h)
+    );
+    render(&mut h, "ribbon-tabs");
+    h.state_mut().state_mut().queue.push(Cmd::CycleToolsPlace);
+    h.run();
+    h.run();
+    assert!(first_tab(&h).left() < 20.0, "with the tools at a side, the tabs begin at {:?}", first_tab(&h));
+}
+
 // ---- Regression tests for the milestone 0 review ----------------------------------------
 
 fn with_image(h: &mut Harness<'static, OpalApp>, background: crate::state::Background) {

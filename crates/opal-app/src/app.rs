@@ -314,6 +314,17 @@ impl OpalApp {
             self.st.ribbon.keytips = if self.st.ribbon.keytips == Keytips::Off { Keytips::Tabs } else { Keytips::Off };
         }
         self.alt_down = alt;
+        // Alt held with a tab's letter opens the tab with its buttons' keytips, as in Office:
+        // elsewhere it would open a menu, and nothing happening would leave the user
+        // wondering. (Not while a tab's buttons show theirs: the letter is a button's then.
+        // After the above, which counted the letter, so that Alt let go is not alone.)
+        if !typing
+            && !matches!(self.st.ribbon.keytips, Keytips::Buttons(_))
+            && let Some(t) = alt_tab_key(ctx)
+        {
+            self.st.ribbon.tab = t;
+            self.st.ribbon.keytips = Keytips::Buttons(t);
+        }
         if self.st.ribbon.keytips != Keytips::Off {
             self.keytip_keys(ctx);
             return;
@@ -326,9 +337,19 @@ impl OpalApp {
                 self.st.queue.push(cmd);
             }
         }
-        // (The Rotate View tool's key chooses it when let go: see `rotate_key`.)
+        // (The Rotate View tool's key chooses it when let go: see `rotate_key`. Not with Alt:
+        // Alt and a letter belong to the ribbon, and egui's `consume_key` ignores Alt.)
         for t in ToolId::ALL.into_iter().filter(|&t| t != ToolId::RotateView) {
-            if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, t.info().key)) {
+            let key = t.info().key;
+            let pressed = ctx.input_mut(|i| {
+                let before = i.events.len();
+                i.events.retain(|e| {
+                    !matches!(e, Event::Key { key: k, pressed: true, modifiers, .. }
+                        if *k == key && !modifiers.alt && modifiers.matches_logically(Modifiers::NONE))
+                });
+                i.events.len() != before
+            });
+            if pressed {
                 self.st.set_tool(t);
             }
         }
@@ -1517,6 +1538,30 @@ fn acts_during_drag(cmd: Cmd) -> bool {
             | Cmd::ToggleOffCanvas
             | Cmd::ToggleSelectionOverlay
     )
+}
+
+/// The tab whose keytip letter was pressed with Alt alone this frame (not with Ctrl, so not
+/// AltGr's characters either), taken out of the input with the text it typed.
+fn alt_tab_key(ctx: &egui::Context) -> Option<usize> {
+    let tabs = tab_keytips();
+    let tab_of = |key: Key, m: Modifiers| {
+        let name = key.name();
+        let alone = m.alt && !m.ctrl && !m.shift && !m.command && !m.mac_cmd;
+        let letter = name.chars().next().filter(|_| alone && name.len() == 1)?;
+        tabs.iter().position(|&k| k == letter)
+    };
+    ctx.input_mut(|i| {
+        let tab = i.events.iter().find_map(|e| match e {
+            Event::Key { key, pressed: true, modifiers, .. } => tab_of(*key, *modifiers),
+            _ => None,
+        })?;
+        i.events.retain(|e| match e {
+            Event::Key { key, modifiers, .. } => tab_of(*key, *modifiers).is_none(),
+            Event::Text(_) => false,
+            _ => true,
+        });
+        Some(tab)
+    })
 }
 
 /// Takes out of this frame's input, while a drag on an image is under way, every key press but
