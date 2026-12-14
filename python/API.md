@@ -1086,13 +1086,25 @@ Puts pixels into an image, at a place on its canvas: as a new layer above the ac
 | `data` | text | The pixels in base64, if not in shared memory (a request is at most 1 MB). Default: none: they are in shm. |
 | `name` | text | The new layer's name. Default: a numbered one. |
 
+### `select_object`
+
+Selects the object pointed at, as the AI Object tool does: points in it, points out of it and a box round it (one of them at least), found by its model (Preferences › AI models; refused if it is not downloaded: download_model downloads it). Answers with what is selected then, as the selection query does.
+
+| Parameter | Kind | |
+|---|---|---|
+| `document` | document | The image, by id. Default: the active image. |
+| `points` | points | Points in the object, each [x, y] in pixels from the canvas's top-left corner. Default: []. |
+| `outside` | points | Points not in it (to tell it from what is beside it), each [x, y] as points are. Default: []. |
+| `box` | points | A box round it: two opposite corners, [[x, y], [x, y]], as points are. Default: none. |
+| `combine` | `replace`, `add`, `subtract`, `intersect` | How it combines with what is selected: in its place, added to it, taken away from it, or keeping only what is in both. Default: "replace". |
+
 ### `download_model`
 
 Downloads an AI model (see the models query: its size, and what its license allows, which downloading it agrees to), answering once it is in place (as the models query tells it), or why it is not; at once if it is there already. A download stopped or cut off before goes on from what came. One model downloads at a time: asked for another while one does, it is refused; for the same, it is answered when that one ends. Nothing downloads a model unless asked: select_subject refuses without its model.
 
 | Parameter | Kind | |
 |---|---|---|
-| `model` | `birefnet-general`, `birefnet-lite`, `birefnet-portrait` | The model, by its id (the models query lists them). Default: the one Select Subject runs. |
+| `model` | `birefnet-general`, `birefnet-lite`, `birefnet-portrait`, `sam2.1-base-plus`, `sam2.1-large`, `sam2.1-small`, `sam2.1-tiny` | The model, by its id (the models query lists them). Default: the one Select Subject runs. |
 
 ### `delete_model`
 
@@ -1100,7 +1112,7 @@ Deletes an AI model from this computer, and what a download of it left: answers 
 
 | Parameter | Kind | |
 |---|---|---|
-| `model` | `birefnet-general`, `birefnet-lite`, `birefnet-portrait` | The model, by its id (the models query lists them). Default: the one Select Subject runs. |
+| `model` | `birefnet-general`, `birefnet-lite`, `birefnet-portrait`, `sam2.1-base-plus`, `sam2.1-large`, `sam2.1-small`, `sam2.1-tiny` | The model, by its id (the models query lists them). Default: the one Select Subject runs. |
 
 ## Queries
 
@@ -1122,7 +1134,7 @@ An image file's metadata, as the metadata query tells it, read without opening i
 
 ### `selection`
 
-What is selected in an image: the rectangle round it, as [x, y, width, height] from the canvas's corner (null if nothing is; "unbounded" where it reaches past every edge, inverted or feathered along a curve whose outer end is above 0), and the steps that made it, in order: shapes (rectangles and ellipses, by their middle, size and angle, and how each combines), inversions, grow steps (by, corners), feather steps (width, side, falloff), smooth steps (radius) and border steps (width, side), as grow_selection, feather_selection, smooth_selection and border_selection take them, and masks (a "mask" step is, as its of says, a layer's pixels, from select_layer_pixels; the subject a model found, from select_subject; what the steps before it came to, carried pixel by pixel by Rotate, Flip or Resize Image, which could not carry them exactly; or a saved selection, combined by load_selection; it gives no numbers, only how it combines), and outlines (their start and segments, lines and curves, from select_outline or the outline tool). select_all, deselect, reselect, invert_selection, select_layer_pixels and select_subject answer with it too.
+What is selected in an image: the rectangle round it, as [x, y, width, height] from the canvas's corner (null if nothing is; "unbounded" where it reaches past every edge, inverted or feathered along a curve whose outer end is above 0), and the steps that made it, in order: shapes (rectangles and ellipses, by their middle, size and angle, and how each combines), inversions, grow steps (by, corners), feather steps (width, side, falloff), smooth steps (radius) and border steps (width, side), as grow_selection, feather_selection, smooth_selection and border_selection take them, and masks (a "mask" step is, as its of says, a layer's pixels, from select_layer_pixels; the subject a model found, from select_subject; an object pointed at, from select_object; what the steps before it came to, carried pixel by pixel by Rotate, Flip or Resize Image, which could not carry them exactly; or a saved selection, combined by load_selection; it gives no numbers, only how it combines), and outlines (their start and segments, lines and curves, from select_outline or the outline tool). select_all, deselect, reselect, invert_selection, select_layer_pixels, select_subject and select_object answer with it too.
 
 | Parameter | Kind | |
 |---|---|---|

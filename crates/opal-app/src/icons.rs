@@ -162,6 +162,8 @@ pub const OUTLINE: char = '\u{e756}';
 pub const LAYER_PIXELS: char = '\u{f697}';
 /// A picture with a sparkle: what a model finds in it (Select Subject).
 pub const SELECT_SUBJECT: char = '\u{f01f1}';
+/// The AI Object tool: an object in a dashed frame.
+pub const SELECT_OBJECT: char = '\u{f697}';
 pub const DOWNLOAD: char = '\u{f150}';
 pub const CUT: char = '\u{f33a}';
 pub const CLEAR: char = '\u{e5e4}';

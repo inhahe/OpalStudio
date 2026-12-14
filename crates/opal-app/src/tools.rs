@@ -15,6 +15,7 @@ pub enum ToolId {
     RotateView,
     Measure,
     ColorSampler,
+    Object,
 }
 
 /// What the user needs to know about a tool.
@@ -77,10 +78,11 @@ impl ToolId {
     }
 
     /// Every tool, in toolbar order.
-    pub const ALL: [ToolId; 9] = [
+    pub const ALL: [ToolId; 10] = [
         ToolId::Move,
         ToolId::Select,
         ToolId::Outline,
+        ToolId::Object,
         ToolId::Crop,
         ToolId::Measure,
         ToolId::ColorSampler,
@@ -100,6 +102,7 @@ impl ToolId {
             ToolId::RotateView => &ROTATE_VIEW,
             ToolId::Measure => &MEASURE,
             ToolId::ColorSampler => &COLOR_SAMPLER,
+            ToolId::Object => &OBJECT,
         }
     }
 }
@@ -271,6 +274,39 @@ static OUTLINE: ToolInfo = ToolInfo {
            selects each of its lobes. Holding Shift as it begins adds to what is selected, Alt takes \
            away, and both keep only what is in both (or choose with Combine).",
     settings: OUTLINE_SETTINGS,
+    variants: None,
+};
+
+pub static OBJECT_SETTINGS: &[Def] = &[Def {
+    key: "object.combine",
+    label: "Combine",
+    help: "How an object selected combines with what was selected before it: replacing it, added \
+           to it, taken away from it, or keeping only what is in both. Keys held as it begins \
+           choose for that object: Shift adds, Alt takes away, both keep only what is in both.",
+    section: "AI Object",
+    kind: Kind::Choice(&[("replace", "Replace"), ("add", "Add"), ("subtract", "Subtract"), ("intersect", "Intersect")]),
+    default: Init::Choice("replace"),
+    advanced: false,
+}];
+
+static OBJECT: ToolInfo = ToolInfo {
+    id: "object",
+    name: "AI Object",
+    icon: icons::SELECT_OBJECT,
+    key: Key::W,
+    description: "Click an object to select it, as a model finds it; click more of it, Alt+click what is \
+                  not, or drag a box round it.",
+    help: "Click on an object and it is selected, as an AI model (SAM 2.1, run on this computer) \
+           finds it, edges and all. Click more of it to add what was missed, or Alt+click what is \
+           not part of it to take that away; drag a box round it to say where it is. Each click \
+           changes the selection, one history state each. Shift+click begins another object, \
+           added to what is selected; Alt as the first click takes the object away, and Shift with \
+           Alt keeps only what is in both (or choose with Combine). Enter or Esc ends the object \
+           (what it selected stays); Backspace takes its last point back. The model looks at the \
+           image once (a moment, or seconds on the processor), then answers each click at once, \
+           until the image changes. It is downloaded the first time it is used, once you agree to \
+           it; Preferences › AI models chooses its size.",
+    settings: OBJECT_SETTINGS,
     variants: None,
 };
 

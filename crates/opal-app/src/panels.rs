@@ -678,6 +678,9 @@ pub fn tool_settings_panel(ui: &mut egui::Ui, st: &mut AppState) {
     if tool == crate::tools::ToolId::Measure {
         crate::measure_tool::panel(ui, st);
     }
+    if tool == crate::tools::ToolId::Object {
+        crate::object_tool::panel(ui, st);
+    }
     if tool == crate::tools::ToolId::ColorSampler {
         ui.separator();
         command_buttons(ui, st, &[Cmd::ClearColorSamplers]);

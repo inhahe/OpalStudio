@@ -57,6 +57,9 @@ pub enum MaskOf {
     /// The main subject of the picture, each pixel as likely as a model found it to be the
     /// subject's (Select Subject).
     Subject,
+    /// The object pointed at, as a model found it, each pixel as much as its edge leaves in
+    /// it (the AI Object tool).
+    Object,
 }
 
 impl Step {

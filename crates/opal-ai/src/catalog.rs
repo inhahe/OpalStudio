@@ -7,6 +7,9 @@
 pub enum Task {
     /// Finding the main subject of a picture, with nothing pointed at (Select Subject).
     Subject,
+    /// Finding the object pointed at (the AI Object tool): its image encoder first, its
+    /// prompt decoder second, each graph followed by its weights' file.
+    Object,
 }
 
 impl Task {
@@ -14,6 +17,7 @@ impl Task {
     pub fn name(self) -> &'static str {
         match self {
             Task::Subject => "Select Subject",
+            Task::Object => "AI Object",
         }
     }
 }
@@ -74,6 +78,12 @@ pub struct Model {
     pub memory: Memory,
 }
 
+const SAM_APACHE: License = License {
+    name: "Apache-2.0",
+    allows: "any use, commercial too, its license kept with copies of the model",
+    url: "https://github.com/facebookresearch/sam2/blob/main/LICENSE",
+};
+
 /// BiRefNet's with its large backbone (general and portrait): 6.73 GB and 1.02 GB measured.
 const BIREFNET_MEMORY: Memory = Memory { processor: 7_400_000_000, card: 1_150_000_000 };
 
@@ -131,6 +141,150 @@ pub static MODELS: &[Model] = &[
         source: "https://github.com/ZhengPeng7/BiRefNet",
         memory: BIREFNET_MEMORY,
     },
+    Model {
+        id: "sam2.1-base-plus",
+        name: "SAM 2.1 base+",
+        task: Task::Object,
+        about: "Finds what you point at, as well as the large one does here, at a third of its size.",
+        files: &[
+            File {
+                name: "sam2.1-base-plus/vision_encoder_fp16.onnx",
+                url: "https://huggingface.co/onnx-community/sam2.1-hiera-base-plus-ONNX/resolve/d5b7de42af8e81934c516f391925cc7aad95f507/onnx/vision_encoder_fp16.onnx",
+                bytes: 643_078,
+                sha256: "cb9324a431bfb78c70e4ead1ffb80766e236b50decd55c236c8eada4f0afde96",
+            },
+            File {
+                name: "sam2.1-base-plus/vision_encoder_fp16.onnx_data",
+                url: "https://huggingface.co/onnx-community/sam2.1-hiera-base-plus-ONNX/resolve/d5b7de42af8e81934c516f391925cc7aad95f507/onnx/vision_encoder_fp16.onnx_data",
+                bytes: 152_780_640,
+                sha256: "78be422d399181ce3af00130409ebe32eb5b95825e7fe290440fbfaac70b99b4",
+            },
+            File {
+                name: "sam2.1-base-plus/prompt_encoder_mask_decoder_fp16.onnx",
+                url: "https://huggingface.co/onnx-community/sam2.1-hiera-base-plus-ONNX/resolve/d5b7de42af8e81934c516f391925cc7aad95f507/onnx/prompt_encoder_mask_decoder_fp16.onnx",
+                bytes: 229_799,
+                sha256: "3c303a6ee7359bfd56dd767f69ce46948d0ce47465ad0396281d533dca3bc422",
+            },
+            File {
+                name: "sam2.1-base-plus/prompt_encoder_mask_decoder_fp16.onnx_data",
+                url: "https://huggingface.co/onnx-community/sam2.1-hiera-base-plus-ONNX/resolve/d5b7de42af8e81934c516f391925cc7aad95f507/onnx/prompt_encoder_mask_decoder_fp16.onnx_data",
+                bytes: 10_454_016,
+                sha256: "5f49783081ae45a100b62931ae02f362fd15702abf6a51e993353bc3a92618c0",
+            },
+        ],
+        license: SAM_APACHE,
+        source: "https://github.com/facebookresearch/sam2",
+        // (1.54 GB and 0.45 GB measured.)
+        memory: Memory { processor: 1_700_000_000, card: 500_000_000 },
+    },
+    Model {
+        id: "sam2.1-large",
+        name: "SAM 2.1 large",
+        task: Task::Object,
+        about: "The finest of SAM 2.1; on the processor, twice as slow as base+.",
+        files: &[
+            File {
+                name: "sam2.1-large/vision_encoder_fp16.onnx",
+                url: "https://huggingface.co/onnx-community/sam2.1-hiera-large-ONNX/resolve/f77aa0cb60f91ab60413af243026a393424ab069/onnx/vision_encoder_fp16.onnx",
+                bytes: 1_106_759,
+                sha256: "fd03090acb1ffff8e2dd8925602a67cb6523904417fceddb9811c67b487d2c37",
+            },
+            File {
+                name: "sam2.1-large/vision_encoder_fp16.onnx_data",
+                url: "https://huggingface.co/onnx-community/sam2.1-hiera-large-ONNX/resolve/f77aa0cb60f91ab60413af243026a393424ab069/onnx/vision_encoder_fp16.onnx_data",
+                bytes: 444_268_128,
+                sha256: "582e72fd400e4012cedeb9109b0e7cbe61100bd7b1fe2dcf35a42ff6381fd472",
+            },
+            File {
+                name: "sam2.1-large/prompt_encoder_mask_decoder_fp16.onnx",
+                url: "https://huggingface.co/onnx-community/sam2.1-hiera-large-ONNX/resolve/f77aa0cb60f91ab60413af243026a393424ab069/onnx/prompt_encoder_mask_decoder_fp16.onnx",
+                bytes: 229_799,
+                sha256: "36c4864d9c5cd595ed747d653013103bbd1758979e4d4d21e3d21ad5350321c4",
+            },
+            File {
+                name: "sam2.1-large/prompt_encoder_mask_decoder_fp16.onnx_data",
+                url: "https://huggingface.co/onnx-community/sam2.1-hiera-large-ONNX/resolve/f77aa0cb60f91ab60413af243026a393424ab069/onnx/prompt_encoder_mask_decoder_fp16.onnx_data",
+                bytes: 10_454_016,
+                sha256: "28f156dbd9c5165a97f889a3bc834b6b8004b90ff9139bb81e0c2b109966cbeb",
+            },
+        ],
+        license: SAM_APACHE,
+        source: "https://github.com/facebookresearch/sam2",
+        // (2.16 GB and 0.51 GB measured.)
+        memory: Memory { processor: 2_400_000_000, card: 570_000_000 },
+    },
+    Model {
+        id: "sam2.1-small",
+        name: "SAM 2.1 small",
+        task: Task::Object,
+        about: "Half the size of base+, and twice as fast on the processor; its edges a little coarser.",
+        files: &[
+            File {
+                name: "sam2.1-small/vision_encoder_fp16.onnx",
+                url: "https://huggingface.co/onnx-community/sam2.1-hiera-small-ONNX/resolve/e0218acf80c8609ba2c7e53ef9666927653193fa/onnx/vision_encoder_fp16.onnx",
+                bytes: 422_501,
+                sha256: "f236074c31a7ba9d1e00362e8c29cb95bf9dcdd61e208048493902878d9dc4db",
+            },
+            File {
+                name: "sam2.1-small/vision_encoder_fp16.onnx_data",
+                url: "https://huggingface.co/onnx-community/sam2.1-hiera-small-ONNX/resolve/e0218acf80c8609ba2c7e53ef9666927653193fa/onnx/vision_encoder_fp16.onnx_data",
+                bytes: 81_182_784,
+                sha256: "557e013522bace72a6b8441f66747f1c4b2a237d1e3c86f84dba86b6d814ec1f",
+            },
+            File {
+                name: "sam2.1-small/prompt_encoder_mask_decoder_fp16.onnx",
+                url: "https://huggingface.co/onnx-community/sam2.1-hiera-small-ONNX/resolve/e0218acf80c8609ba2c7e53ef9666927653193fa/onnx/prompt_encoder_mask_decoder_fp16.onnx",
+                bytes: 229_799,
+                sha256: "b36b0f515864220402b18054e37f236e7ef33486a7716fb45d0df17c64332392",
+            },
+            File {
+                name: "sam2.1-small/prompt_encoder_mask_decoder_fp16.onnx_data",
+                url: "https://huggingface.co/onnx-community/sam2.1-hiera-small-ONNX/resolve/e0218acf80c8609ba2c7e53ef9666927653193fa/onnx/prompt_encoder_mask_decoder_fp16.onnx_data",
+                bytes: 10_454_016,
+                sha256: "33fc89eb7fb87fd638c7232a5bb6f8a1743bd4eee1a4aadca88a141f5b35945f",
+            },
+        ],
+        license: SAM_APACHE,
+        source: "https://github.com/facebookresearch/sam2",
+        // (0.85 GB and 0.45 GB measured.)
+        memory: Memory { processor: 940_000_000, card: 500_000_000 },
+    },
+    Model {
+        id: "sam2.1-tiny",
+        name: "SAM 2.1 tiny",
+        task: Task::Object,
+        about: "The smallest and fastest, for a slow computer; the least sure of fine shapes.",
+        files: &[
+            File {
+                name: "sam2.1-tiny/vision_encoder_fp16.onnx",
+                url: "https://huggingface.co/onnx-community/sam2.1-hiera-tiny-ONNX/resolve/b9034919d2d898944252ac8984061e0efa48ed21/onnx/vision_encoder_fp16.onnx",
+                bytes: 314_925,
+                sha256: "7773e79d589dada8e1e630cc7eb18b17b2c5b4faeb1eaab5ebf9df618ecbd50a",
+            },
+            File {
+                name: "sam2.1-tiny/vision_encoder_fp16.onnx_data",
+                url: "https://huggingface.co/onnx-community/sam2.1-hiera-tiny-ONNX/resolve/b9034919d2d898944252ac8984061e0efa48ed21/onnx/vision_encoder_fp16.onnx_data",
+                bytes: 67_005_504,
+                sha256: "a4dd3759e9b6a476d991fb3493787992e78777e51462695e1bede71ae258103e",
+            },
+            File {
+                name: "sam2.1-tiny/prompt_encoder_mask_decoder_fp16.onnx",
+                url: "https://huggingface.co/onnx-community/sam2.1-hiera-tiny-ONNX/resolve/b9034919d2d898944252ac8984061e0efa48ed21/onnx/prompt_encoder_mask_decoder_fp16.onnx",
+                bytes: 229_799,
+                sha256: "00ac7200451f246e8307aa1a1648113f47dc45625738406403a0e6b86c69fc55",
+            },
+            File {
+                name: "sam2.1-tiny/prompt_encoder_mask_decoder_fp16.onnx_data",
+                url: "https://huggingface.co/onnx-community/sam2.1-hiera-tiny-ONNX/resolve/b9034919d2d898944252ac8984061e0efa48ed21/onnx/prompt_encoder_mask_decoder_fp16.onnx_data",
+                bytes: 10_454_016,
+                sha256: "027b457a53f5bd76bb401c59555448451d04b4eab6d2f6a6758406b40133ee2c",
+            },
+        ],
+        license: SAM_APACHE,
+        source: "https://github.com/facebookresearch/sam2",
+        // (0.82 GB and 0.44 GB measured.)
+        memory: Memory { processor: 900_000_000, card: 490_000_000 },
+    },
 ];
 
 impl Model {
@@ -186,5 +340,12 @@ mod tests {
             assert_eq!(model(m.id).map(|f| f.id), Some(m.id));
         }
         assert_eq!(default_for(Task::Subject).id, "birefnet-general");
+        assert_eq!(default_for(Task::Object).id, "sam2.1-base-plus");
+        // The AI Object tool's: an encoder and a decoder, each with its weights.
+        for m in for_task(Task::Object) {
+            let names: Vec<&str> = m.files.iter().map(|f| f.name.rsplit('/').next().unwrap()).collect();
+            assert!(names[0].starts_with("vision_encoder") && names[2].starts_with("prompt_encoder_mask_decoder"));
+            assert!(names[1] == format!("{}_data", names[0]) && names[3] == format!("{}_data", names[2]), "{names:?}");
+        }
     }
 }

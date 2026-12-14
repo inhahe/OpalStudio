@@ -1,4 +1,4 @@
-//! The native `.opal` format, version 7 (see [`FORMAT_VERSION`]: each file is written as the
+//! The native `.opal` format, version 8 (see [`FORMAT_VERSION`]: each file is written as the
 //! lowest version what it holds needs).
 //!
 //! A zip archive holding:
@@ -29,6 +29,8 @@
 //!   one is version 6, which the versions before refuse rather than misread.
 //! - A saved selection's mask step of the subject a model found (`"of": "subject"`, Select
 //!   Subject): a file holding one is version 7.
+//! - A saved selection's mask step of an object pointed at, as a model found it (`"of":
+//!   "object"`, the AI Object tool): a file holding one is version 8.
 //!
 //! Version 0 had only pixel objects, called `raster`, without offsets, and a canvas
 //! without a position; it is still read.
@@ -67,7 +69,7 @@ pub const MIME_TYPE: &str = "application/x-opal-studio";
 /// color samplers (`samplers`); version 6, a saved selection's feather of a custom falloff
 /// (a curve); version 7, a saved selection's subject a model found (a mask step `of`
 /// `subject`): each which the versions before cannot read.
-pub const FORMAT_VERSION: u32 = 7;
+pub const FORMAT_VERSION: u32 = 8;
 /// The most color samplers a file is read with (more are a damaged or hostile file's, and
 /// left out).
 const MOST_PINNED: usize = 1000;
@@ -322,8 +324,10 @@ pub fn save(doc: &Document, ids: &IdGen, pinned: &[Pinned], path: &Path, progres
     // A file holds nothing a version before it did not, and is written as that version: the
     // versions before what it holds open it.
     let saved_step = |is: &dyn Fn(&Step) -> bool| doc.saved.iter().any(|s| s.kept.selection.steps().iter().any(is));
-    let version = if saved_step(&|s| matches!(s, Step::Mask { of: MaskOf::Subject, .. })) {
+    let version = if saved_step(&|s| matches!(s, Step::Mask { of: MaskOf::Object, .. })) {
         FORMAT_VERSION
+    } else if saved_step(&|s| matches!(s, Step::Mask { of: MaskOf::Subject, .. })) {
+        7
     } else if saved_step(&|s| matches!(s, Step::Feather { falloff: Falloff::Custom(_), .. })) {
         6
     } else if !pinned.is_empty() {
@@ -1071,7 +1075,7 @@ mod tests {
     }
 
     #[test]
-    fn a_saved_selection_of_the_subject_a_model_found_is_kept_in_a_version_7_file() {
+    fn a_saved_selection_of_the_subject_a_model_found_is_kept_in_a_version_7_file_and_of_an_object_in_8() {
         use opal_core::mask::{Combine, Shape, ShapeKind};
         let (mut doc, ids) = sample();
         let found = Arc::new(Mask::of(&Shape {
@@ -1095,6 +1099,21 @@ mod tests {
         std::fs::remove_file(&path).ok();
         assert_eq!(version, serde_json::json!(7));
         assert_eq!(*loaded.unwrap().doc.saved[0].kept.selection, subject);
+        // An object pointed at, beside it: version 8.
+        let found = subject.mask().clone();
+        let object = Selection::new(Step::Mask { mask: found, combine: Combine::Replace, of: MaskOf::Object });
+        doc.saved.push(SavedSelection { name: "Ball".into(), kept: KeptSelection::new(Arc::new(object.clone())) });
+        save(&doc, &ids, &[], &path, &Progress::default()).unwrap();
+        let version = {
+            let mut zip = ZipArchive::new(std::fs::File::open(&path).unwrap()).unwrap();
+            let mut json = String::new();
+            zip.by_name("document.json").unwrap().read_to_string(&mut json).unwrap();
+            serde_json::from_str::<serde_json::Value>(&json).unwrap()["version"].clone()
+        };
+        let loaded = load(&path, None);
+        std::fs::remove_file(&path).ok();
+        assert_eq!(version, serde_json::json!(8));
+        assert_eq!(*loaded.unwrap().doc.saved[1].kept.selection, object);
     }
 
     #[test]

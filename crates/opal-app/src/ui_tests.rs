@@ -3712,6 +3712,9 @@ fn select_subject_offers_its_model_and_the_preferences_list_the_models() {
     assert!(h.query(by().label("Downloaded 2 MB of 115 MB")).is_some(), "what a download left not said");
     assert!(h.query(by().label_contains("Go on")).is_some(), "it cannot be gone on with");
     render(&mut h, "ai-models");
+    // (Below the page's fold, among the other tasks' models: scrolled to, as a hand would.)
+    h.get_by_label("Delete").scroll_to_me();
+    h.run();
     h.get_by_label("Delete").click();
     h.run();
     assert!(!part.exists(), "what a download left was not deleted");
@@ -6746,4 +6749,92 @@ fn the_pointer_s_place_and_colour_are_the_image_s_it_is_over() {
         "the Info panel's pointer not the image's it is over"
     );
     assert!(h.query_by_label("10, 20").is_some(), "the status bar's pointer not the image's it is over");
+}
+
+/// The AI Object tool: a click selects what its model finds there (on a thread of its own, so
+/// frames pass meanwhile: stepped one by one, as the tool settings may show a spinner), Alt+click
+/// marks what is not part of it, a drag draws a box round it, the tool settings say how to end
+/// it, Enter ends it, and another tool ends it too.
+#[test]
+fn the_ai_object_tool_selects_what_is_clicked_and_shows_what_is_pointed_at() {
+    use crate::tools::ToolId;
+    let _gpu = gpu_lock();
+    let mut h = harness();
+    let dir = tempfile::tempdir().unwrap();
+    h.state_mut().state_mut().ai = crate::ai::Ai::new(dir.path().to_path_buf());
+    crate::object_tool::tests::keep_fixtures(h.state().state());
+    image_of(&mut h, 400, 300);
+    h.state_mut().state_mut().set_tool(ToolId::Object);
+    h.run();
+    let screen = |h: &Harness<'static, OpalApp>, [x, y]: [f32; 2]| {
+        let v = h.state().state().active().unwrap().view;
+        v.screen_rect.min + v.to_screen(egui::vec2(x, y)) / h.ctx.pixels_per_point()
+    };
+    let click = |h: &mut Harness<'static, OpalApp>, at: [f32; 2], held: egui::Modifiers| {
+        let p = screen(h, at);
+        h.event(egui::Event::ModifiersChanged(held));
+        h.hover_at(p);
+        h.step();
+        for pressed in [true, false] {
+            let e =
+                egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed, modifiers: held };
+            h.input_mut().events.push(e);
+        }
+        h.step();
+        h.event(egui::Event::ModifiersChanged(egui::Modifiers::NONE));
+        h.step();
+    };
+    let pointing = |h: &Harness<'static, OpalApp>| h.state().state().active().unwrap().pointing.clone();
+    let until_found = |h: &mut Harness<'static, OpalApp>| {
+        for _ in 0..1000 {
+            h.step();
+            if pointing(h).is_some_and(|p| p.asked == p.serial && !p.finding()) {
+                h.step();
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        panic!("never found");
+    };
+    let steps = |h: &Harness<'static, OpalApp>| {
+        let d = h.state().state().active().unwrap().pixel_selection().cloned();
+        d.map_or(0, |s| s.steps().len())
+    };
+    click(&mut h, [200.0, 150.0], egui::Modifiers::NONE);
+    until_found(&mut h);
+    assert_eq!(steps(&h), 1, "nothing selected");
+    assert!(h.query_by_label_contains("Enter or Esc ends this object").is_some(), "the tool settings say nothing");
+    click(&mut h, [20.0, 20.0], egui::Modifiers::ALT);
+    until_found(&mut h);
+    let p = pointing(&h).expect("pointing ended");
+    assert_eq!(p.points.iter().map(|&(_, inside)| inside).collect::<Vec<_>>(), [true, false]);
+    // A box dragged round it.
+    let (from, to) = (screen(&h, [50.0, 40.0]), screen(&h, [350.0, 260.0]));
+    h.hover_at(from);
+    h.step();
+    h.drag_at(from);
+    h.step();
+    for p in [screen(&h, [200.0, 150.0]), to] {
+        h.hover_at(p);
+        h.step();
+    }
+    h.drop_at(to);
+    h.step();
+    until_found(&mut h);
+    let f = pointing(&h).unwrap().frame.expect("no box");
+    assert!((f[0] - 50.0).abs() < 1.0 && (f[3] - 260.0).abs() < 1.0, "{f:?}");
+    assert_eq!(steps(&h), 1, "the box began another object");
+    h.run();
+    render(&mut h, "ai-object");
+    h.key_press(egui::Key::Enter);
+    h.run();
+    assert!(pointing(&h).is_none(), "Enter did not end it");
+    assert_eq!(steps(&h), 1, "what it selected went with it");
+    // Shift begins another, added; another tool ends it.
+    click(&mut h, [200.0, 150.0], egui::Modifiers::SHIFT);
+    until_found(&mut h);
+    assert_eq!(steps(&h), 2, "Shift did not add another");
+    h.state_mut().state_mut().set_tool(ToolId::Select);
+    h.run();
+    assert!(pointing(&h).is_none(), "still pointing with another tool");
 }

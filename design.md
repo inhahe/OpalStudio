@@ -926,6 +926,50 @@ keeps what is in both).
   another).
 - A saved selection holding such a step is format version 7.
 
+### AI Object
+
+The AI Object tool (W; `object_tool`) selects what is clicked, as SAM 2.1 finds it (the
+model chosen in Preferences › AI models, *AI Object's model*: base+ unless another size is
+chosen), as a step of the recipe (`Step::Mask`, `of: object`, *An object pointed at, found by
+a model*). Built so far of *AI object and paint-the-area selection*: the clicks, in and out,
+and the box; the brushes, matting and decontamination are to come.
+
+- **Pointing:** a click on an object points at it (`Pointing`, an image's, not part of its
+  history): the object found is selected at once, one history state *Select object*,
+  combined with what was selected before it as the tool's *Combine* says, or keys held as it
+  began (Shift adds, Alt takes away, both keep what is in both). While what is selected is
+  still what it made (`Pointing::live`), more clicks refine the same object, each changing
+  the selection again from what was selected before it began: a click adds a point in it,
+  Alt+click a point out of it, a drag draws a box round it (one box; another replaces it).
+  Shift+click begins another object, added. Enter or Esc ends it (what it selected stays),
+  and so does choosing another tool; Backspace takes its last point back (then its box), and
+  once none is left puts back what was selected before it began. Anything else changing the
+  selection meanwhile ends it: the next click begins anew. Points in it are drawn as filled
+  dots, points out of it as white dots with a bar, the box as a rectangle (`draw`).
+- **The finder** (`Finder`): the model runs on a thread of its own, begun when the tool is
+  first used, which keeps the model loaded and what its encoder made of the image last
+  looked at (`Seen`: the image's layers, by their `Arc`s, and its canvas; looked at again
+  once either changes, so a selection's change costs nothing). Each image's latest ask is
+  answered, older ones dropped; a script's are all answered. What it answers is the
+  selection made (the mask built over the canvas from the decoder's best mask, each pixel as
+  much as `Found::coverage` gives it, within the memory free, and combined with what was
+  selected before), used between frames (`poll_objects`): only if it is for what is pointed
+  at now and what is selected is still what it was (else dropped); kept while the image is
+  busy with an edit, or the pointer is held. Idle for three minutes (`ai::KEEP_LOADED`), the
+  thread lets go of the model and what it saw. A run on the card that fails is tried once
+  more on the processor, and why the card was not used is said once.
+- **First use:** the model not downloaded, the click is kept and the model offered (as Select
+  Subject's is); once it is in place, what was pointed at is found. Declined, the pointing
+  ends. Its memory (the catalog's figure, small beside an image's own) is checked before it is
+  asked for anything.
+- The tool settings say how to end an object and which model runs; once finding has taken
+  150 ms (the first look at an image, or on the processor), a spinner says so: on the card a
+  click is answered sooner, and would only flash it.
+- Scripts call `select_object` (`points` in it, `outside`, `box` as two corners, in pixels
+  from the canvas's corner; `combine`), answered once found, refused if the model is not
+  downloaded (`download_model` downloads it).
+- A saved selection holding such a step is format version 8.
+
 ### Extracting objects
 
 Because an AI selection is an ordinary selection (a soft mask), everything works on what it
@@ -3174,11 +3218,12 @@ server. Both rest on one language-neutral API.
 
 ## Native file format
 
-`.opal`, version 7 (each file written as the lowest version what it holds needs, which the
+`.opal`, version 8 (each file written as the lowest version what it holds needs, which the
 versions before read: 2 without saved selections, 3 with them, 4 with metadata, 5 with color
 samplers, 6 with a saved selection feathered along a curve of the user's own, which a step's
 falloff names as `{"custom": {"points", "interpolation", "periodic"}}`, 7 with one of the
-subject a model found, a mask step `"of": "subject"`): a zip archive holding `mimetype` (stored first, uncompressed:
+subject a model found, a mask step `"of": "subject"`, 8 with one of an object pointed at,
+`"of": "object"`): a zip archive holding `mimetype` (stored first, uncompressed:
 `application/x-opal-studio`), `document.json` (the canvas rectangle, the resolution, the
 layer tree and the next free identifier; a file without a resolution, as files before it
 are, has 72 ppi, and versions before it ignore it, so it needed no new version; a layer's

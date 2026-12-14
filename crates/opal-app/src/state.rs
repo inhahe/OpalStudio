@@ -387,6 +387,12 @@ impl AppState {
             self.preset_name = None;
             // What it places shows there.
             self.show_info |= tool == ToolId::ColorSampler;
+            // What the AI Object tool points at ends with it (what it selected stays).
+            if self.tool == ToolId::Object {
+                for d in &mut self.docs {
+                    d.end_pointing(false);
+                }
+            }
         }
         self.tool = tool;
     }
@@ -590,6 +596,7 @@ impl AppState {
         self.poll_paste(pointer_held);
         self.poll_files(pointer_held);
         self.poll_models(pointer_held);
+        self.poll_objects(pointer_held);
         let budget = crate::prefs::bytes(&self.prefs, "history.memory");
         for d in &mut self.docs {
             d.set_history_budget(budget);

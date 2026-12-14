@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex, MutexGuard, mpsc};
 
 /// The longest side of the picture of an image a model is given: twice the side BiRefNet
 /// looks at, so that its own scaling has detail to work from, and no more.
-const PICTURE_SIDE: u32 = 2 * opal_ai::subject::SIDE;
+pub(crate) const PICTURE_SIDE: u32 = 2 * opal_ai::subject::SIDE;
 
 /// How near 0 or 1 the model must find a pixel's likelihood of being the subject's for it to
 /// be taken as certain: nearer than an 8-bit picture shows, the model's uncertainty, not the
@@ -48,11 +48,11 @@ pub enum Then {
 }
 
 /// A model the user is asked to download (a dialog says what it is, how large, and what its
-/// license allows), and what is done once it is in place.
+/// license allows), and what is done once it is in place, if anything.
 #[derive(Clone, Copy, Debug)]
 pub struct Offer {
     pub model: &'static Model,
-    pub then: Then,
+    pub then: Option<Then>,
 }
 
 /// A download under way: of which model, how much has come, a way to stop it, how it ends,
@@ -84,7 +84,7 @@ struct Kept {
 /// How long a model loaded is kept once it has run, unless it runs again: loading one takes
 /// seconds, but it holds memory (on the graphics card, DirectML's buffers are charged to the
 /// editor's memory too, 11 to 12 GB of it for BiRefNet).
-const KEEP_LOADED: std::time::Duration = std::time::Duration::from_secs(180);
+pub(crate) const KEEP_LOADED: std::time::Duration = std::time::Duration::from_secs(180);
 
 /// The models as the editor holds them.
 pub struct Ai {
@@ -101,7 +101,11 @@ pub struct Ai {
     /// A model deleted while a run held it: let go of once no run does.
     dropped: Option<&'static str>,
     /// Why the graphics card could not run a model, once said.
-    told_no_gpu: Option<String>,
+    pub(crate) told_no_gpu: Option<String>,
+    /// The AI Object tool's model, on a thread of its own, once it has been asked anything.
+    pub(crate) finder: Option<crate::object_tool::Finder>,
+    /// What it found that waits to be used (its image busy, or the pointer held).
+    pub(crate) object_told: Vec<crate::object_tool::Told>,
     /// Where a download's files come from instead of the catalog's addresses, their sizes and
     /// their hashes: for tests.
     #[cfg(test)]
@@ -119,6 +123,8 @@ impl Ai {
             pending: Vec::new(),
             dropped: None,
             told_no_gpu: None,
+            finder: None,
+            object_told: Vec::new(),
             #[cfg(test)]
             source: None,
         }
@@ -229,6 +235,7 @@ impl AppState {
     pub fn model_for(&self, task: Task) -> &'static Model {
         let key = match task {
             Task::Subject => "ai.subject_model",
+            Task::Object => "ai.object_model",
         };
         catalog::model(&self.prefs.choice(key)).filter(|m| m.task == task).unwrap_or(catalog::default_for(task))
     }
@@ -247,7 +254,7 @@ impl AppState {
                 .notify(format!("{} is being downloaded: Select Subject runs once it is in place.", model.name));
         }
         if !self.ai.store.has(model) {
-            self.ai.offer = Some(Offer { model, then });
+            self.ai.offer = Some(Offer { model, then: Some(then) });
             return;
         }
         self.run_subject(doc, model, combine);
@@ -527,7 +534,7 @@ pub(crate) fn model_json(st: &AppState, model: &'static Model) -> serde_json::Va
 
 /// `small` (premultiplied, linear) over white, in sRGB: the picture a model is given, as
 /// what is transparent shows on a white page.
-fn over_white(small: &opal_core::composite::Downscaled) -> image::RgbImage {
+pub(crate) fn over_white(small: &opal_core::composite::Downscaled) -> image::RgbImage {
     let enc = |v: f32| (opal_color::srgb_encode(f64::from(v.clamp(0.0, 1.0))) * 255.0).round() as u8;
     image::RgbImage::from_fn(small.width, small.height, |x, y| {
         let p = small.pixels[(y * small.width + x) as usize];
@@ -537,7 +544,7 @@ fn over_white(small: &opal_core::composite::Downscaled) -> image::RgbImage {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::state::{Background, NewImage};
     use opal_core::document::{Layer, Position};
@@ -556,7 +563,7 @@ mod tests {
 
     /// An editor whose models are kept in `dir` (Select Subject's, the fixture, if `kept`),
     /// with a 400 × 300 image open: black, a white rectangle from (100, 50) to (300, 250).
-    fn editor(dir: &std::path::Path, kept: bool) -> AppState {
+    pub(crate) fn editor(dir: &std::path::Path, kept: bool) -> AppState {
         let mut st = AppState::new();
         st.ai = Ai::new(dir.to_path_buf());
         if kept {
@@ -581,7 +588,7 @@ mod tests {
         st
     }
 
-    fn level(st: &AppState, x: i64, y: i64) -> u16 {
+    pub(crate) fn level(st: &AppState, x: i64, y: i64) -> u16 {
         st.active().unwrap().pixel_selection().map_or(0, |s| s.mask().level_at(x, y))
     }
 
@@ -612,7 +619,7 @@ mod tests {
         st.select_subject(Combine::Replace);
         let offer = st.ai.offer.expect("offered");
         assert_eq!(offer.model.id, "birefnet-general");
-        assert!(matches!(offer.then, Then::SelectSubject(_)));
+        assert!(matches!(offer.then, Some(Then::SelectSubject(_))));
         assert!(st.active().unwrap().pixel_selection().is_none(), "selected without the model");
         assert!(st.dialog_open(), "the offer is not a dialog");
         st.ai.offer = None;
@@ -789,7 +796,7 @@ mod tests {
         // the download stopped has ended.
         st.select_subject(Combine::Replace);
         let offer = st.ai.offer.take().expect("not offered");
-        st.download_model(offer.model, Some(offer.then));
+        st.download_model(offer.model, offer.then);
         let said = st.messages.pop_front().expect("not refused").body;
         assert!(said.contains("still ending"), "{said}");
         assert!(st.ai.download.as_ref().is_some_and(|d| d.thens.is_empty()), "waited on");

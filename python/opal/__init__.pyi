@@ -642,7 +642,7 @@ class Editor:
         path: The file, by its absolute path.
         """
     def selection(self, *, document: int | None = None) -> Any:
-        """What is selected in an image: the rectangle round it, as [x, y, width, height] from the canvas's corner (null if nothing is; "unbounded" where it reaches past every edge, inverted or feathered along a curve whose outer end is above 0), and the steps that made it, in order: shapes (rectangles and ellipses, by their middle, size and angle, and how each combines), inversions, grow steps (by, corners), feather steps (width, side, falloff), smooth steps (radius) and border steps (width, side), as grow_selection, feather_selection, smooth_selection and border_selection take them, and masks (a "mask" step is, as its of says, a layer's pixels, from select_layer_pixels; the subject a model found, from select_subject; what the steps before it came to, carried pixel by pixel by Rotate, Flip or Resize Image, which could not carry them exactly; or a saved selection, combined by load_selection; it gives no numbers, only how it combines), and outlines (their start and segments, lines and curves, from select_outline or the outline tool). select_all, deselect, reselect, invert_selection, select_layer_pixels and select_subject answer with it too.
+        """What is selected in an image: the rectangle round it, as [x, y, width, height] from the canvas's corner (null if nothing is; "unbounded" where it reaches past every edge, inverted or feathered along a curve whose outer end is above 0), and the steps that made it, in order: shapes (rectangles and ellipses, by their middle, size and angle, and how each combines), inversions, grow steps (by, corners), feather steps (width, side, falloff), smooth steps (radius) and border steps (width, side), as grow_selection, feather_selection, smooth_selection and border_selection take them, and masks (a "mask" step is, as its of says, a layer's pixels, from select_layer_pixels; the subject a model found, from select_subject; an object pointed at, from select_object; what the steps before it came to, carried pixel by pixel by Rotate, Flip or Resize Image, which could not carry them exactly; or a saved selection, combined by load_selection; it gives no numbers, only how it combines), and outlines (their start and segments, lines and curves, from select_outline or the outline tool). select_all, deselect, reselect, invert_selection, select_layer_pixels, select_subject and select_object answer with it too.
 
         document: The image, by id. Default: the active image.
         """
@@ -823,12 +823,21 @@ class Editor:
         key: The preference, by its key (the preferences query lists them).
         value: Its new value: true or false, a number in its range, one of its choices, a color as [red, green, blue] or [red, green, blue, alpha] (0 to 255, sRGB), or text. Default: its default.
         """
-    def download_model(self, *, model: Literal["birefnet-general", "birefnet-lite", "birefnet-portrait"] | None = None) -> Any:
+    def select_object(self, *, document: int | None = None, points: list[tuple[float, float]] = [], outside: list[tuple[float, float]] = [], box: list[tuple[float, float]] | None = None, combine: Literal["replace", "add", "subtract", "intersect"] = "replace") -> Any:
+        """Selects the object pointed at, as the AI Object tool does: points in it, points out of it and a box round it (one of them at least), found by its model (Preferences › AI models; refused if it is not downloaded: download_model downloads it). Answers with what is selected then, as the selection query does.
+
+        document: The image, by id. Default: the active image.
+        points: Points in the object, each [x, y] in pixels from the canvas's top-left corner. Default: [].
+        outside: Points not in it (to tell it from what is beside it), each [x, y] as points are. Default: [].
+        box: A box round it: two opposite corners, [[x, y], [x, y]], as points are. Default: none.
+        combine: How it combines with what is selected: in its place, added to it, taken away from it, or keeping only what is in both. Default: "replace".
+        """
+    def download_model(self, *, model: Literal["birefnet-general", "birefnet-lite", "birefnet-portrait", "sam2.1-base-plus", "sam2.1-large", "sam2.1-small", "sam2.1-tiny"] | None = None) -> Any:
         """Downloads an AI model (see the models query: its size, and what its license allows, which downloading it agrees to), answering once it is in place (as the models query tells it), or why it is not; at once if it is there already. A download stopped or cut off before goes on from what came. One model downloads at a time: asked for another while one does, it is refused; for the same, it is answered when that one ends. Nothing downloads a model unless asked: select_subject refuses without its model.
 
         model: The model, by its id (the models query lists them). Default: the one Select Subject runs.
         """
-    def delete_model(self, *, model: Literal["birefnet-general", "birefnet-lite", "birefnet-portrait"] | None = None) -> Any:
+    def delete_model(self, *, model: Literal["birefnet-general", "birefnet-lite", "birefnet-portrait", "sam2.1-base-plus", "sam2.1-large", "sam2.1-small", "sam2.1-tiny"] | None = None) -> Any:
         """Deletes an AI model from this computer, and what a download of it left: answers with the models query's account of it. Refused while it downloads.
 
         model: The model, by its id (the models query lists them). Default: the one Select Subject runs.

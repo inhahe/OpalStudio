@@ -107,6 +107,8 @@ pub fn canvas_ui(ui: &mut egui::Ui, st: &mut AppState, id: DocId) {
     let zs = st.tool_settings(ToolId::Zoom).clone();
     let turn_step = st.tool_settings(ToolId::RotateView).f64("rotate_view.step") as f32;
     let new_sampler = crate::color_sampler::shown_by(st.tool_settings(ToolId::ColorSampler), "sampler.model");
+    let object_combine =
+        opal_core::mask::Combine::named(&st.tool_settings(ToolId::Object).choice("object.combine")).unwrap_or_default();
     let ms = st.tool_settings(ToolId::Move).clone();
     let select = crate::select_tool::Options::of(st.tool_settings(ToolId::Select));
     let outlining = crate::outline_tool::Options::of(st.tool_settings(ToolId::Outline));
@@ -375,6 +377,14 @@ pub fn canvas_ui(ui: &mut egui::Ui, st: &mut AppState, id: DocId) {
     } else if matches!(d.drag, Some(Drag::Sampler(_))) {
         d.give_up_drag();
     }
+    // The AI Object tool: an object pointed at, by clicks and a box.
+    let object_frame = if tool == ToolId::Object && !boxed {
+        let v = d.view;
+        crate::object_tool::canvas(&ctx, d, &response, &|p| to_doc(p, &v), object_combine);
+        crate::object_tool::dragged(&ctx, &response, &|p| to_doc(p, &v))
+    } else {
+        None
+    };
     let cursor = match tool {
         _ if response.dragged_by(PointerButton::Middle) => CursorIcon::Grabbing,
         ToolId::Hand | ToolId::RotateView if response.dragged() => CursorIcon::Grabbing,
@@ -382,7 +392,7 @@ pub fn canvas_ui(ui: &mut egui::Ui, st: &mut AppState, id: DocId) {
         ToolId::Zoom if ctx.input(|i| i.modifiers.alt) => CursorIcon::ZoomOut,
         ToolId::Zoom => CursorIcon::ZoomIn,
         ToolId::Move => CursorIcon::Move,
-        ToolId::Select | ToolId::Outline | ToolId::Crop | ToolId::Measure | ToolId::ColorSampler => {
+        ToolId::Select | ToolId::Outline | ToolId::Object | ToolId::Crop | ToolId::Measure | ToolId::ColorSampler => {
             CursorIcon::Crosshair
         }
     };
@@ -587,6 +597,9 @@ pub fn canvas_ui(ui: &mut egui::Ui, st: &mut AppState, id: DocId) {
     }
     if let Some(Drag::Move(m)) = &d.drag {
         draw_guides(ui, &m.guides, rect, &to_screen);
+    }
+    if tool == ToolId::Object && !boxed {
+        crate::object_tool::draw(ui, d, object_frame, palette.accent, rect, &to_screen);
     }
     // The color samplers, whatever the tool.
     if !d.samplers.is_empty() {

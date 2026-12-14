@@ -313,6 +313,9 @@ pub struct DocState {
     /// The points picked on the outline the outline tool edits (the selection's last step,
     /// when it is one), with that outline: none once the last step is another.
     pub picked: Option<crate::outline_tool::Picked>,
+    /// What is pointed at with the AI Object tool, the object being selected (see
+    /// `object_tool`); not part of the image's history, nor kept in its file.
+    pub pointing: Option<crate::object_tool::Pointing>,
     /// Where the symmetry the outline tool draws with is centered, once moved (the canvas's
     /// middle until then), and its axis's angle (degrees clockwise from up); not part of the
     /// image's history, nor kept in its file.
@@ -442,6 +445,7 @@ impl DocState {
             drawn: 0,
             outlining: None,
             picked: None,
+            pointing: None,
             symmetry_center: None,
             symmetry_angle: 0.0,
             measure: None,

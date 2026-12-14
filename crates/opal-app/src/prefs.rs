@@ -636,6 +636,19 @@ pub static PREFS: &[Def] = &[
         advanced: false,
     },
     Def {
+        key: "ai.object_model",
+        label: "AI Object's model",
+        help: "SAM 2.1 finds what you point at with the AI Object tool. Base+ is as sure as large \
+               of most things, at a third of its size; large is the finest, and on the processor \
+               twice as slow as base+; small and tiny are smaller and faster still, and less sure of \
+               fine shapes. On the graphics card each answers a click at once. Each is downloaded \
+               the first time it is used.",
+        section: "AI models",
+        kind: Kind::Choice(OBJECT_MODELS),
+        default: Init::Choice("sam2.1-base-plus"),
+        advanced: false,
+    },
+    Def {
         key: "ai.device",
         label: "Run models on",
         help: "The graphics card is faster, when it can run a model (through DirectML, on Windows); \
@@ -652,19 +665,30 @@ pub static PREFS: &[Def] = &[
 const SUBJECT_MODELS: &[(&str, &str)] =
     &[("birefnet-general", "BiRefNet"), ("birefnet-lite", "BiRefNet lite"), ("birefnet-portrait", "BiRefNet portrait")];
 
+/// The models the AI Object tool may run (`opal_ai::catalog`'s for the task, which a test
+/// holds this to).
+const OBJECT_MODELS: &[(&str, &str)] = &[
+    ("sam2.1-base-plus", "SAM 2.1 base+"),
+    ("sam2.1-large", "SAM 2.1 large"),
+    ("sam2.1-small", "SAM 2.1 small"),
+    ("sam2.1-tiny", "SAM 2.1 tiny"),
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn select_subject_s_models_are_the_catalog_s() {
-        let catalog: Vec<(&str, &str)> =
-            opal_ai::catalog::for_task(opal_ai::catalog::Task::Subject).map(|m| (m.id, m.name)).collect();
-        assert_eq!(SUBJECT_MODELS, &catalog[..]);
-        let def = PREFS.iter().find(|d| d.key == "ai.subject_model").expect("the preference");
-        assert!(
-            matches!(def.default, Init::Choice(id) if id == opal_ai::catalog::default_for(opal_ai::catalog::Task::Subject).id)
-        );
+    fn each_task_s_models_are_the_catalog_s() {
+        use opal_ai::catalog::{Task, default_for, for_task};
+        for (task, key, listed) in
+            [(Task::Subject, "ai.subject_model", SUBJECT_MODELS), (Task::Object, "ai.object_model", OBJECT_MODELS)]
+        {
+            let catalog: Vec<(&str, &str)> = for_task(task).map(|m| (m.id, m.name)).collect();
+            assert_eq!(listed, &catalog[..]);
+            let def = PREFS.iter().find(|d| d.key == key).expect("the preference");
+            assert!(matches!(def.default, Init::Choice(id) if id == default_for(task).id));
+        }
     }
 
     #[test]

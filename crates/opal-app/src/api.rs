@@ -840,11 +840,11 @@ const QUERIES: &[(&str, &str, &[Param])] = &[
          falloff), smooth steps (radius) and border steps (width, side), as grow_selection, \
          feather_selection, smooth_selection and border_selection take them, and masks (a \"mask\" step is, as \
          its of says, a layer's pixels, from select_layer_pixels; the subject a model found, from \
-         select_subject; what the steps before it came to, carried pixel by pixel by Rotate, Flip or Resize \
+         select_subject; an object pointed at, from select_object; what the steps before it came to, carried pixel by pixel by Rotate, Flip or Resize \
          Image, which could not carry them exactly; or a saved selection, combined by load_selection; it gives \
          no numbers, only how it combines), and outlines (their start and segments, lines and curves, from \
          select_outline or the outline tool). select_all, deselect, reselect, invert_selection, \
-         select_layer_pixels and select_subject answer with it too.",
+         select_layer_pixels, select_subject and select_object answer with it too.",
         &[DOCUMENT],
     ),
     (
@@ -1505,6 +1505,35 @@ const CHANGES: &[(&str, &str, &[Param])] = &[
         ],
     ),
     (
+        "select_object",
+        "Selects the object pointed at, as the AI Object tool does: points in it, points out of it and \
+         a box round it (one of them at least), found by its model (Preferences › AI models; refused if \
+         it is not downloaded: download_model downloads it). Answers with what is selected then, as the \
+         selection query does.",
+        &[
+            DOCUMENT,
+            Param {
+                name: "points",
+                kind: Kind::Points { min: 0 },
+                help: "Points in the object, each [x, y] in pixels from the canvas's top-left corner.",
+                otherwise: Otherwise::Value("[]"),
+            },
+            Param {
+                name: "outside",
+                kind: Kind::Points { min: 0 },
+                help: "Points not in it (to tell it from what is beside it), each [x, y] as points are.",
+                otherwise: Otherwise::Value("[]"),
+            },
+            Param {
+                name: "box",
+                kind: Kind::Points { min: 2 },
+                help: "A box round it: two opposite corners, [[x, y], [x, y]], as points are.",
+                otherwise: Otherwise::Now("none"),
+            },
+            COMBINE,
+        ],
+    ),
+    (
         "download_model",
         "Downloads an AI model (see the models query: its size, and what its license allows, which \
          downloading it agrees to), answering once it is in place (as the models query tells it), or why it \
@@ -1531,7 +1560,15 @@ const MODEL: Param = Param {
 };
 
 /// The models' ids, as the catalog names them (`opal_ai::catalog::MODELS`).
-const MODEL_IDS: &[&str] = &["birefnet-general", "birefnet-lite", "birefnet-portrait"];
+const MODEL_IDS: &[&str] = &[
+    "birefnet-general",
+    "birefnet-lite",
+    "birefnet-portrait",
+    "sam2.1-base-plus",
+    "sam2.1-large",
+    "sam2.1-small",
+    "sam2.1-tiny",
+];
 
 const REGION_X: Param = Param {
     name: "x",
@@ -2494,6 +2531,7 @@ impl AppState {
             None if method.name == "set_metadata" => Reply::Now(self.set_metadata_by_args(&args)),
             None if method.name == "set_file_metadata" => Reply::Now(set_file_metadata_by_args(&args)),
             None if method.name == "download_model" => self.download_by_args(&args),
+            None if method.name == "select_object" => self.select_object_by_args(&args),
             None if method.name == "delete_model" => Reply::Now(self.delete_model_by_args(&args)),
             None => Reply::Now(self.answer(&method.name, &args)),
         };
@@ -3326,6 +3364,57 @@ impl AppState {
         }
     }
 
+    /// `select_object`: answered once the object is found, or refused.
+    fn select_object_by_args(&mut self, args: &Args) -> Reply {
+        let id = match self.which(args) {
+            Ok(id) => id,
+            Err(why) => return Reply::Now(Err(why)),
+        };
+        self.show_doc(id);
+        let model = self.model_for(opal_ai::catalog::Task::Object);
+        if !self.ai.store.has(model) {
+            return Reply::Now(Err(format!(
+                "{} ({}), the AI Object tool's model, is not downloaded: download_model downloads it (its \
+                 license, {}, allows {}), as does the tool in the window.",
+                model.name,
+                crate::ai::megabytes(model.bytes()),
+                model.license.name,
+                model.license.allows,
+            )));
+        }
+        // From the canvas's corner, as everywhere in the API.
+        let c = self.doc(id).expect("found").doc().canvas;
+        let read = |name: &str| -> Vec<[f64; 2]> {
+            args.get(name).and_then(Value::as_array).map_or(Vec::new(), |points| {
+                points
+                    .iter()
+                    .map(|p| {
+                        [p[0].as_f64().expect("checked") + c.x as f64, p[1].as_f64().expect("checked") + c.y as f64]
+                    })
+                    .collect()
+            })
+        };
+        let frame = match read("box")[..] {
+            [] => None,
+            [a, b] => Some([a[0], a[1], b[0], b[1]]),
+            _ => return Reply::Now(Err("select_object: A box is two corners.".into())),
+        };
+        let points: Vec<([f64; 2], bool)> = read("points")
+            .into_iter()
+            .map(|p| (p, true))
+            .chain(read("outside").into_iter().map(|p| (p, false)))
+            .collect();
+        if points.is_empty() && frame.is_none() {
+            return Reply::Now(Err("select_object: Give points, outside points or a box.".into()));
+        }
+        let combine = args.text("combine").and_then(opal_core::mask::Combine::named).unwrap_or_default();
+        let n = self.later_answer();
+        match self.select_object(id, points, frame, combine, n) {
+            Ok(()) => Reply::Later(n),
+            Err(why) => Reply::Now(Err(format!("select_object: {why}"))),
+        }
+    }
+
     /// `delete_model`.
     fn delete_model_by_args(&mut self, args: &Args) -> Result<Value, String> {
         let model = self.model_by_args(args);
@@ -3932,7 +4021,7 @@ fn changed_step(
 /// What image `d` has selected, as the `selection` query gives it: the rectangle round it and
 /// the steps that made it, positions counted from the canvas's corner, as everywhere in the
 /// API.
-fn selection_json(d: &crate::doc::DocState) -> Value {
+pub(crate) fn selection_json(d: &crate::doc::DocState) -> Value {
     match d.pixel_selection() {
         Some(s) => selection_value(s, &d.doc().canvas, &opal_core::geom::Affine::IDENTITY),
         None => json!({ "bounds": Value::Null, "steps": [] }),

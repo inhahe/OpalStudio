@@ -40,6 +40,7 @@ mod measure_tool;
 mod memory;
 mod move_tool;
 mod number_field;
+mod object_tool;
 mod opening;
 mod outline_tool;
 mod panels;

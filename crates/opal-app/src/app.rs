@@ -452,6 +452,7 @@ impl OpalApp {
         let outline_tool = self.st.tool() == ToolId::Outline;
         let rotate_tool = self.st.tool() == ToolId::RotateView;
         let measure_tool = self.st.tool() == ToolId::Measure;
+        let object_tool = self.st.tool() == ToolId::Object;
         let Some(d) = self.st.active_mut() else { return };
         // Esc gives up a turn of the view before anything else it would end (a box the turn is
         // over), its angle put back; the rest of the drag does nothing.
@@ -497,6 +498,16 @@ impl OpalApp {
                 d.revision += 1;
             }
             return;
+        }
+        // An object pointed at with the AI Object tool takes Enter and Esc (ending it, its
+        // selection kept) and Backspace (taking its last point back), before any command does;
+        // not while a box is open (whose keys they are).
+        if object_tool && d.pointing.is_some() && d.transform.is_none() {
+            let (end, back) = ctx.input_mut(|i| (took(i, Key::Enter) || took(i, Key::Escape), took(i, Key::Backspace)));
+            if end || back {
+                d.end_pointing(back);
+                return;
+            }
         }
         // Points picked on the outline edited take Delete and Backspace (taking them away) and
         // Esc (letting go of them), before any command does; not while a box is open (whose

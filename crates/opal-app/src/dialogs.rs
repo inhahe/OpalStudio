@@ -1060,7 +1060,7 @@ fn model_offer(ctx: &egui::Context, st: &mut AppState) {
     match answer {
         Some(true) => {
             st.ai.offer = None;
-            st.download_model(m, Some(offer.then));
+            st.download_model(m, offer.then);
         }
         Some(false) => st.ai.offer = None,
         None => {}

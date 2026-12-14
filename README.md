@@ -184,6 +184,14 @@ cargo test --workspace                     # all tests, interface tests included
   with a download you stopped. It needs about 7 GB of free memory to run on the processor,
   1 GB on the graphics card. Scripts download a model only when they ask for it
   (`download_model`).
+- **AI Object** tool (W): click on an object and it is selected, as an AI model run on this
+  computer finds it (SAM 2.1; base+, or its large, small or tiny version: Preferences › AI
+  models; 164 MB for base+, whose license, Apache-2.0, allows any use; downloaded the first
+  time, once you agree). Click more of it to add what was missed, Alt+click what is not part of it, or drag a
+  box round it: the selection follows each click. Shift+click selects another object too;
+  Enter or Esc ends one, Backspace takes its last point back. On the graphics card it answers
+  a click at once; on the processor it looks at an image for a few seconds first, then
+  answers each click in a tenth of a second. Scripts call `select_object`.
 - **Layers and groups.** Add, duplicate, delete, group, reorder (buttons or dragging,
   into and out of groups; Bring to Front and Send to Back within each group, Reverse),
   rename, hide, lock, change opacity; select several with Ctrl and Shift, or all of them
