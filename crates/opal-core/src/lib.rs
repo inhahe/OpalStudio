@@ -42,6 +42,7 @@ pub mod mask;
 pub mod matting;
 pub mod modify;
 pub mod outline;
+pub mod paint;
 pub mod raster;
 pub mod resample;
 pub mod selection;
