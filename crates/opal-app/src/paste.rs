@@ -237,10 +237,14 @@ impl AppState {
         }
     }
 
-    /// Clears the status bar if it still shows `notice`.
+    /// Clears the status bar if it still shows `notice`, and takes it off the list of notices
+    /// given (no longer so: a paste's or a file reading's progress), if it is the latest there.
     pub(crate) fn take_down(&mut self, notice: &str) {
         if self.notice.as_ref().is_some_and(|(text, _)| text == notice) {
             self.notice = None;
+        }
+        if self.notices.back().is_some_and(|(text, _)| text == notice) {
+            self.notices.pop_back();
         }
     }
 

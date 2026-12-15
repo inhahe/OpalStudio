@@ -75,23 +75,44 @@ impl Found {
     }
 
     /// What was found with its specks and pinholes taken away: each part of it, and each hole
-    /// in it, of fewer than `cells` of the mask's cells (joined by a side) made the other side
-    /// of its edge, as SAM 2's own predictor does (`max_sprinkle_area`, `fill_hole_area`).
-    /// Where the model is unsure (a flat area with faint traces in it), its logits hover round
-    /// 0 in a fine grid of its own, which the edge would otherwise follow speck by speck.
-    pub fn cleaned(mut self, cells: usize) -> Found {
+    /// in it, of fewer than `cells` of the mask's cells (joined by a side or a corner, as SAM
+    /// 2's own predictor joins them: `max_sprinkle_area`, `fill_hole_area`) made the other side
+    /// of its edge; but never what `pointed` points at (a part under a point in it, or reaching
+    /// into its box; a hole under a point out of it), however small. Where the model is unsure
+    /// (a flat area with faint traces in it), its logits hover round 0 in a fine grid of its
+    /// own, which the edge would otherwise follow speck by speck.
+    pub fn cleaned(mut self, cells: usize, pointed: &Prompt) -> Found {
         if cells > 1 {
-            flip_small(&mut self.logits, cells, true);
-            flip_small(&mut self.logits, cells, false);
+            let side = MASK_SIDE as f32;
+            let cell = |[u, v]: [f32; 2]| {
+                let at = |w: f32| ((w * side).floor().max(0.0) as usize).min(MASK_SIDE - 1);
+                at(v) * MASK_SIDE + at(u)
+            };
+            let mut kept_in = vec![false; MASK_SIDE * MASK_SIDE];
+            let mut kept_out = vec![false; MASK_SIDE * MASK_SIDE];
+            for p in &pointed.points {
+                let kept = if p.inside { &mut kept_in } else { &mut kept_out };
+                kept[cell(p.at)] = true;
+            }
+            if let Some([u0, v0, u1, v1]) = pointed.frame {
+                let (a, b) = (cell([u0.min(u1), v0.min(v1)]), cell([u0.max(u1), v0.max(v1)]));
+                for y in a / MASK_SIDE..=b / MASK_SIDE {
+                    for x in a % MASK_SIDE..=b % MASK_SIDE {
+                        kept_in[y * MASK_SIDE + x] = true;
+                    }
+                }
+            }
+            flip_small(&mut self.logits, cells, true, &kept_in);
+            flip_small(&mut self.logits, cells, false, &kept_out);
         }
         self
     }
 }
 
-/// Makes each group of cells of `logits` (a mask's, [`MASK_SIDE`] square) joined by a side
-/// that are in the object (`inside`; else out of it), fewer than `cells` of them, the other
-/// side of the edge, a logit's worth past it.
-fn flip_small(logits: &mut [f32], cells: usize, inside: bool) {
+/// Makes each group of cells of `logits` (a mask's, [`MASK_SIDE`] square) joined by a side or
+/// a corner that are in the object (`inside`; else out of it), fewer than `cells` of them and
+/// none of them `kept`, the other side of the edge, a logit's worth past it.
+fn flip_small(logits: &mut [f32], cells: usize, inside: bool, kept: &[bool]) {
     let side = MASK_SIDE;
     let of = |l: f32| (l > 0.0) == inside;
     let mut seen = vec![false; side * side];
@@ -108,20 +129,19 @@ fn flip_small(logits: &mut [f32], cells: usize, inside: bool) {
             let c = group[i];
             i += 1;
             let (x, y) = (c % side, c / side);
-            let beside = [
-                (x > 0).then(|| c - 1),
-                (x + 1 < side).then(|| c + 1),
-                (y > 0).then(|| c - side),
-                (y + 1 < side).then(|| c + side),
-            ];
-            for b in beside.into_iter().flatten() {
+            for (dx, dy) in [(-1, -1), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1)] {
+                let (bx, by) = (x as isize + dx, y as isize + dy);
+                if bx < 0 || by < 0 || bx >= side as isize || by >= side as isize {
+                    continue;
+                }
+                let b = by as usize * side + bx as usize;
                 if !seen[b] && of(logits[b]) {
                     seen[b] = true;
                     group.push(b);
                 }
             }
         }
-        if group.len() < cells {
+        if group.len() < cells && !group.iter().any(|&c| kept[c]) {
             for &c in &group {
                 let l = logits[c].abs().max(1.0);
                 logits[c] = if inside { -l } else { l };
@@ -215,13 +235,47 @@ mod tests {
             })
             .collect();
         let at = |f: &Found, x: usize, y: usize| f.logits[y * side + x];
-        let found = Found::of(logits.clone(), 0.9).cleaned(64);
+        let nothing = Prompt::default();
+        let found = Found::of(logits.clone(), 0.9).cleaned(64, &nothing);
         assert!(at(&found, 60, 60) > 0.0, "the pinhole left");
         assert!(at(&found, 201, 201) <= 0.0, "the speck left");
         assert!(at(&found, 110, 110) <= 0.0, "a hole larger than asked filled");
         assert!(at(&found, 70, 70) > 0.0 && at(&found, 10, 10) <= 0.0);
         // Nothing asked: as found.
-        assert_eq!(Found::of(logits.clone(), 0.9).cleaned(0).logits, logits);
+        assert_eq!(Found::of(logits.clone(), 0.9).cleaned(0, &nothing).logits, logits);
+        // A speck pointed at (a small object clicked), or in the box, is what is wanted: kept.
+        let on = |x: usize, y: usize| [(x as f32 + 0.5) / side as f32, (y as f32 + 0.5) / side as f32];
+        let clicked = Prompt { points: vec![Point { at: on(201, 201), inside: true }], frame: None };
+        assert!(
+            at(&Found::of(logits.clone(), 0.9).cleaned(64, &clicked), 201, 201) > 0.0,
+            "the object clicked cleaned away"
+        );
+        let [u0, v0] = on(195, 195);
+        let [u1, v1] = on(210, 210);
+        let boxed = Prompt { points: Vec::new(), frame: Some([u0, v0, u1, v1]) };
+        assert!(
+            at(&Found::of(logits.clone(), 0.9).cleaned(64, &boxed), 201, 201) > 0.0,
+            "the object boxed cleaned away"
+        );
+        // A pinhole pointed out of: kept.
+        let out = Prompt { points: vec![Point { at: on(60, 60), inside: false }], frame: None };
+        assert!(at(&Found::of(logits.clone(), 0.9).cleaned(64, &out), 60, 60) <= 0.0, "the hole pointed out of filled");
+    }
+
+    #[test]
+    fn a_thin_part_joined_by_its_corners_is_part_of_the_object() {
+        let side = MASK_SIDE;
+        // A square, and a staircase off its corner, its steps touching only at their corners.
+        let logits: Vec<f32> = (0..side * side)
+            .map(|i| {
+                let (x, y) = (i % side, i / side);
+                let square = (50..100).contains(&x) && (50..100).contains(&y);
+                let stair = (100..120).contains(&x) && y == x;
+                if square || stair { 3.0 } else { -3.0 }
+            })
+            .collect();
+        let found = Found::of(logits, 0.9).cleaned(64, &Prompt::default());
+        assert!(found.logits[110 * side + 110] > 0.0, "the thin part taken for specks");
     }
 
     #[test]

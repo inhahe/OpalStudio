@@ -941,9 +941,11 @@ keeps what is in both).
   the piece of the file it waits for comes, and another download waits till then). Begun
   from the offer, it is watched in a window of its own too (`ai::Watch`): how much has come
   (a bar, and megabytes), how fast and about how long is left, Stop, and Hide (the status bar
-  shows it still); then that the model is downloaded and ready, and what follows (Select
-  Subject runs; what the AI Object tool was clicked on is found), till OK. Not downloaded,
-  the window goes, a message saying why (unless it was stopped). Once in
+  shows it still), counting what came before (a download gone on with) as there already;
+  then, no download of it under way and the model in place, that it is downloaded and ready
+  (and that Select Subject runs, if it waits to), till OK; not in place, the window goes (a
+  message says why, unless it was stopped). Refused (a download stopped still ending), it is
+  not watched. Once in
   place, Select Subject runs on the image it was chosen for, if still open, as soon as that
   image is free for it (`AppState::waits_for`, as a paste waits: no edit of it under way, no
   dialog open, no box opened since; and the pointer not held), with what is selected then;
@@ -1049,16 +1051,21 @@ and the box; the brushes, matting and decontamination are to come.
   black background with things painted out of it), its logits hover round 0 in a fine grid of
   its own (its mask is a quarter of its picture's side), which the edge would follow speck by
   speck. Each part of the object and each hole in it smaller than *Clean up* (advanced; 0.1%
-  of the picture by default, 66 of the mask's 256 × 256 cells) is made the other side of its
-  edge, on the mask itself before its edge is smoothed (`Found::cleaned`), as SAM 2's own
-  predictor does (`max_sprinkle_area`, `fill_hole_area`).
+  of the picture by default, 66 of the mask's 256 × 256 cells; cells joined by a side or a
+  corner, as SAM 2 joins them) is made the other side of its edge, on the mask itself before
+  its edge is smoothed (`Found::cleaned`), as SAM 2's own predictor does
+  (`max_sprinkle_area`, `fill_hole_area`); but never what is pointed at, however small: a
+  part under a point in it or reaching into its box, a hole under a point out of it.
 - **Doubt:** below 50% sure (its score: a click on a thing, 99%; a box at odds with points
-  clicked, 15%), the status bar says the model is unsure and what confuses it.
+  clicked, 15%), the status bar says the model is unsure and what confuses it, after what is
+  said already (nothing selected); not when a point outside the box is why, which was told
+  once, as the point and the box came to be at odds.
 - The tool settings say how to end an object and which model runs; once finding has taken
   150 ms (the first look at an image, or on the processor), a spinner says so: on the card a
   click is answered sooner, and would only flash it.
 - Scripts call `select_object` (`points` in it, `outside`, `box` as two corners, in pixels
-  from the canvas's corner; `combine`), answered once found, refused if the model is not
+  from the canvas's corner; `combine`; `clean`, else the tool's Clean up), answered once
+  found, with how sure the model is (`sure`), refused if the model is not
   downloaded (`download_model` downloads it). Its history state joins the call's groups (a
   script run, a step), as an edit's does; if the image changed meanwhile, the user's change
   stays and the call is refused.
@@ -1466,10 +1473,12 @@ The View tab's Compare group (`compare`):
   the least needed are left out (tiles on disk, GPU memory, the pointer's place, and so
   on, a save under way last); the scripts' open steps and the file's name are cut short
   past 260 points (`app::StatusPart`).
-- A notice cut short is shown whole above the bar too, wrapped, until it fades or is closed
-  (`notice_whole`). The notes given are kept (the last 30, each with its time of day; the same
-  note again, once), listed newest first behind a button at the bar's left end, *Recent
-  notices*, for one missed or gone before it was read (`AppState::notices`).
+- A notice cut short is shown whole above the bar too, wrapped, until it fades
+  (`notice_whole`); it lies over the canvas, so it takes no clicks (they go through it to the
+  image). The list's button follows the text, its room kept with the text's. The notes given are kept (the last 30, each with its time of day; the same
+  note again, once), listed newest first behind a button after the bar's text, *Recent
+  notices*, for one missed or gone before it was read (`AppState::notices`). A note of
+  progress taken down (a paste's, a file reading's) leaves the list with the bar.
 
 ### Edits that take long
 

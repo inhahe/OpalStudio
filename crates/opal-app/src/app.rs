@@ -911,7 +911,8 @@ impl OpalApp {
         // left out until the rest leave the text room enough.
         let widths_id = egui::Id::unique("status-bar-widths");
         let mut widths: StatusWidths = ui.data(|d| d.get_temp(widths_id)).unwrap_or_default();
-        let room = ui.available_width() - ui.spacing().item_spacing.x - STATUS_TEXT_ROOM;
+        let listed = if self.st.notices.is_empty() { 0.0 } else { NOTICES_BUTTON };
+        let room = ui.available_width() - ui.spacing().item_spacing.x - STATUS_TEXT_ROOM - listed;
         let mut shown = self.status_parts(&seen);
         for least in StatusPart::LEAST_NEEDED_FIRST {
             if widths.of(&shown) <= room {
@@ -928,13 +929,17 @@ impl OpalApp {
             let gap = ui.spacing().item_spacing.x;
             let room = egui::vec2((ui.available_width() - gap - parts_wide).max(0.0), ui.available_height());
             ui.allocate_ui_with_layout(room, egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                // (The list's button after the text, its room kept for it.)
+                let text = egui::vec2((ui.available_width() - listed).max(0.0), ui.available_height());
+                ui.allocate_ui_with_layout(text, egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    let whole = egui::WidgetText::from(said.clone())
+                        .into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Body)
+                        .size()
+                        .x;
+                    cut = whole > ui.available_width();
+                    ui.add(egui::Label::new(said).truncate());
+                });
                 self.notices_button(ui);
-                let whole = egui::WidgetText::from(said.clone())
-                    .into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Body)
-                    .size()
-                    .x;
-                cut = whole > ui.available_width();
-                ui.add(egui::Label::new(said).truncate());
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 for (i, &part) in shown.iter().enumerate() {
@@ -984,23 +989,18 @@ impl OpalApp {
     }
 
     /// Notice `text`, which the status bar cut short, whole above it (its left end at the bar's
-    /// top-left corner, `at`), wrapped, until it fades or is closed.
-    fn notice_whole(&mut self, ctx: &egui::Context, text: &str, at: egui::Pos2) {
+    /// top-left corner, `at`), wrapped, until it fades. It lies over the canvas, so it takes no
+    /// clicks: they go through it to the image (the list keeps it, once it has faded).
+    fn notice_whole(&self, ctx: &egui::Context, text: &str, at: egui::Pos2) {
         egui::Area::new(egui::Id::unique("status-notice-whole"))
             .order(egui::Order::Foreground)
+            .interactable(false)
             .pivot(egui::Align2::LEFT_BOTTOM)
             .fixed_pos(at + egui::vec2(6.0, -6.0))
             .show(ctx, |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
                     ui.set_max_width(560.0);
-                    ui.horizontal_top(|ui| {
-                        ui.add(egui::Label::new(format!("{}  {text}", crate::icons::INFO)).wrap());
-                        let close = ui.small_button(crate::icons::CLOSE.to_string());
-                        close.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Close the notice"));
-                        if close.on_hover_text("Close the notice").clicked() {
-                            self.st.notice = None;
-                        }
-                    });
+                    ui.add(egui::Label::new(format!("{}  {text}", crate::icons::INFO)).wrap());
                 });
             });
     }
@@ -1247,13 +1247,12 @@ impl OpalApp {
                     ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
                     return;
                 }
-                let done = d.done.load(std::sync::atomic::Ordering::Relaxed);
+                let (done, _, f) = d.progress();
                 let tip = "Stop the download; what came is kept, and the next download goes on from it.";
                 if ui.small_button("Stop").on_hover_text(tip).clicked() {
                     self.st.stop_download();
                     return;
                 }
-                let f = (done as f32 / of.max(1) as f32).clamp(0.0, 1.0);
                 let pct = format!("{}%", (f * 100.0).floor());
                 ui.add(egui::ProgressBar::new(f).desired_width(90.0).desired_height(14.0).text(pct));
                 let (done, of) = (crate::ai::megabytes(done), crate::ai::megabytes(of));
@@ -1454,6 +1453,9 @@ pub(crate) const STATUS_TEXT_ROOM: f32 = 160.0;
 /// The widest a part of the status bar's text may be, in points (the scripts' open steps,
 /// the file being written): longer, it is cut short.
 const STATUS_PART_MAX: f32 = 260.0;
+
+/// The room the status bar keeps for its list of notices' button, once there is a notice.
+const NOTICES_BUTTON: f32 = 28.0;
 
 impl eframe::App for OpalApp {
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {

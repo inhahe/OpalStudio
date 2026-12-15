@@ -6972,9 +6972,10 @@ fn a_long_notice_is_shown_whole_and_notices_are_listed() {
     let whole = format!("{}  {long}", crate::icons::INFO);
     assert_eq!(h.query_all(by().label(&whole)).count(), 2, "not shown whole");
     render(&mut h, "notice-whole");
-    h.get_by_label("Close the notice").click();
+    // Faded: gone from above the bar too.
+    h.state_mut().state_mut().notice = None;
     h.run();
-    assert!(h.state().state().notice.is_none() && h.query_all(by().label(&whole)).count() == 0, "not closed");
+    assert_eq!(h.query_all(by().label(&whole)).count(), 0, "left above the bar");
     // The list: both, newest first.
     h.get_by_label("Recent notices").click();
     h.run();
@@ -6993,15 +6994,20 @@ fn a_model_downloading_from_its_offer_is_watched_till_it_is_ready() {
     let st = h.state_mut().state_mut();
     st.ai = crate::ai::Ai::new(dir.path().to_path_buf());
     crate::ai::tests::serve(st, None);
+    // What a download before left: not counted as coming in this one.
+    let model = st.model_for(opal_ai::catalog::Task::Subject);
+    st.ai.store.make(model).unwrap();
+    std::fs::write(opal_ai::fetch::part_of(&st.ai.store.path(&model.files[0])), vec![0u8; 100]).unwrap();
     image_of(&mut h, 400, 300);
     h.state_mut().state_mut().queue.push(Cmd::SelectSubject);
     h.run();
     h.get_by_label("Download").click();
     h.step();
-    assert!(h.state().state().ai.watching.is_some(), "not watched");
+    assert_eq!(h.state().state().ai.watching.as_ref().map(|w| w.from), Some(100), "not watched as gone on with");
     for _ in 0..600 {
         h.step();
-        if h.state().state().ai.watching.as_ref().is_some_and(|w| w.ended) {
+        let st = h.state().state();
+        if st.ai.download.is_none() && st.ai.store.has(st.model_for(opal_ai::catalog::Task::Subject)) {
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(5));

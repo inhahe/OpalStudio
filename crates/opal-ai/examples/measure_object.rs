@@ -63,7 +63,7 @@ fn main() {
     for _ in 0..10 {
         found = Some(opal_ai::object::decode(&mut dec.session, &embedding, &prompt).expect("it decodes"));
     }
-    let found = found.expect("decoded").cleaned(clean);
+    let found = found.expect("decoded").cleaned(clean, &prompt);
     println!("decoded in {:?} each, score {}", t.elapsed() / 10, found.score);
     let (used, committed) = peaks();
     let mb = |b: u64| b / 1_000_000;

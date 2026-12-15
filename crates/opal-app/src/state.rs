@@ -1641,6 +1641,10 @@ mod tests {
         }
         assert_eq!(st.notices.len(), NOTICES_KEPT);
         assert_eq!(st.notices.back().map(|(t, _)| t.as_str()), Some("Note 34."));
+        // A note of progress taken down, no longer so: off the list too.
+        st.notify("Reading the clipboard…");
+        st.take_down("Reading the clipboard…");
+        assert_eq!(st.notices.back().map(|(t, _)| t.as_str()), Some("Note 34."));
     }
 
     fn app_with_image() -> AppState {

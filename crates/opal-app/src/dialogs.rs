@@ -1074,23 +1074,28 @@ fn model_offer(ctx: &egui::Context, st: &mut AppState) {
         st.ai.offer = None;
     }
     if begin {
+        // (What a download before left, which this one goes on from: not counted as coming now.)
+        let from = st.ai.store.begun(m);
         st.download_model(m, offer.then);
-        // Begun: watched in a window of its own.
-        if let Some(d) = st.ai.download.as_ref().filter(|d| std::ptr::eq(d.model, m)) {
-            let from = d.done.load(std::sync::atomic::Ordering::Relaxed);
-            st.ai.watching = Some(crate::ai::Watch { model: m, began: std::time::Instant::now(), from, ended: false });
+        // Begun (not refused, a download stopped still ending): watched in a window of its own.
+        if st.ai.download.as_ref().is_some_and(|d| std::ptr::eq(d.model, m) && !d.stopping()) {
+            st.ai.watching = Some(crate::ai::Watch { model: m, began: std::time::Instant::now(), from });
         }
     }
 }
 
 /// The download begun from a model's offer, in a window of its own while the user watches it
 /// (`AppState::ai`'s `watching`): how much has come, how fast and how long is left, Stop and
-/// Hide (the status bar shows it still); then that the model is ready, and what follows.
+/// Hide (the status bar shows it still); then, the model in place, that it is ready (and that
+/// Select Subject runs, if it waits to); not downloaded, the window goes (a message says why,
+/// unless it was stopped).
 fn download_window(ctx: &egui::Context, st: &mut AppState) {
     use crate::ai::megabytes;
     let Some(w) = st.ai.watching.as_ref() else { return };
     let (m, weak) = (w.model, st.palette.weak_text);
     let downloading = st.ai.download.as_ref().filter(|d| std::ptr::eq(d.model, m));
+    let ready = downloading.is_none() && st.ai.store.has(m);
+    let waits = st.ai.pending.iter().any(|(p, _)| std::ptr::eq(*p, m));
     let (mut open, mut close, mut stop) = (true, false, false);
     let window = egui::Window::new(format!("{}  {}", icons::DOWNLOAD, m.name))
         .id(egui::Id::unique("model-download"))
@@ -1101,14 +1106,11 @@ fn download_window(ctx: &egui::Context, st: &mut AppState) {
     window.show(ctx, |ui| {
         ui.set_width(340.0);
         match downloading {
-            _ if w.ended => {
+            _ if ready => {
                 ui.label(RichText::new(format!("{} is downloaded and ready.", m.name)).strong());
-                ui.label(match m.task {
-                    opal_ai::catalog::Task::Subject => "Select Subject runs on the image it was asked for.",
-                    opal_ai::catalog::Task::Object => {
-                        "What you clicked with the AI Object tool is found now; click on more."
-                    }
-                });
+                if waits {
+                    ui.label("Select Subject runs on the image it was asked for once that image is free.");
+                }
                 ui.add_space(4.0);
                 close = ui.button("OK").clicked();
             }
@@ -1117,8 +1119,7 @@ fn download_window(ctx: &egui::Context, st: &mut AppState) {
                 ctx.request_repaint_after(std::time::Duration::from_millis(200));
             }
             Some(d) => {
-                let (done, of) = (d.done.load(std::sync::atomic::Ordering::Relaxed), m.bytes());
-                let f = (done as f32 / of.max(1) as f32).clamp(0.0, 1.0);
+                let (done, of, f) = d.progress();
                 ui.add(egui::ProgressBar::new(f).text(format!("{}%", (f * 100.0).floor())));
                 ui.label(format!("Downloading: {} of {}", megabytes(done), megabytes(of)));
                 // How fast, and how long is left, once it has been going a moment.
@@ -1189,8 +1190,8 @@ fn models_ui(ui: &mut egui::Ui, st: &mut AppState) {
         let downloading = st.ai.download.as_ref().filter(|d| std::ptr::eq(d.model, m));
         ui.horizontal(|ui| match downloading {
             Some(d) => {
-                let done = d.done.load(std::sync::atomic::Ordering::Relaxed);
-                ui.label(format!("Downloading: {} of {}", megabytes(done), megabytes(m.bytes())));
+                let (done, of, _) = d.progress();
+                ui.label(format!("Downloading: {} of {}", megabytes(done), megabytes(of)));
             }
             None if st.ai.store.has(m) => {
                 ui.label(format!("Downloaded, {}", megabytes(m.bytes())));

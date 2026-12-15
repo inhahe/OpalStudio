@@ -71,6 +71,13 @@ pub struct Download {
 }
 
 impl Download {
+    /// How much of it has come (what downloads before left too), of how much, and that as a
+    /// share from 0 to 1.
+    pub fn progress(&self) -> (u64, u64, f32) {
+        let (done, of) = (self.done.load(Ordering::Relaxed), self.model.bytes());
+        (done, of, (done as f32 / of.max(1) as f32).clamp(0.0, 1.0))
+    }
+
     /// Whether it has been asked to stop: it ends once the piece of the file it waits for
     /// comes, or the server is given up on (`fetch::STALL`).
     pub fn stopping(&self) -> bool {
@@ -79,14 +86,12 @@ impl Download {
 }
 
 /// A download the user watches in a window of its own (begun from a model's offer): which
-/// model's, when it began and how much had come then (one gone on with), and how it ended,
-/// once it has: downloaded (the window says so), or not (the window goes, a message saying
-/// why, unless it was stopped).
+/// model's, when it began, and how much of it was there then (what a download before left,
+/// which this one goes on from).
 pub(crate) struct Watch {
     pub model: &'static Model,
     pub began: std::time::Instant,
     pub from: u64,
-    pub ended: bool,
 }
 
 /// A model loaded: which, whether asked for on the graphics card, its sessions (its graphs,
@@ -192,7 +197,7 @@ pub struct Ai {
     /// Select Subject asked for on images while its model downloaded, now in place: each run
     /// once its image is free for it, or dropped if the image has been closed or the model
     /// deleted meanwhile (see `run_pending`).
-    pending: Vec<(&'static Model, Target)>,
+    pub(crate) pending: Vec<(&'static Model, Target)>,
     /// A model deleted while a run held it: let go of once no run does.
     dropped: Option<&'static str>,
     /// Why the graphics card could not run a model, once said.
@@ -611,13 +616,6 @@ impl AppState {
             }
         }
         let said = result.as_ref().err().map(|why| download_failed(model, why, forgot.as_ref()));
-        // Watched: the window says it is in place; or goes (the message says why it is not).
-        if self.ai.watching.as_ref().is_some_and(|w| std::ptr::eq(w.model, model)) {
-            match result {
-                Ok(()) => self.ai.watching.as_mut().expect("looked at").ended = true,
-                Err(_) => self.ai.watching = None,
-            }
-        }
         for then in thens.iter().copied() {
             match (then, &said) {
                 (Then::Answer(n), None) => self.answered.push((n, Ok(model_json(self, model)))),

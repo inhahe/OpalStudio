@@ -1695,7 +1695,9 @@ const CHANGES: &[(&str, &str, &[Param])] = &[
         "select_object",
         "Selects the object pointed at, as the AI Object tool does: points in it, points out of it and \
          a box round it (one of them at least), found by its model (Preferences › AI models; refused if \
-         it is not downloaded: download_model downloads it). Answers with what is selected then, as the \
+         it is not downloaded: download_model downloads it), its specks and pinholes cleaned up (never \
+         what is pointed at). Answers with what is selected then, and how sure the model is of it (sure, \
+         0 to 1: below 0.5, unsure; points that disagree, or a box that does not hold them, confuse it), as the \
          selection query does.",
         &[
             DOCUMENT,
@@ -1716,6 +1718,13 @@ const CHANGES: &[(&str, &str, &[Param])] = &[
                 kind: Kind::Points { min: 2 },
                 help: "A box round it: two opposite corners, [[x, y], [x, y]], as points are.",
                 otherwise: Otherwise::Now("none"),
+            },
+            Param {
+                name: "clean",
+                kind: Kind::Number { min: 0.0, max: 5.0 },
+                help: "Specks of the object and pinholes in it smaller than this share of the picture, in percent, \
+                       are taken away (0 keeps all it found).",
+                otherwise: Otherwise::Now("the AI Object tool's Clean up"),
             },
             COMBINE,
         ],
@@ -3720,8 +3729,9 @@ impl AppState {
             return Reply::Now(Err("select_object: Give points, outside points or a box.".into()));
         }
         let combine = args.text("combine").and_then(opal_core::mask::Combine::named).unwrap_or_default();
+        let clean = args.opt_number("clean");
         let n = self.later_answer();
-        match self.select_object(id, points, frame, combine, n) {
+        match self.select_object(id, points, frame, combine, n, clean) {
             Ok(()) => Reply::Later(n),
             Err(why) => Reply::Now(Err(format!("select_object: {why}"))),
         }

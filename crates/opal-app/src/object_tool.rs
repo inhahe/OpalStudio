@@ -150,6 +150,8 @@ pub enum Pointed {
 /// not taken). Once another object waits to begin, what follows is for that one.
 pub fn point(d: &mut DocState, pointed: Pointed, modifiers: egui::Modifiers, chosen: Combine) {
     let Some(pointed) = on_canvas(pointed, &d.doc().canvas.rect()) else { return };
+    // (Told once, as a point and the box come to be at odds; not again at each click after.)
+    let at_odds_before = d.pointing.as_ref().is_some_and(|p| p.live(d) && p.at_odds());
     let live = d.pointing.as_ref().is_some_and(|p| p.live(d));
     let waits = |p: &Pointing| !p.next.is_empty() || (modifiers.shift && p.answered < p.serial);
     if let Some(p) = d.pointing.as_mut().filter(|p| live && waits(p)) {
@@ -176,7 +178,7 @@ pub fn point(d: &mut DocState, pointed: Pointed, modifiers: egui::Modifiers, cho
         }
     }
     d.revision += 1;
-    if d.pointing.as_ref().is_some_and(Pointing::at_odds) {
+    if !at_odds_before && d.pointing.as_ref().is_some_and(Pointing::at_odds) {
         d.notice = Some(AT_ODDS.to_owned());
     }
 }
@@ -411,7 +413,8 @@ struct Ask {
     gpu: bool,
     measure: crate::memory::Measure,
     call: Option<Call>,
-    /// The specks and pinholes taken away: those of fewer cells of the mask.
+    /// The specks and pinholes taken away: those of fewer cells of the mask (not what is
+    /// pointed at).
     clean: usize,
 }
 
@@ -551,7 +554,7 @@ fn find(
             }
             look(s, seen, ask)
         })?;
-    let found = found.cleaned(ask.clean);
+    let found = found.cleaned(ask.clean, &ask.prompt);
     let rect = ask.canvas;
     let (w, h) = (rect.width() as f64, rect.height() as f64);
     let cover = |x: i64, y: i64| {
@@ -672,14 +675,16 @@ impl AppState {
         gpu: bool,
         points: &[([f64; 2], bool)],
         frame: Option<[f64; 4]>,
-        call: Option<(u64, Combine)>,
+        call: Option<(u64, Combine, Option<f64>)>,
     ) -> Result<(), String> {
         let measure = crate::memory::Measure::here();
+        // (A call's clean-up, if it gives one; else the tool's.)
+        let clean = call.and_then(|(_, _, clean)| clean);
         let target = self.target_now(Some(doc));
         let d = self.doc(doc).expect("checked by the caller");
         let canvas = d.doc().canvas.rect();
         let (serial, base, combine, call) = match (call, d.pointing.as_ref()) {
-            (Some((n, combine)), _) => {
+            (Some((n, combine, _)), _) => {
                 let call = Call { n, groups: d.groups.clone(), from: d.history.current() };
                 (0, d.pixel_selection().cloned(), combine, Some(call))
             }
@@ -700,7 +705,9 @@ impl AppState {
             gpu,
             measure,
             call,
-            clean: clean_cells(self.tool_settings(crate::tools::ToolId::Object).f64("object.clean")),
+            clean: clean_cells(
+                clean.unwrap_or_else(|| self.tool_settings(crate::tools::ToolId::Object).f64("object.clean")),
+            ),
         };
         if self.ai.finder.is_none() {
             let finder = Finder::start(self.repaint.clone()).map_err(|e| format!("It could not be begun: {e}."))?;
@@ -743,11 +750,13 @@ impl AppState {
                 Ok(_) if d.history.current() != c.from => {
                     Err("The image was changed while this was being worked out, so it was not applied.".to_owned())
                 }
-                Ok((made, ..)) => {
+                Ok((made, _, _, sure)) => {
                     let mine = std::mem::replace(&mut d.groups, c.groups);
                     d.select_made(made, "Select object");
                     d.groups = mine;
-                    Ok(crate::api::selection_json(d))
+                    let mut answer = crate::api::selection_json(d);
+                    answer["sure"] = serde_json::json!(sure);
+                    Ok(answer)
                 }
                 Err(why) => Err(format!("select_object: {why}")),
             };
@@ -768,9 +777,15 @@ impl AppState {
         let next = d.pointing.as_mut().map(|p| std::mem::take(&mut p.next)).unwrap_or_default();
         match told.made {
             Ok((made, device, no_gpu, sure)) => {
+                let at_odds = d.pointing.as_ref().is_some_and(Pointing::at_odds);
                 d.select_made(made, "Select object");
-                if let Some(doubt) = doubt(sure) {
-                    d.notice = Some(doubt);
+                // The model unsure: said, after what is said already (nothing selected); not
+                // when a point outside the box, which was told, is why.
+                if !at_odds && let Some(doubt) = doubt(sure) {
+                    d.notice = Some(match d.notice.take() {
+                        Some(first) => format!("{first} {doubt}"),
+                        None => doubt,
+                    });
                 }
                 let now = d.pixel_selection().cloned();
                 let p = d.pointing.as_mut().expect("found above");
@@ -805,9 +820,10 @@ impl AppState {
         frame: Option<[f64; 4]>,
         combine: Combine,
         n: u64,
+        clean: Option<f64>,
     ) -> Result<(), String> {
         let (model, gpu) = (self.model_for(Task::Object), crate::ai::on_card(&self.prefs));
-        self.ask(doc, model, gpu, &points, frame, Some((n, combine)))
+        self.ask(doc, model, gpu, &points, frame, Some((n, combine, clean)))
     }
 }
 
@@ -912,6 +928,12 @@ pub(crate) mod tests {
         let said = st.active().unwrap().notice.clone().unwrap_or_default();
         assert!(said.contains("outside the box"), "{said}");
         until_found(&mut st, doc);
+        // Told once: another point outside the box says nothing more (taken back after).
+        st.active_mut().unwrap().notice = None;
+        click(&mut st, [25.0, 20.0], none);
+        assert!(st.active().unwrap().notice.is_none(), "{:?}", st.active().unwrap().notice);
+        until_found(&mut st, doc);
+        st.active_mut().unwrap().end_pointing(true);
         // Backspace: the point, then the box, then the first point.
         let left = |st: &AppState| st.active().unwrap().pointing.as_ref().map(|p| (p.points.len(), p.frame.is_some()));
         assert_eq!(left(&st), Some((2, true)));
@@ -1055,6 +1077,7 @@ pub(crate) mod tests {
         let (_, answer) = st.answered.iter().find(|(m, _)| *m == n).expect("never answered");
         let answer = answer.as_ref().expect("refused");
         assert_eq!(answer["steps"][0]["of"], "object", "{answer}");
+        assert!(answer["sure"].as_f64().is_some_and(|s| (0.0..=1.0).contains(&s)), "{answer}");
         assert_eq!(level(&st, 200, 150), FULL);
     }
 
