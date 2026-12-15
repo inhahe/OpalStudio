@@ -6956,6 +6956,32 @@ fn the_ai_object_tool_selects_what_is_clicked_and_shows_what_is_pointed_at() {
     assert!(pointing(&h).is_none(), "still pointing with another tool");
 }
 
+/// A notice too long for the status bar is shown whole above it, and closed; the notices
+/// given are listed behind a button.
+#[test]
+fn a_long_notice_is_shown_whole_and_notices_are_listed() {
+    use egui_kittest::kittest::by;
+    let _gpu = gpu_lock();
+    let mut h = harness();
+    image_of(&mut h, 400, 300);
+    let long = "This notice is far too long for the status bar to show it all at once, so the editor shows it whole above the bar, wrapped, where it can be read before it fades away, and closed.";
+    h.state_mut().state_mut().notify("A short one.");
+    h.state_mut().state_mut().notify(long);
+    h.run();
+    // (The status bar's text, cut short, is the whole of it too, to be read out.)
+    let whole = format!("{}  {long}", crate::icons::INFO);
+    assert_eq!(h.query_all(by().label(&whole)).count(), 2, "not shown whole");
+    render(&mut h, "notice-whole");
+    h.get_by_label("Close the notice").click();
+    h.run();
+    assert!(h.state().state().notice.is_none() && h.query_all(by().label(&whole)).count() == 0, "not closed");
+    // The list: both, newest first.
+    h.get_by_label("Recent notices").click();
+    h.run();
+    assert!(h.query(by().label(long)).is_some() && h.query(by().label("A short one.")).is_some(), "not listed");
+    render(&mut h, "notices-list");
+}
+
 /// The Magic Wand: U chooses it; a click selects what is like the pixel clicked, Shift+click
 /// adds to it, and a click while a box is open says why it does nothing.
 #[test]

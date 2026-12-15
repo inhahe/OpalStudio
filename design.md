@@ -1449,7 +1449,8 @@ The View tab's Compare group (`compare`):
 ### Status bar
 
 - At its left, what the canvas does (the tool's description, or the transform box's hint),
-  or for a few seconds a notice; at its right, parts from its end: scripts connected, an
+  or a notice, long enough to read it (`state::notice_shown`: six seconds, or two and a third
+  of one a word, half a minute at most); at its right, parts from its end: scripts connected, an
   edit under way (see below), a save or export under way, tiles on disk, GPU memory, and the
   active image's zoom, size, resolution and the pointer's place.
 - The text is laid out first, so that it is read out first, in the room the parts took
@@ -1460,6 +1461,10 @@ The View tab's Compare group (`compare`):
   the least needed are left out (tiles on disk, GPU memory, the pointer's place, and so
   on, a save under way last); the scripts' open steps and the file's name are cut short
   past 260 points (`app::StatusPart`).
+- A notice cut short is shown whole above the bar too, wrapped, until it fades or is closed
+  (`notice_whole`). The notes given are kept (the last 30, each with its time of day; the same
+  note again, once), listed newest first behind a button at the bar's left end, *Recent
+  notices*, for one missed or gone before it was read (`AppState::notices`).
 
 ### Edits that take long
 

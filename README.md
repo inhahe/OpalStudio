@@ -264,6 +264,8 @@ cargo test --workspace                     # all tests, interface tests included
     help for the button under the pointer.
   - While a mouse button is held on the image, keys that would change it do nothing (the
     status bar says so); Esc, Space, the zoom keys and Ctrl+R (the rulers) still work.
+  - The status bar's notices stay long enough to read; one too long for it shows whole
+    above it, and the button at its left end lists the recent ones, for one you missed.
   - Tools are pinned to the ribbon or a side strip.
   - Every preference shows its default, marks changes and can be reset, and tool
     settings can be saved as named presets.

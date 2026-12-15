@@ -895,15 +895,16 @@ impl OpalApp {
             Some(_) => (crate::icons::TRANSFORM, crate::transform_ui::HINT),
             None => (chosen.icon_with(self.st.tool_settings(chosen)), chosen.info().description),
         };
-        // A recent notice, for a few seconds, instead of what the canvas does.
-        const SHOWN: std::time::Duration = crate::state::NOTICE_SHOWN;
-        let said = match &self.st.notice {
-            Some((text, at)) if at.elapsed() < SHOWN => {
-                ui.ctx().request_repaint_after(SHOWN.saturating_sub(at.elapsed()));
+        // A recent notice, for long enough to read it, instead of what the canvas does.
+        let notice = self.st.notice.clone().filter(|(text, at)| at.elapsed() < crate::state::notice_shown(text));
+        let said = match &notice {
+            Some((text, at)) => {
+                ui.ctx().request_repaint_after(crate::state::notice_shown(text).saturating_sub(at.elapsed()));
                 RichText::new(format!("{}  {text}", crate::icons::INFO)).color(self.st.palette.strong_text)
             }
-            _ => RichText::new(format!("{glyph}  {does}")).color(weak),
+            None => RichText::new(format!("{glyph}  {does}")).color(weak),
         };
+        let bar = ui.max_rect();
         // What other threads change, read once, so that the parts are chosen and drawn by it.
         let seen = self.status_seen();
         // The parts at the bar's right, as wide as they were when last shown: the least needed
@@ -919,12 +920,20 @@ impl OpalApp {
             shown.retain(|p| *p != least);
         }
         let parts_wide = widths.of(&shown);
+        let mut cut = false;
         ui.horizontal(|ui| {
             // The text first, so that it is read out first, in the room the parts leave: cut
-            // short where it does not fit (whole on hover), rather than run under them.
+            // short where it does not fit (whole on hover, and a notice whole above the bar),
+            // rather than run under them.
             let gap = ui.spacing().item_spacing.x;
             let room = egui::vec2((ui.available_width() - gap - parts_wide).max(0.0), ui.available_height());
             ui.allocate_ui_with_layout(room, egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                self.notices_button(ui);
+                let whole = egui::WidgetText::from(said.clone())
+                    .into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Body)
+                    .size()
+                    .x;
+                cut = whole > ui.available_width();
                 ui.add(egui::Label::new(said).truncate());
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -937,12 +946,63 @@ impl OpalApp {
                 }
             });
         });
+        if let Some((text, _)) = notice.filter(|_| cut) {
+            self.notice_whole(ui.ctx(), &text, bar.left_top());
+        }
         // Grown past the room they were given (a part shown the first time, or longer): laid
         // out again at once, so as not to run over the text. Narrower, the next frame will do.
         if widths.of(&shown) > parts_wide + 0.5 {
             ui.ctx().request_discard("the status bar's parts grew");
         }
         ui.data_mut(|d| d.insert_temp(widths_id, widths));
+    }
+
+    /// The status bar's list of the notes given (once one has been), newest first, behind a
+    /// button: for a notice missed, or gone before it was read.
+    fn notices_button(&mut self, ui: &mut egui::Ui) {
+        if self.st.notices.is_empty() {
+            return;
+        }
+        let weak = self.st.palette.weak_text;
+        let r = ui.small_button(crate::icons::HISTORY.to_string());
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Recent notices"));
+        let r = r.on_hover_text("The notes the status bar gave, newest first.");
+        egui::Popup::menu(&r).show(|ui| {
+            ui.set_max_width(520.0);
+            egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
+                for (text, at) in self.st.notices.iter().rev() {
+                    ui.label(RichText::new(at).small().color(weak));
+                    ui.add(egui::Label::new(text).wrap());
+                    ui.add_space(4.0);
+                }
+            });
+            ui.separator();
+            if ui.button("Clear the list").clicked() {
+                self.st.notices.clear();
+            }
+        });
+    }
+
+    /// Notice `text`, which the status bar cut short, whole above it (its left end at the bar's
+    /// top-left corner, `at`), wrapped, until it fades or is closed.
+    fn notice_whole(&mut self, ctx: &egui::Context, text: &str, at: egui::Pos2) {
+        egui::Area::new(egui::Id::unique("status-notice-whole"))
+            .order(egui::Order::Foreground)
+            .pivot(egui::Align2::LEFT_BOTTOM)
+            .fixed_pos(at + egui::vec2(6.0, -6.0))
+            .show(ctx, |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.set_max_width(560.0);
+                    ui.horizontal_top(|ui| {
+                        ui.add(egui::Label::new(format!("{}  {text}", crate::icons::INFO)).wrap());
+                        let close = ui.small_button(crate::icons::CLOSE.to_string());
+                        close.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Close the notice"));
+                        if close.on_hover_text("Close the notice").clicked() {
+                            self.st.notice = None;
+                        }
+                    });
+                });
+            });
     }
 
     /// What the status bar shows of what other threads change.
@@ -961,8 +1021,7 @@ impl OpalApp {
     /// With the image alone, which has no status bar, what the status bar would show, over the
     /// image's foot: a recent notice, and an edit under way, with how far it has got and Cancel.
     fn alone_status(&mut self, ctx: &egui::Context) {
-        const SHOWN: std::time::Duration = crate::state::NOTICE_SHOWN;
-        let notice = self.st.notice.clone().filter(|(_, at)| at.elapsed() < SHOWN);
+        let notice = self.st.notice.clone().filter(|(text, at)| at.elapsed() < crate::state::notice_shown(text));
         let edit = self.shown_edit().is_some();
         if notice.is_none() && !edit {
             return;
@@ -974,8 +1033,10 @@ impl OpalApp {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
                     ui.horizontal(|ui| {
                         if let Some((text, at)) = &notice {
-                            ui.ctx().request_repaint_after(SHOWN.saturating_sub(at.elapsed()));
-                            ui.label(format!("{}  {text}", icons::INFO));
+                            let shown = crate::state::notice_shown(text);
+                            ui.ctx().request_repaint_after(shown.saturating_sub(at.elapsed()));
+                            ui.set_max_width(560.0);
+                            ui.add(egui::Label::new(format!("{}  {text}", icons::INFO)).wrap());
                         }
                         if edit {
                             self.status_part(ui, StatusPart::Edit, &seen);

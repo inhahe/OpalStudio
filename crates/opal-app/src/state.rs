@@ -264,8 +264,12 @@ pub struct AppState {
     pub canvas_held: bool,
     pub gpu: GpuStatus,
     pub clipboard: Box<dyn Clipboard>,
-    /// A short note for the status bar, and when it was given (it fades after a while).
+    /// A short note for the status bar, and when it was given (it fades after a while: see
+    /// [`notice_shown`]).
     pub notice: Option<(String, Instant)>,
+    /// The notes given, the latest last ([`NOTICES_KEPT`] of them), each with the time of day
+    /// it was given: the status bar's list of them, for one missed.
+    pub notices: std::collections::VecDeque<(String, String)>,
     pub resize_image: Option<ResizeImage>,
     pub resize_canvas: Option<ResizeCanvas>,
     pub rotate_by: Option<RotateBy>,
@@ -311,8 +315,18 @@ pub struct AppState {
     pub ai: crate::ai::Ai,
 }
 
-/// How long the status bar shows a notice.
+/// How long the status bar shows a notice at least.
 pub const NOTICE_SHOWN: std::time::Duration = std::time::Duration::from_secs(6);
+
+/// How long the status bar shows notice `text`: [`NOTICE_SHOWN`], or a long one long enough to
+/// read (two seconds and a third of one a word), half a minute at most.
+pub fn notice_shown(text: &str) -> std::time::Duration {
+    let words = text.split_whitespace().count() as u64;
+    std::time::Duration::from_millis((2000 + words * 330).clamp(NOTICE_SHOWN.as_millis() as u64, 30_000))
+}
+
+/// How many notes the status bar's list keeps.
+pub const NOTICES_KEPT: usize = 30;
 
 /// A paste whose clipboard reading runs on a worker thread.
 pub struct Reading {
@@ -491,6 +505,7 @@ impl AppState {
             #[cfg(test)]
             clipboard: Box::new(crate::clipboard::TestClipboard::default()),
             notice: None,
+            notices: std::collections::VecDeque::new(),
             resize_image: None,
             resize_canvas: None,
             rotate_by: None,
@@ -523,14 +538,24 @@ impl AppState {
         }
     }
 
-    /// Shows `text` in the status bar for a while (see [`NOTICE_SHOWN`]).
+    /// Shows `text` in the status bar for a while (see [`notice_shown`]), and keeps it in the
+    /// list of notes given (the same note again, once, at its latest time).
     pub fn notify(&mut self, text: impl Into<String>) {
-        self.notice = Some((text.into(), Instant::now()));
+        let text = text.into();
+        let at = crate::clock::now().0.rsplit(' ').next().unwrap_or_default().to_owned();
+        if self.notices.back().is_some_and(|(last, _)| *last == text) {
+            self.notices.pop_back();
+        }
+        self.notices.push_back((text.clone(), at));
+        while self.notices.len() > NOTICES_KEPT {
+            self.notices.pop_front();
+        }
+        self.notice = Some((text, Instant::now()));
     }
 
     /// Whether the status bar shows no notice now.
     pub fn notice_free(&self) -> bool {
-        self.notice.as_ref().is_none_or(|(_, at)| at.elapsed() >= NOTICE_SHOWN)
+        self.notice.as_ref().is_none_or(|(text, at)| at.elapsed() >= notice_shown(text))
     }
 
     /// Whether work that a call will be answered with once it is done is under way: a
@@ -1596,6 +1621,27 @@ mod budget_tests {
 mod tests {
     use super::*;
     use std::sync::Arc;
+
+    #[test]
+    fn a_long_notice_is_shown_long_enough_to_read_and_notices_are_kept() {
+        assert_eq!(notice_shown("Saved."), NOTICE_SHOWN);
+        let long = "word ".repeat(40);
+        let shown = notice_shown(&long);
+        assert!(shown > NOTICE_SHOWN && shown < std::time::Duration::from_secs(30), "{shown:?}");
+        assert_eq!(notice_shown(&"word ".repeat(1000)), std::time::Duration::from_secs(30));
+        let mut st = AppState::new();
+        st.notify("One.");
+        st.notify("Two.");
+        st.notify("Two.");
+        let kept: Vec<&str> = st.notices.iter().map(|(t, _)| t.as_str()).collect();
+        assert_eq!(kept, ["One.", "Two."], "the same note twice kept twice");
+        assert_eq!(st.notices[0].1.len(), 8, "{:?}", st.notices[0].1);
+        for i in 0..NOTICES_KEPT + 5 {
+            st.notify(format!("Note {i}."));
+        }
+        assert_eq!(st.notices.len(), NOTICES_KEPT);
+        assert_eq!(st.notices.back().map(|(t, _)| t.as_str()), Some("Note 34."));
+    }
 
     fn app_with_image() -> AppState {
         let mut st = AppState::new();
