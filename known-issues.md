@@ -3,6 +3,27 @@
 Each entry says where the problem lives and what the proper fix is. Fixed entries are
 deleted (the commit that fixes one says so).
 
+## A copy of a cleared selection is not refused
+
+`crates/opal-app/src/paste.rs` (copy). Selecting an area, pressing Delete, then Ctrl+C with
+the same selection still active copied something and said "Copied W × H pixels"; pasted into
+another image, it showed nothing, in the box or after Enter. Copy refuses only content that
+is exactly empty, so something was left: most likely a faint ring where the selection's soft
+edge (a Magic Wand or AI selection's) made Delete clear only in part, the copy taking that
+ring at the edge's levels again. Not yet confirmed. **Fix:** milestone 1's follow-ups in
+`roadmap.md`: find what was left, count as nothing to copy what cannot be seen, and say the
+selected area is transparent.
+
+## Every Ctrl+V decodes the clipboard image on the UI thread
+
+egui-winit 0.37 (`lib.rs`, its Ctrl+V handling, and `clipboard.rs`), and
+`crates/opal-app/src/app.rs` (where Opal drops that paste event on Windows). With no text on
+the clipboard, egui-winit reads and decodes the clipboard's image on the UI thread at every
+Ctrl+V, and Opal, which reads the clipboard itself, throws the result away: a large copy
+holds up the window at each paste, against `design.md`'s "a large image never holds up the
+interface". **Fix:** the Windows keyboard hook (`paste_keys.rs`) takes Ctrl+V when no text
+field has the keyboard, so egui-winit never sees it; fields keep their paste.
+
 ## Embedded color profiles are read as sRGB
 
 `crates/opal-io/src/image_files.rs` (`import_bytes`). A PNG or JPEG with an embedded profile

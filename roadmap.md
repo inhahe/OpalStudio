@@ -64,8 +64,22 @@ comes first.
 - Selecting several layers in the Layers panel; Merge Selected, Merge Visible, Merge
   Group, Stamp Visible.
 - Rasterize Layer.
-
-## S. Scripting and MCP (done)
+- **Follow-ups, not yet built** (asked for in December 2026, after a paste that showed
+  nothing and a layer outline taken for a selection):
+  - A copy with nothing visible in it says so, rather than placing a paste that cannot be
+    seen. Copy refuses only what is exactly empty (`paste.rs`), so a selection copied
+    straight after Delete had cleared it went through as "Copied W × H pixels", and its
+    paste showed nothing, the box or after Enter (*known-issues.md*, *A copy of a cleared
+    selection is not refused*). What counts as nothing to copy becomes what cannot be seen,
+    and the message says the selected area is transparent.
+  - A paste that would not show is told so, then only, not after every paste: one placed
+    under an opaque layer above the active one, or in a hidden group or one at 0% opacity
+    ("The paste is under 'X', which covers it"), with a way to put it on top instead.
+  - Ctrl+V on the canvas no longer decodes the clipboard for nothing (*known-issues.md*,
+    *Every Ctrl+V decodes the clipboard image on the UI thread*).
+  - The active layer's outline drawn as a thin solid line, not dotted: a dotted line means a
+    selection in every image editor, and after a paste and Deselect it was taken for one.
+  - **View › Layer Outline**, a switch to hide it, as Photoshop's View › Show › Layer Edges.
 - Parameterized commands: every command callable with parameters as well as from the
   interface; Python stubs, API documentation and MCP tools generated from the registry.
 - The JSON-RPC API over a local pipe or socket, with token authentication; document queries;
