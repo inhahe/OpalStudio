@@ -1,4 +1,4 @@
-//! The native `.opal` format, version 9 (see [`FORMAT_VERSION`]: each file is written as the
+//! The native `.opal` format, version 10 (see [`FORMAT_VERSION`]: each file is written as the
 //! lowest version what it holds needs).
 //!
 //! A zip archive holding:
@@ -9,7 +9,8 @@
 //!   the frame, the transform as `[a, b, c, d, e, f]`, and the sampling).
 //! - `tiles/<n>.bin`: one tile each, numbered from 0. A tile shared by several layers or
 //!   objects (after duplicating a layer, say) is stored once and referenced from each.
-//! - `masks/<n>.bin`: the masks of the selections saved in the image (`selections` in
+//! - `masks/<n>.bin`: the masks of the selections saved in the image, and of what is selected
+//!   (`selected`, below), each once (`selections` in
 //!   `document.json`: each one's name; its steps in the form the API's `selection` query tells
 //!   them, but in document coordinates, not from the canvas's corner, a mask step naming its
 //!   mask's number; the number of the mask they come to, and of the one the steps but the last
@@ -33,6 +34,9 @@
 //!   "object"`, the AI Object tool): a file holding one is version 8.
 //! - A saved selection's mask step of the pixels alike in colour to one clicked (`"of":
 //!   "wand"`, the magic wand): a file holding one is version 9.
+//! - `selected` in `document.json`: what is selected, kept as a saved selection is (its masks
+//!   among `masks/<n>.bin`), without a name or a change since (what is selected is carried as
+//!   the image changes). A file holding it is version 10.
 //!
 //! Version 0 had only pixel objects, called `raster`, without offsets, and a canvas
 //! without a position; it is still read.
@@ -71,8 +75,10 @@ pub const MIME_TYPE: &str = "application/x-opal-studio";
 /// color samplers (`samplers`); version 6, a saved selection's feather of a custom falloff
 /// (a curve); version 7, a saved selection's subject a model found (a mask step `of`
 /// `subject`); version 8, a saved selection's object pointed at, as a model found it (`of`
-/// `object`): each which the versions before cannot read.
-pub const FORMAT_VERSION: u32 = 9;
+/// `object`); version 9, a saved selection's pixels alike in colour to one clicked (`of`
+/// `wand`); version 10, what is selected (`selected`): each which the versions before cannot
+/// read.
+pub const FORMAT_VERSION: u32 = 10;
 /// The most color samplers a file is read with (more are a damaged or hostile file's, and
 /// left out).
 const MOST_PINNED: usize = 1000;
@@ -121,6 +127,9 @@ struct FileDoc {
     /// The selections saved in the image. Older files have none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     selections: Vec<FileSelection>,
+    /// What is selected, if anything. Older files have nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    selected: Option<FileSelected>,
     /// Which metadata it holds. Older files have none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     metadata: Option<FileMetadata>,
@@ -166,13 +175,22 @@ struct FileSelection {
     since: Option<[f64; 6]>,
 }
 
-impl FileSelection {
-    /// The numbers of the masks it names: its own, the one before its last step, and its mask
-    /// steps'.
-    fn masks(&self) -> impl Iterator<Item = u64> + '_ {
-        let steps = self.steps.iter().filter_map(|v| v.get("mask").and_then(serde_json::Value::as_u64));
-        [self.mask as u64].into_iter().chain(self.before.map(|b| b as u64)).chain(steps)
-    }
+/// What is selected, kept as a saved selection is ([`FileSelection`]) but without a name, or a
+/// change since: what is selected is carried as the image changes, not once brought back.
+#[derive(Serialize, Deserialize)]
+struct FileSelected {
+    steps: Vec<serde_json::Value>,
+    mask: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    before: Option<usize>,
+}
+
+/// The numbers of the masks a selection the file keeps names (its `steps`, the `mask` they
+/// come to, and the one they but the last come to, if kept, `before`): its own, the one
+/// before its last step, and its mask steps'.
+fn masks_named(steps: &[serde_json::Value], mask: usize, before: Option<usize>) -> impl Iterator<Item = u64> + '_ {
+    let steps = steps.iter().filter_map(|v| v.get("mask").and_then(serde_json::Value::as_u64));
+    [mask as u64].into_iter().chain(before.map(|b| b as u64)).chain(steps)
 }
 
 fn default_resolution() -> f64 {
@@ -312,11 +330,16 @@ pub fn save(doc: &Document, ids: &IdGen, pinned: &[Pinned], path: &Path, progres
     let mut numbers: HashMap<*const Tile, usize> = HashMap::new();
     let mut tiles: Vec<Arc<Tile>> = Vec::new();
     let layers = doc.layers.iter().map(|l| file_layer(l, &mut numbers, &mut tiles)).collect();
-    // The saved selections' masks, each once, numbered as they first appear.
+    // The masks of the saved selections and of what is selected, each once (they often share
+    // them), numbered as they first appear.
     let mut masks: Vec<Arc<Mask>> = Vec::new();
     let mut mask_numbers: HashMap<*const Mask, usize> = HashMap::new();
     let selections: Vec<FileSelection> =
         doc.saved.iter().map(|s| file_selection(s, &mut mask_numbers, &mut masks)).collect();
+    let selected = doc.selection.as_ref().map(|s| {
+        let (steps, mask, before) = file_steps(s, &mut mask_numbers, &mut masks);
+        FileSelected { steps, mask, before }
+    });
     let m = &doc.metadata;
     let metadata = (!m.is_empty()).then(|| FileMetadata {
         exif: m.exif.is_some(),
@@ -327,8 +350,10 @@ pub fn save(doc: &Document, ids: &IdGen, pinned: &[Pinned], path: &Path, progres
     // A file holds nothing a version before it did not, and is written as that version: the
     // versions before what it holds open it.
     let saved_step = |is: &dyn Fn(&Step) -> bool| doc.saved.iter().any(|s| s.kept.selection.steps().iter().any(is));
-    let version = if saved_step(&|s| matches!(s, Step::Mask { of: MaskOf::Wand, .. })) {
+    let version = if selected.is_some() {
         FORMAT_VERSION
+    } else if saved_step(&|s| matches!(s, Step::Mask { of: MaskOf::Wand, .. })) {
+        9
     } else if saved_step(&|s| matches!(s, Step::Mask { of: MaskOf::Object, .. })) {
         8
     } else if saved_step(&|s| matches!(s, Step::Mask { of: MaskOf::Subject, .. })) {
@@ -352,6 +377,7 @@ pub fn save(doc: &Document, ids: &IdGen, pinned: &[Pinned], path: &Path, progres
         next_id: ids.peek(),
         layers,
         selections,
+        selected,
         metadata,
         samplers: pinned.to_vec(),
     };
@@ -435,13 +461,27 @@ fn file_selection(
     numbers: &mut HashMap<*const Mask, usize>,
     masks: &mut Vec<Arc<Mask>>,
 ) -> FileSelection {
+    let (steps, mask, before) = file_steps(&saved.kept.selection, numbers, masks);
+    let m = saved.kept.since;
+    let since = (m != Affine::IDENTITY).then_some([m.a, m.b, m.c, m.d, m.e, m.f]);
+    FileSelection { name: saved.name.clone(), steps, mask, before, since }
+}
+
+/// Selection `s` as the file keeps it: its steps (a mask step naming its mask's number), the
+/// number of the mask they come to, and of the one they but the last come to, if `s` keeps
+/// it; each mask numbered among `masks` by where it is (`numbers`), so that one shared is
+/// written once.
+fn file_steps(
+    s: &Selection,
+    numbers: &mut HashMap<*const Mask, usize>,
+    masks: &mut Vec<Arc<Mask>>,
+) -> (Vec<serde_json::Value>, usize, Option<usize>) {
     let mut number = |m: &Arc<Mask>| {
         *numbers.entry(Arc::as_ptr(m)).or_insert_with(|| {
             masks.push(m.clone());
             masks.len() - 1
         })
     };
-    let s = &saved.kept.selection;
     let steps = s
         .steps()
         .iter()
@@ -453,21 +493,22 @@ fn file_selection(
             v
         })
         .collect();
-    let m = saved.kept.since;
-    let since = (m != Affine::IDENTITY).then_some([m.a, m.b, m.c, m.d, m.e, m.f]);
-    let (mask, before) = (number(s.mask()), s.kept_before().map(&mut number));
-    FileSelection { name: saved.name.clone(), steps, mask, before, since }
+    (steps, number(s.mask()), s.kept_before().map(&mut number))
 }
 
-/// The bytes each mask the selections in `file` name takes, as `zip` says (each once): what
-/// opening counts before reading them, and the most each may be read as.
+/// The bytes each mask the selections a file keeps name (those `saved`, and what is
+/// `selected`) takes, as `zip` says (each once): what opening counts before reading them, and
+/// the most each may be read as.
 fn mask_sizes<R: Read + Seek>(
     zip: &mut ZipArchive<R>,
-    file: &[FileSelection],
+    saved: &[FileSelection],
+    selected: Option<&FileSelected>,
     path: &Path,
 ) -> Result<HashMap<u64, usize>, IoError> {
     let mut sizes = HashMap::new();
-    for n in file.iter().flat_map(FileSelection::masks) {
+    let saved = saved.iter().flat_map(|s| masks_named(&s.steps, s.mask, s.before));
+    let selected = selected.into_iter().flat_map(|s| masks_named(&s.steps, s.mask, s.before));
+    for n in saved.chain(selected) {
         if sizes.contains_key(&n) {
             continue;
         }
@@ -487,68 +528,99 @@ fn all_bytes(sizes: &HashMap<u64, usize>) -> u64 {
     sizes.values().fold(0u64, |all, &b| all.saturating_add(b as u64))
 }
 
-/// The selections a file saved, their masks read from `zip`, each no larger than `sizes` says
-/// (counted before); or why they are not: a name empty or given twice, a step the editor does
-/// not know or would not make, a mask missing or damaged, a change since the image that the
-/// editor would not make.
-fn read_selections<R: Read + Seek>(
-    zip: &mut ZipArchive<R>,
-    file: Vec<FileSelection>,
-    sizes: &HashMap<u64, usize>,
-    path: &Path,
-) -> Result<Vec<SavedSelection>, IoError> {
-    let bad = |message: String| IoError::Format { path: path.to_owned(), message };
-    let mut masks: HashMap<usize, Arc<Mask>> = HashMap::new();
-    let mut mask = |zip: &mut ZipArchive<R>, n: usize| -> Result<Arc<Mask>, IoError> {
-        if let Some(m) = masks.get(&n) {
+/// The masks a file's selections name, read from its archive as they are first asked for, each
+/// once (several selections, and several steps, may share one), and no larger than `sizes`
+/// says (see [`mask_sizes`], which counted them before).
+struct FileMasks<'a> {
+    sizes: &'a HashMap<u64, usize>,
+    read: HashMap<usize, Arc<Mask>>,
+    path: &'a Path,
+}
+
+impl FileMasks<'_> {
+    /// Mask `n`, or why it cannot be had: missing, larger than counted, or damaged (its rows
+    /// and runs out of order, reaching too far, or holding more or less than its bytes).
+    fn get<R: Read + Seek>(&mut self, zip: &mut ZipArchive<R>, n: usize) -> Result<Arc<Mask>, IoError> {
+        if let Some(m) = self.read.get(&n) {
             return Ok(m.clone());
         }
         let name = format!("masks/{n}.bin");
-        let limit = sizes.get(&(n as u64)).copied().unwrap_or(0);
-        let bytes = read_entry(zip, &name, limit, path)?;
-        let m = Arc::new(Mask::from_bytes(&bytes).map_err(|why| bad(format!("{name}: {why}")))?);
-        masks.insert(n, m.clone());
+        let limit = self.sizes.get(&(n as u64)).copied().unwrap_or(0);
+        let bytes = read_entry(zip, &name, limit, self.path)?;
+        let m = Mask::from_bytes(&bytes)
+            .map_err(|why| IoError::Format { path: self.path.to_owned(), message: format!("{name}: {why}") })?;
+        let m = Arc::new(m);
+        self.read.insert(n, m.clone());
         Ok(m)
-    };
+    }
+}
+
+/// The selections a file saved, their masks read from `zip` through `masks`; or why they are
+/// not: a name empty or given twice, a step the editor does not know or would not make, a
+/// mask missing or damaged, a change since the image that the editor would not make.
+fn read_selections<R: Read + Seek>(
+    zip: &mut ZipArchive<R>,
+    file: Vec<FileSelection>,
+    masks: &mut FileMasks,
+    path: &Path,
+) -> Result<Vec<SavedSelection>, IoError> {
+    let bad = |message: String| IoError::Format { path: path.to_owned(), message };
     let mut out: Vec<SavedSelection> = Vec::with_capacity(file.len());
     for s in file {
         if SavedSelection::name_of(&s.name).is_none() || out.iter().any(|o| o.named(&s.name)) {
             return Err(bad(format!("a saved selection's name, {:?}, is empty or given twice", s.name)));
         }
-        let mut steps = Vec::with_capacity(s.steps.len());
-        for v in s.steps {
-            let step = if v.get("step").and_then(|k| k.as_str()) == Some("mask") {
-                let of = |key: &str| {
-                    v.get(key).cloned().ok_or_else(|| bad(format!("a mask step of {:?} has no {key}", s.name)))
-                };
-                let combine = serde_json::from_value(of("combine")?).map_err(|e| bad(format!("{:?}: {e}", s.name)))?;
-                let made_of = serde_json::from_value(of("of")?).map_err(|e| bad(format!("{:?}: {e}", s.name)))?;
-                let n = of("mask")?.as_u64().ok_or_else(|| bad(format!("{:?}: a mask's number", s.name)))? as usize;
-                Step::Mask { mask: mask(zip, n)?, combine, of: made_of }
-            } else {
-                serde_json::from_value(v).map_err(|e| bad(format!("a step of {:?}: {e}", s.name)))?
-            };
-            if let Some(why) = step.refused() {
-                return Err(bad(format!("{:?}: {why}", s.name)));
-            }
-            steps.push(step);
-        }
+        let whose = format!("{:?}", s.name);
         let since = match s.since {
             None => Affine::IDENTITY,
             Some([a, b, c, d, e, f]) => {
                 let m = Affine { a, b, c, d, e, f };
                 // As far as an image's placing may go: what the editor's changes stay within.
                 if !ImageObject::transform_ok(&m) {
-                    return Err(bad(format!("{:?}: what has changed since is past what the editor makes", s.name)));
+                    return Err(bad(format!("{whose}: what has changed since is past what the editor makes")));
                 }
                 m
             }
         };
-        let before = s.before.map(|b| mask(zip, b)).transpose()?;
-        let selection = Arc::new(Selection::kept(steps, mask(zip, s.mask)?, before));
+        let selection = Arc::new(read_steps(zip, s.steps, s.mask, s.before, masks, &whose, path)?);
         out.push(SavedSelection { name: s.name, kept: KeptSelection { selection, since } });
     }
     Ok(out)
+}
+
+/// The selection a file keeps as `steps`, the number of the `mask` they come to, and of the
+/// one they but the last come to, if kept (`before`), its masks read from `zip` through
+/// `masks`; or why it is not, `whose` (a saved selection's name, quoted, or what is selected)
+/// saying which it is: a step the editor does not know or would not make, a mask missing or
+/// damaged.
+fn read_steps<R: Read + Seek>(
+    zip: &mut ZipArchive<R>,
+    steps: Vec<serde_json::Value>,
+    mask: usize,
+    before: Option<usize>,
+    masks: &mut FileMasks,
+    whose: &str,
+    path: &Path,
+) -> Result<Selection, IoError> {
+    let bad = |message: String| IoError::Format { path: path.to_owned(), message };
+    let mut read = Vec::with_capacity(steps.len());
+    for v in steps {
+        let step = if v.get("step").and_then(|k| k.as_str()) == Some("mask") {
+            let of = |key: &str| v.get(key).cloned().ok_or_else(|| bad(format!("a mask step of {whose} has no {key}")));
+            let combine = serde_json::from_value(of("combine")?).map_err(|e| bad(format!("{whose}: {e}")))?;
+            let made_of = serde_json::from_value(of("of")?).map_err(|e| bad(format!("{whose}: {e}")))?;
+            let n = of("mask")?.as_u64().ok_or_else(|| bad(format!("{whose}: a mask's number")))? as usize;
+            Step::Mask { mask: masks.get(zip, n)?, combine, of: made_of }
+        } else {
+            serde_json::from_value(v).map_err(|e| bad(format!("a step of {whose}: {e}")))?
+        };
+        if let Some(why) = step.refused() {
+            return Err(bad(format!("{whose}: {why}")));
+        }
+        read.push(step);
+    }
+    let before = before.map(|b| masks.get(zip, b)).transpose()?;
+    Ok(Selection::kept(read, masks.get(zip, mask)?, before))
 }
 
 fn file_layer(layer: &Layer, numbers: &mut HashMap<*const Tile, usize>, tiles: &mut Vec<Arc<Tile>>) -> FileLayer {
@@ -681,8 +753,9 @@ pub fn load_from(reader: impl Read + Seek, path: &Path, free: Option<Free>) -> R
     // entry in its image) and the batch being read.
     let tiles: u64 = stored.iter().map(|s| s.2 as u64).sum();
     let batch = stored.chunks(BATCH).map(|b| b.iter().map(|s| s.2 as u64).sum()).max().unwrap_or(0);
-    // The saved selections' masks: as read, and as made of what is read, at once.
-    let mask_sizes = mask_sizes(&mut zip, &file.selections, path)?;
+    // The masks of the saved selections and of what is selected: as read, and as made of
+    // what is read, at once.
+    let mask_sizes = mask_sizes(&mut zip, &file.selections, file.selected.as_ref(), path)?;
     let masks = all_bytes(&mask_sizes);
     let need = Need {
         at_once: places.saturating_mul(24 + 64).saturating_add(batch).saturating_add(masks.saturating_mul(2)),
@@ -715,14 +788,23 @@ pub fn load_from(reader: impl Read + Seek, path: &Path, free: Option<Free>) -> R
     for l in file.layers {
         layers.push(Arc::new(build_layer(l, &tiles, path)?));
     }
-    // The selections saved in it; what was selected is not kept.
-    let saved = read_selections(&mut zip, file.selections, &mask_sizes, path)?;
+    // The selections saved in it, and what was selected.
+    let mut masks = FileMasks { sizes: &mask_sizes, read: HashMap::new(), path };
+    let saved = read_selections(&mut zip, file.selections, &mut masks, path)?;
+    let selection = match file.selected {
+        Some(s) => {
+            let s = read_steps(&mut zip, s.steps, s.mask, s.before, &mut masks, "what is selected", path)?;
+            // Nothing selected is no selection (as the editor keeps it), not one of nothing.
+            (!s.is_empty()).then(|| Arc::new(s))
+        }
+        None => None,
+    };
     let metadata = read_metadata(&mut zip, file.metadata.as_ref(), path)?;
     let doc = Document {
         canvas: file.canvas,
         resolution: file.resolution,
         layers,
-        selection: None,
+        selection,
         deselected: None,
         saved,
         carried: opal_core::geom::Affine::IDENTITY,
@@ -991,29 +1073,7 @@ mod tests {
         assert_eq!(*b.kept.selection, masked);
         assert!(matches!(b.kept.selection.steps()[0], Step::Mask { of: MaskOf::LayerPixels, .. }));
         // Damaged: a name given twice, a mask missing.
-        let rewrite = |change: &dyn Fn(&mut serde_json::Value)| {
-            let mut zip = ZipArchive::new(std::fs::File::open(&path).unwrap()).unwrap();
-            let mut json = String::new();
-            zip.by_name("document.json").unwrap().read_to_string(&mut json).unwrap();
-            let mut v: serde_json::Value = serde_json::from_str(&json).unwrap();
-            change(&mut v);
-            let out = std::env::temp_dir().join(format!("opal-native-saved-bad-{}.opal", std::process::id()));
-            let mut w = ZipWriter::new(std::fs::File::create(&out).unwrap());
-            for i in 0..zip.len() {
-                let mut e = zip.by_index(i).unwrap();
-                let name = e.name().unwrap().into_owned();
-                w.start_file(name.clone(), SimpleFileOptions::default()).unwrap();
-                if name == "document.json" {
-                    w.write_all(v.to_string().as_bytes()).unwrap();
-                } else {
-                    std::io::copy(&mut e, &mut w).unwrap();
-                }
-            }
-            w.finish().unwrap();
-            let r = load(&out, None).map(|_| ());
-            std::fs::remove_file(&out).unwrap();
-            r
-        };
+        let rewrite = |change: &dyn Fn(&mut serde_json::Value)| rewritten(&path, change, &[]).map(|_| ());
         let twice = rewrite(&|v| v["selections"][1]["name"] = " shapes ".into()).unwrap_err().to_string();
         assert!(twice.contains("given twice"), "{twice}");
         let missing = rewrite(&|v| v["selections"][0]["mask"] = 99.into()).unwrap_err().to_string();
@@ -1035,6 +1095,165 @@ mod tests {
         // The mask the steps but the last come to, kept: not worked out again.
         assert!(b.kept.selection.kept_before().is_some(), "the mask before the last step was not kept");
         std::fs::remove_file(&path).unwrap();
+    }
+
+    /// The file at `path` opened with its `document.json` changed by `change`, and the entries
+    /// `put` (a name and its bytes) in place of any of their names, or added.
+    fn rewritten(
+        path: &Path,
+        change: &dyn Fn(&mut serde_json::Value),
+        put: &[(&str, &[u8])],
+    ) -> Result<Loaded, IoError> {
+        let mut zip = ZipArchive::new(std::fs::File::open(path).unwrap()).unwrap();
+        let mut json = String::new();
+        zip.by_name("document.json").unwrap().read_to_string(&mut json).unwrap();
+        let mut v: serde_json::Value = serde_json::from_str(&json).unwrap();
+        change(&mut v);
+        let mut w = ZipWriter::new(Cursor::new(Vec::new()));
+        for i in 0..zip.len() {
+            let mut e = zip.by_index(i).unwrap();
+            let name = e.name().unwrap().into_owned();
+            if put.iter().any(|(n, _)| *n == name) {
+                continue;
+            }
+            w.start_file(name.clone(), SimpleFileOptions::default()).unwrap();
+            if name == "document.json" {
+                w.write_all(v.to_string().as_bytes()).unwrap();
+            } else {
+                std::io::copy(&mut e, &mut w).unwrap();
+            }
+        }
+        for (name, bytes) in put {
+            w.start_file(*name, SimpleFileOptions::default()).unwrap();
+            w.write_all(bytes).unwrap();
+        }
+        let mut out = w.finish().unwrap();
+        out.set_position(0);
+        load_from(out, Path::new("rewritten.opal"), None)
+    }
+
+    /// The format version the file at `path` was written as.
+    fn version_of(path: &Path) -> serde_json::Value {
+        let mut zip = ZipArchive::new(std::fs::File::open(path).unwrap()).unwrap();
+        let mut json = String::new();
+        zip.by_name("document.json").unwrap().read_to_string(&mut json).unwrap();
+        serde_json::from_str::<serde_json::Value>(&json).unwrap()["version"].clone()
+    }
+
+    #[test]
+    fn what_is_selected_is_kept_in_a_version_10_file_and_read_back_as_it_was() {
+        use opal_core::curve::{Curve, Interpolation};
+        use opal_core::mask::{Combine, Shape, ShapeKind};
+        use opal_core::modify::{Reach, Side};
+        let (mut doc, ids) = sample();
+        let ellipse =
+            Shape { kind: ShapeKind::Ellipse, center: [100.0, 80.0], size: [90.0, 60.0], angle: 15.0, smooth: true };
+        let square =
+            Shape { kind: ShapeKind::Rectangle, center: [200.0, 60.0], size: [40.0, 40.0], angle: 0.0, smooth: false };
+        let alike = Arc::new(Mask::of(&Shape {
+            kind: ShapeKind::Ellipse,
+            center: [40.0, 150.0],
+            size: [30.0, 20.0],
+            angle: 0.0,
+            smooth: true,
+        }));
+        let curve = Curve::new(&[[0.0, 0.0], [0.3, 0.7], [1.0, 1.0]], Interpolation::Smooth, false);
+        // A turned rectangle stretched, carried pixel by pixel (as the image was resized); a
+        // turned ellipse added, a square taken away; a feather along a curve; the magic wand's
+        // pixels added; a shrink.
+        let turned = Shape { kind: ShapeKind::Rectangle, angle: 30.0, ..ellipse };
+        let selected = Selection::new(Step::Shape { shape: turned, combine: Combine::Replace })
+            .transformed(&Affine::scale(2.0, 1.0))
+            .then(Step::Shape { shape: ellipse, combine: Combine::Add })
+            .then(Step::Shape { shape: square, combine: Combine::Subtract })
+            .then(Step::Feather { width: 6.0, side: Side::Outward, falloff: Falloff::Custom(curve) })
+            .then(Step::Mask { mask: alike, combine: Combine::Add, of: MaskOf::Wand })
+            .then(Step::Grow { by: -2.0, corners: Reach::Diamond });
+        assert!(matches!(selected.steps()[0], Step::Mask { of: MaskOf::Carried, .. }), "{:?}", selected.steps());
+        assert_eq!(selected.steps().len(), 6);
+        let selected = Arc::new(selected);
+        doc.selection = Some(selected.clone());
+        // A selection saved as it is shares its masks: each written once, and read so.
+        doc.saved = vec![SavedSelection { name: "Same".into(), kept: KeptSelection::new(selected.clone()) }];
+        let path = std::env::temp_dir().join(format!("opal-native-selected-{}.opal", std::process::id()));
+        save(&doc, &ids, &[], &path, &Progress::default()).unwrap();
+        assert_eq!(version_of(&path), serde_json::json!(10));
+        let loaded = load(&path, None).unwrap().doc;
+        let back = loaded.selection.clone().expect("what is selected was not kept");
+        assert_eq!(*back, *selected);
+        assert_eq!(back.kept_before(), selected.kept_before(), "the mask before the last step");
+        let masks = ZipArchive::new(std::fs::File::open(&path).unwrap())
+            .unwrap()
+            .file_names()
+            .filter(|n| n.as_ref().is_ok_and(|n| n.starts_with("masks/")))
+            .count();
+        // Its own, the one before its last step, and its two mask steps' (the carried one's and
+        // the magic wand's).
+        assert_eq!(masks, 4);
+        assert!(Arc::ptr_eq(back.mask(), loaded.saved[0].kept.selection.mask()), "read twice");
+        assert!(loaded.deselected.is_none());
+
+        // Damaged or hostile, refused as a saved selection is, saying which it is.
+        let refused = |change: &dyn Fn(&mut serde_json::Value), put: &[(&str, &[u8])]| {
+            rewritten(&path, change, put).err().map(|e| e.to_string()).unwrap_or_default()
+        };
+        let missing = refused(&|v| v["selected"]["mask"] = 99.into(), &[]);
+        assert!(missing.contains("masks/99.bin"), "{missing}");
+        let before = refused(&|v| v["selected"]["before"] = 77.into(), &[]);
+        assert!(before.contains("masks/77.bin"), "{before}");
+        let far = refused(&|v| v["selected"]["steps"][5]["by"] = serde_json::json!(1e9), &[]);
+        assert!(far.contains("what is selected") && far.contains("reaches farther"), "{far}");
+        let unknown = refused(&|v| v["selected"]["steps"][3]["step"] = "lasso".into(), &[]);
+        assert!(unknown.contains("a step of what is selected"), "{unknown}");
+        let unmade = refused(&|v| v["selected"]["steps"][4]["of"] = "guess".into(), &[]);
+        assert!(unmade.contains("what is selected"), "{unmade}");
+        let of = refused(&|v| _ = v["selected"]["steps"][4].as_object_mut().unwrap().remove("of"), &[]);
+        assert!(of.contains("a mask step of what is selected has no of"), "{of}");
+        let numbered = refused(&|v| v["selected"]["steps"][4]["mask"] = "x".into(), &[]);
+        assert!(numbered.contains("a mask's number"), "{numbered}");
+        // A mask whose bytes are not one.
+        let damaged = refused(&|_| {}, &[("masks/0.bin", b"not a mask")]);
+        assert!(damaged.contains("masks/0.bin"), "{damaged}");
+        // The whole file read is still the one saved, untouched.
+        assert_eq!(*rewritten(&path, &|_| {}, &[]).unwrap().doc.selection.unwrap(), *selected);
+        // Nothing selected is none.
+        let mut none = Vec::new();
+        Mask::none().write_to(&mut none).unwrap();
+        let empty = rewritten(
+            &path,
+            &|v| v["selected"] = serde_json::json!({ "steps": [{ "step": "invert" }], "mask": 50 }),
+            &[("masks/50.bin", &none)],
+        )
+        .unwrap();
+        assert!(empty.doc.selection.is_none(), "a selection of nothing");
+
+        // Nothing selected: the version what else it holds needs (a saved selection of the
+        // magic wand's, 9), no `selected`.
+        doc.selection = None;
+        save(&doc, &ids, &[], &path, &Progress::default()).unwrap();
+        assert_eq!(version_of(&path), serde_json::json!(9));
+        assert!(load(&path, None).unwrap().doc.selection.is_none());
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn what_is_selected_has_its_masks_counted_against_memory() {
+        // About 8 MB of levels (see the test of saved selections), selected only.
+        let (mut doc, ids) = sample();
+        let px: Vec<_> = (0..2048 * 2048)
+            .map(|i| pixel_from_f32([1.0, 1.0, 1.0, ((i % 2048 + i / 2048) % 1024) as f32 / 1023.0]))
+            .collect();
+        let mask = Arc::new(Mask::of_opacity(&RasterImage::from_pixels(2048, 2048, &px)));
+        let of = MaskOf::LayerPixels;
+        doc.selection =
+            Some(Arc::new(Selection::new(Step::Mask { mask, combine: opal_core::mask::Combine::Replace, of })));
+        let path = std::env::temp_dir().join(format!("opal-native-selected-memory-{}.opal", std::process::id()));
+        save(&doc, &ids, &[], &path, &Progress::default()).unwrap();
+        let short = load(&path, Some(Free::memory(12 << 20)));
+        let enough = load(&path, Some(Free::memory(1 << 30)));
+        std::fs::remove_file(&path).unwrap();
+        assert!(matches!(short, Err(IoError::TooLarge { .. })), "{:?}", short.err());
+        assert!(enough.is_ok_and(|l| l.doc.selection.is_some()));
     }
 
     #[test]

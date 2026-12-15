@@ -223,6 +223,10 @@ pub fn canvas_rect(c: &Canvas) -> Rect {
 pub struct Pending {
     pub doc: Document,
     pub label: String,
+    /// Whether it is what a dialog still open shows (a modifier's: see
+    /// [`DocState::preview_pending`]), which its OK or Cancel decides: no change yet, neither
+    /// unsaved nor applied by a save.
+    pub preview: bool,
 }
 
 /// The Crop tool's box of the user's own, and the image as it was made on: the history state
@@ -657,15 +661,20 @@ impl DocState {
     }
 
     /// Whether there are changes that would be lost on closing: what the image shows (a
-    /// pending edit included) would be saved otherwise than the state with nothing to save
-    /// was. What is selected is no such change: files do not keep it.
+    /// pending edit included, but not what a dialog still open shows, which is no change until
+    /// it is kept) would be saved otherwise than the state with nothing to save was. What is
+    /// selected counts: files keep it.
     pub fn is_dirty(&self) -> bool {
         // Its samplers are in its file too.
         if self.pinned() != self.samplers_saved {
             return true;
         }
+        let shown = match &self.pending {
+            Some(p) if !p.preview => &p.doc,
+            _ => self.history.doc(),
+        };
         match self.saved_at {
-            Some(s) if self.history.contains(s) => !self.doc().saves_as(self.history.node(s).doc()),
+            Some(s) if self.history.contains(s) => !shown.saves_as(self.history.node(s).doc()),
             _ => true,
         }
     }
@@ -739,10 +748,22 @@ impl DocState {
         if self.pending.as_ref().is_some_and(|p| p.label != label) || self.transform.is_some() {
             self.commit_pending();
         }
-        let p =
-            self.pending.get_or_insert_with(|| Pending { doc: self.history.doc().clone(), label: label.to_owned() });
+        let p = self.pending.get_or_insert_with(|| Pending {
+            doc: self.history.doc().clone(),
+            label: label.to_owned(),
+            preview: false,
+        });
         f(&mut p.doc);
         self.revision += 1;
+    }
+
+    /// [`edit_pending`](Self::edit_pending), for what a dialog still open shows: until it is
+    /// kept (committed) it is no change, neither unsaved nor applied by a save.
+    pub fn preview_pending(&mut self, label: &str, f: impl FnOnce(&mut Document)) {
+        self.edit_pending(label, f);
+        if let Some(p) = self.pending.as_mut().filter(|p| p.label == label) {
+            p.preview = true;
+        }
     }
 
     /// Gives up the pending edit, if one labeled `label` is in progress, leaving the document
@@ -1042,11 +1063,23 @@ mod tests {
         assert!(s.is_dirty());
         s.undo();
         assert!(!s.is_dirty(), "back at the saved state");
-        // Selecting changes nothing a file keeps.
+        // Selecting changes what a file keeps; undone back to the saved state, nothing.
         let all = opal_core::selection::Selection::new(opal_core::selection::Step::Invert);
         s.set_pixel_selection(Some(all), "Select all");
-        assert!(!s.is_dirty(), "a selection alone asks to be saved");
-        add_layer(&mut s, "y");
+        assert!(s.is_dirty(), "a selection is no change to save");
+        s.undo();
+        assert!(!s.is_dirty(), "back at the saved state");
+        s.redo();
+        assert!(s.is_dirty());
+        // Saved with it, then taken away by an edit in progress (a pending one: what the image
+        // shows), and by what a dialog still open shows, which is no change until kept.
+        s.saved_at = Some(s.history.current());
+        s.edit_pending("Edit selection", |d| d.selection = None);
+        assert!(s.is_dirty(), "an edit in progress taking the selection away is no change");
+        s.discard_pending("Edit selection");
+        s.preview_pending("Grow selection", |d| d.selection = None);
+        assert!(!s.is_dirty(), "what a dialog shows is a change before it is kept");
+        s.commit_pending();
         assert!(s.is_dirty());
     }
 

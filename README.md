@@ -42,7 +42,9 @@ cargo test --workspace                     # all tests, interface tests included
 ## What works so far
 
 - **Files.** Open PNG and JPEG (8 and 16 bits; EXIF orientation honored) and Opal
-  Studio's own `.opal` files, which keep every layer, the selections saved and the metadata. An 8-bit image takes half the
+  Studio's own `.opal` files, which keep every layer, the selections saved, what is selected
+  (steps and all: opened again, it can still be changed in the Selection panel; such a file
+  needs Opal Studio 0.42 or later) and the metadata. An 8-bit image takes half the
   memory until it is changed: its pixels are kept as they were read. Images larger than
   memory can be worked on, saved and opened again: past a share of it (a preference), or
   past what is free while something needing memory is done, the parts not looked at

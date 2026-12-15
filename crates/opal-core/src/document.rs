@@ -467,7 +467,8 @@ pub struct Document {
     pub resolution: f64,
     /// Top-level layers, bottom to top.
     pub layers: Vec<Arc<Layer>>,
-    /// What is selected, if anything: operations limited to it act through its mask.
+    /// What is selected, if anything: operations limited to it act through its mask. Saved in
+    /// the file, steps and all.
     pub selection: Option<Arc<crate::selection::Selection>>,
     /// What was selected when the selection was last taken away (Deselect), for Reselect to
     /// bring back. Not saved in the file.
@@ -575,10 +576,11 @@ impl Document {
 
     /// Whether saving it would write what saving `other` would: all it keeps in a file the same
     /// (its layers alike: see [`Layer::same_as`]; its saved selections the same ones, each made
-    /// anew when saved), whatever either has selected, which files do not keep.
+    /// anew when saved; what is selected alike, steps and mask), whatever either would bring
+    /// back with Reselect, which files do not keep.
     pub fn saves_as(&self, other: &Document) -> bool {
         // Each field named, so that one added is weighed here too (the rest: see `same_as`).
-        let Document { canvas, resolution, layers, selection: _, deselected: _, saved, carried: _, metadata } = self;
+        let Document { canvas, resolution, layers, selection, deselected: _, saved, carried: _, metadata } = self;
         *canvas == other.canvas
             && *resolution == other.resolution
             && *metadata == other.metadata
@@ -588,6 +590,13 @@ impl Document {
             && saved.iter().zip(&other.saved).all(|(a, b)| {
                 a.name == b.name && Arc::ptr_eq(&a.kept.selection, &b.kept.selection) && a.kept.since == b.kept.since
             })
+            // Last, as the dearest: told at once when it is the very same (as it is from one
+            // state to the next until it is changed, and undone back to), compared mask and all
+            // only when the rest is alike.
+            && match (selection, &other.selection) {
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b) || a == b,
+                (a, b) => a.is_none() && b.is_none(),
+            }
     }
 
     /// The saved selection named `name` (see [`SavedSelection::named`]).
@@ -602,14 +611,11 @@ impl Document {
         self.selection.iter().chain(kept.map(|k| &k.selection))
     }
 
-    /// Whether it is `other` as far as an edit can tell: what saving it keeps, what is
-    /// selected, and how its coordinates have been carried (a flip of an image whose layers
-    /// it leaves alike still flips them for Transform Again).
+    /// Whether it is `other` as far as an edit can tell: what saving it keeps (what is selected
+    /// among it), what Reselect would bring back, and how its coordinates have been carried (a
+    /// flip of an image whose layers it leaves alike still flips them for Transform Again).
     pub fn same_as(&self, other: &Document) -> bool {
-        self.saves_as(other)
-            && self.selection == other.selection
-            && self.deselected == other.deselected
-            && self.carried == other.carried
+        self.saves_as(other) && self.deselected == other.deselected && self.carried == other.carried
     }
 
     /// Visits every layer depth first, bottom to top, with its depth (0 for top level).
@@ -875,6 +881,21 @@ mod tests {
         assert_eq!(snapshot.layer(l[0]).unwrap().name, "a");
         assert_eq!(d.layer(l[0]).unwrap().name, "renamed");
         assert!(Arc::ptr_eq(&snapshot.layers[1], &d.layers[1]), "the untouched layer is still shared");
+    }
+
+    #[test]
+    fn what_is_selected_is_saved_and_what_reselect_brings_back_is_not() {
+        use crate::selection::{Selection, Step};
+        let d = Document::new(10, 10);
+        let all = || Some(Arc::new(Selection::new(Step::Invert)));
+        let selected = Document { selection: all(), ..d.clone() };
+        assert!(!selected.saves_as(&d) && !d.saves_as(&selected), "a selection is no change to save");
+        // Another alike, steps and mask: saved alike.
+        let again = Document { selection: all(), ..d.clone() };
+        assert!(again.saves_as(&selected) && again.same_as(&selected));
+        // What Reselect would bring back is not saved, but an edit tells it.
+        let deselected = Document { deselected: Some(KeptSelection::new(all().unwrap())), ..d.clone() };
+        assert!(deselected.saves_as(&d) && !deselected.same_as(&d));
     }
 
     #[test]

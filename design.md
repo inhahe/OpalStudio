@@ -334,8 +334,13 @@ red, a preference.
   squares, it follows them. Pixels meeting only at a corner have lines of their own. It is
   worked out where tiles differ and within those with levels of their own, an edge along
   tiles of one level taken whole, so it costs its length, not the area it goes round.
-- `.opal` files keep the selections saved in the image (*Saved selections*), not what is
-  selected.
+- `.opal` files keep what is selected, steps and all, as the selections saved in the image
+  are kept (*Saved selections*; *Native file format*, version 10), so that an image opened
+  again is selected as it was saved: its steps in the selection panel and the `selection`
+  query, its box, its marching ants, a step changed or added as before. It is part of the
+  state the image opens in (undo goes no further back). What Reselect would bring back is not
+  kept (it belongs to the history, which files do not keep), nor what a dialog still open
+  shows (a modifier's preview: see *Native file format*).
 
 ### Commands
 
@@ -583,7 +588,8 @@ is no step.
 On the Select tab, *Grow or Shrink*, *Feather*, *Smooth* and *Border* open dialogs (refused
 while a box is open) that show what they make on their own image (a pending edit, *Grow
 selection*, *Shrink selection*, *Feather selection*, *Smooth selection* or *Border selection*,
-which a save leaves pending, as it changes nothing saved),
+a preview, `Pending::preview`: no unsaved change until OK keeps it, and left pending by a
+save, which keeps the selection as it was before the dialog),
 worked out off the interface thread as the numbers are set (lengths in that image's
 resolution), the first included, the image showing the last done meanwhile. The jobs run one
 at a time on a thread with a pool of threads of their own (`background::LatestJob`), so they
@@ -3426,12 +3432,14 @@ server. Both rest on one language-neutral API.
 
 ## Native file format
 
-`.opal`, version 9 (each file written as the lowest version what it holds needs, which the
+`.opal`, version 10 (each file written as the lowest version what it holds needs, which the
 versions before read: 2 without saved selections, 3 with them, 4 with metadata, 5 with color
 samplers, 6 with a saved selection feathered along a curve of the user's own, which a step's
 falloff names as `{"custom": {"points", "interpolation", "periodic"}}`, 7 with one of the
 subject a model found, a mask step `"of": "subject"`, 8 with one of an object pointed at,
-`"of": "object"`, 9 with one of the pixels like one clicked, `"of": "wand"`): a zip archive holding `mimetype` (stored first, uncompressed:
+`"of": "object"`, 9 with one of the pixels like one clicked, `"of": "wand"`, 10 with
+something selected; a version before refuses a later one, saying a newer Opal Studio saved
+it): a zip archive holding `mimetype` (stored first, uncompressed:
 `application/x-opal-studio`), `document.json` (the canvas rectangle, the resolution, the
 layer tree and the next free identifier; a file without a resolution, as files before it
 are, has 72 ppi, and versions before it ignore it, so it needed no new version; a layer's
@@ -3440,13 +3448,17 @@ a point past the nine, a number given twice, or an expression that does not read
 version 3, `selections`, the selections saved in the image: each one's name, its steps as the
 API's `selection` query tells them, a mask step naming its mask's number, the number of the
 mask its steps come to, and how the image has changed since, if it has, `[a, b, c, d, e, f]`;
+and, version 10, `selected`, what is selected, kept as a saved selection is but without a
+name or a change since (it is carried as the image changes, not once brought back), so read
+with the same checks; one selecting nothing is read as nothing selected;
 and, version 5, `samplers`, the color samplers pinned on the image, each the pixel it samples
 and how it shows its colour, the editor's identifier for it (a colour model's, or `hex`: one
 not known is read as sRGB); one past the coordinates a canvas may have (a damaged file's, or
 one carried far off by many resizes) is left out, not the image, and so is any past the
 first thousand, the editor keeping the first ten),
-`tiles/<n>.bin` or `tiles/<n>.srgb8`, one tile each, and `masks/<n>.bin`, the saved
-selections' masks, each once (`Mask::write_to`, written as made: a magic, the level outside
+`tiles/<n>.bin` or `tiles/<n>.srgb8`, one tile each, and `masks/<n>.bin`, the masks of the
+saved selections and of what is selected, each once, however many name it (a selection saved
+as it is shares them all), and read once (`Mask::write_to`, written as made: a magic, the level outside
 its rows, and its rows of runs, each tile one level, a level a column or a row, or a level a
 pixel). The steps are kept in the form the `selection` query tells them but in document
 coordinates, and the mask the steps but the last come to is kept too. Opening counts the
@@ -3460,7 +3472,8 @@ read, since its mask is worked out only within `MASK_REACH`); a mask missing; a 
 that the editor's own changes would not reach (`ImageObject::transform_ok`; a selection kept
 whose change since would pass that is carried at once instead, as an image object past it is
 drawn into pixels). A file holding
-no saved selections is written as version 2, which the versions before them read. Objects are
+no saved selections, and nothing selected, is written as version 2, which the versions before
+them read. Objects are
 pixel objects (their tiles and whole-pixel offset) or image objects (their tiles, frame,
 transform and sampling). A tile shared by several layers is stored once. A `.bin` tile is
 the tile's half floats byte-shuffled (all low bytes, then all high bytes), which lets
@@ -3491,9 +3504,17 @@ tile rows; and the rename is skipped. Any failure after a cancel counts as the c
 image takes the file chosen at once (so a save asked for before the first is written goes
 there too; a failure or cancel gives it back the file it had), and once written it is
 marked saved at the history state written, so an edit made meanwhile leaves it unsaved.
+A save writes the image as it shows: an edit in progress is applied first (`AppState::save_to`),
+and so is an open box, unless the edit changes nothing a file keeps, or is what a dialog
+still open shows (a modifier's preview, `Pending::preview`), which its OK or Cancel decides:
+those stay in progress, the file keeping what was before them.
 It has unsaved changes while what it would save differs from that state's (its layers not
-the very same, its canvas or resolution changed): a selection alone, which files do not keep,
-is none (`Document::saves_as`).
+the very same, its canvas or resolution changed, its saved selections not the same ones,
+what is selected otherwise: `Document::saves_as`, which tells the selection the very same at
+once and compares it steps and mask only when all else is alike), counting an edit in
+progress but not such a preview: selecting, then, is a change to save, and undoing it back
+to the state saved leaves none. What Reselect would bring back is no such change: files do
+not keep it.
 "Save" in the close and quit questions closes or quits once the writes are done, asking
 again about an image changed meanwhile; quitting otherwise waits for writes still under
 way; any failed or cancelled write stops quitting (and a close waiting for it), so that it

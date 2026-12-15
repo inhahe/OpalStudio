@@ -543,7 +543,8 @@ impl AppState {
     }
 
     /// Shows `made`, what the open modifier dialog makes with `step`, as its image's pending
-    /// edit, named for what the dialog does (the edit named for the one shown before given up).
+    /// edit, a preview (no change until OK keeps it), named for what the dialog does (the edit
+    /// named for the one shown before given up).
     fn show_made(&mut self, step: Step, made: Arc<Selection>) {
         let Some(m) = self.modifying.as_mut() else { return };
         m.failed = None;
@@ -554,7 +555,7 @@ impl AppState {
         if let Some(was) = was.filter(|&b| b != label) {
             d.discard_pending(was);
         }
-        d.edit_pending(label, |doc| doc.selection = (!made.is_empty()).then_some(made));
+        d.preview_pending(label, |doc| doc.selection = (!made.is_empty()).then_some(made));
     }
 
     /// Has what the open modifier dialog makes with its step worked out off the interface
@@ -1683,8 +1684,8 @@ mod tests {
         settle(&mut st);
         assert!(st.active().unwrap().pending_label().is_none(), "the other image took the preview");
         assert_eq!(st.doc(first).unwrap().pending_label(), Some("Grow selection"));
-        // Saved meanwhile (the quit confirmation's Save all), the preview, which changes nothing
-        // saved, stays a preview. (The file goes however the test ends.)
+        // Saved meanwhile (the quit confirmation's Save all), the preview, which the dialog's OK
+        // or Cancel decides, stays a preview. (The file goes however the test ends.)
         let dir = tempfile::Builder::new().prefix("opal-modify-").tempdir().unwrap();
         let path = dir.path().join("modified.opal");
         st.save_to(first, path.clone(), crate::writer::Then::Nothing, &ctx);
@@ -1727,6 +1728,55 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(5));
             waited += 1;
         }
+    }
+
+    #[test]
+    fn what_a_modifier_s_dialog_shows_is_no_change_to_save_until_kept_and_a_save_leaves_it_out() {
+        use opal_core::mask::{Combine, Shape};
+        use opal_core::selection::{Selection, Step};
+        let mut st = AppState::new();
+        st.create_image(&NewImage { width: 300, height: 200, background: Background::White, resolution: 72.0 });
+        let ctx = eframe::egui::Context::default();
+        let a = Shape::rectangle(&IRect::new(100, 50, 200, 150).to_f(), true);
+        let d = st.active_mut().unwrap();
+        d.set_pixel_selection(Some(Selection::new(Step::Shape { shape: a, combine: Combine::Replace })), "Select");
+        let (id, selected) = (d.id, d.pixel_selection().unwrap().clone());
+        let dir = tempfile::Builder::new().prefix("opal-preview-").tempdir().unwrap();
+        let path = dir.path().join("previewed.opal");
+        let written = |st: &mut AppState| {
+            let mut waited = 0;
+            while st.writer.busy() {
+                assert!(waited < 2000, "the save never ended");
+                st.poll_writes(false);
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                waited += 1;
+            }
+            st.poll_writes(false);
+        };
+        st.save_to(id, path.clone(), crate::writer::Then::Nothing, &ctx);
+        written(&mut st);
+        assert!(!st.active().unwrap().is_dirty(), "unsaved once saved");
+        // Grow's dialog, what it makes shown: no change yet.
+        st.modify_selection(crate::commands::Cmd::GrowSelection, &ctx);
+        for waited in 0.. {
+            assert!(waited < 1000, "the preview never came");
+            if !st.poll_modifying() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(st.active().unwrap().pending_label(), Some("Grow selection"));
+        assert!(!st.active().unwrap().is_dirty(), "what the dialog shows counted unsaved");
+        // Saved meanwhile: the preview stays one, and the file keeps the selection as it was.
+        st.save_to(id, path.clone(), crate::writer::Then::Nothing, &ctx);
+        written(&mut st);
+        assert_eq!(st.active().unwrap().pending_label(), Some("Grow selection"), "the save applied the preview");
+        let file = opal_io::native::load(&path, None).unwrap().doc;
+        assert_eq!(file.selection.as_deref(), Some(&*selected));
+        // Kept: a change to save.
+        st.end_modifying(true);
+        assert!(st.modifying.is_none() && st.active().unwrap().pending_label().is_none());
+        assert!(st.active().unwrap().is_dirty(), "the selection grown is no change to save");
     }
 
     #[test]

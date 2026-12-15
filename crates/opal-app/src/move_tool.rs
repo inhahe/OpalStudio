@@ -96,8 +96,11 @@ impl DocState {
         if self.pending_label().is_some_and(|l| l != MOVE) || self.transform.is_some() {
             self.commit_pending();
         }
-        self.pending = (d != [0, 0])
-            .then(|| Pending { doc: moved(self.history.doc(), &self.selected_layers(), d), label: MOVE.into() });
+        self.pending = (d != [0, 0]).then(|| Pending {
+            doc: moved(self.history.doc(), &self.selected_layers(), d),
+            label: MOVE.into(),
+            preview: false,
+        });
         self.revision += 1;
     }
 

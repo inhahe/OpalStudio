@@ -1260,9 +1260,11 @@ impl AppState {
     /// takes the file at once, so a save asked for before this one is written goes to it too.
     pub fn save_to(&mut self, id: DocId, path: PathBuf, then: Then, ctx: &egui::Context) {
         let Some(d) = self.doc_mut(id) else { return };
-        // An edit in progress that changes nothing a file keeps (a selection's, as the
-        // modifier dialogs' previews are) stays in progress; an open box is applied.
-        if d.transform.is_some() || d.pending.as_ref().is_some_and(|p| !p.doc.saves_as(d.history.doc())) {
+        // Applied first, so that the file keeps what the image shows: an open box, and an edit
+        // in progress that changes what a file keeps. Left in progress: what a dialog still
+        // open shows (a modifier's preview), which its OK or Cancel decides, the file keeping
+        // what was before it.
+        if d.transform.is_some() || d.pending.as_ref().is_some_and(|p| !p.preview && !p.doc.saves_as(d.history.doc())) {
             d.commit_pending();
         }
         let before = (d.path.replace(path.clone()), std::mem::replace(&mut d.title, file_title(&path)));

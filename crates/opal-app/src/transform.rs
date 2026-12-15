@@ -605,7 +605,7 @@ impl DocState {
             return;
         }
         let label = if kind == Kind::Place { "Place" } else { "Paste" };
-        self.pending = Some(Pending { doc, label: label.into() });
+        self.pending = Some(Pending { doc, label: label.into(), preview: false });
         self.transform = Some(Session {
             serial: next_serial(),
             kind,
@@ -686,7 +686,7 @@ impl DocState {
             [(t, _)] => t.own.unwrap_or(sampling),
             _ => sampling,
         };
-        self.pending = Some(Pending { doc, label: "Transform".into() });
+        self.pending = Some(Pending { doc, label: "Transform".into(), preview: false });
         self.transform = Some(Session {
             serial: next_serial(),
             kind: Kind::Transform,
@@ -727,7 +727,7 @@ impl DocState {
         };
         let was_selected = self.selected_layers_active_last();
         let doc = self.history.doc().clone();
-        self.pending = Some(Pending { doc, label: Kind::Selection.label().into() });
+        self.pending = Some(Pending { doc, label: Kind::Selection.label().into(), preview: false });
         self.transform = Some(Session {
             serial: next_serial(),
             kind: Kind::Selection,

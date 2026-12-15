@@ -7262,4 +7262,44 @@ mod tests {
         assert_eq!((read[0]["at"].clone(), read[0]["color"]["shown_as"].clone()), (json!([7, 8]), json!("oklch")));
         assert!(!st.active().unwrap().is_dirty(), "unsaved as opened");
     }
+
+    #[test]
+    fn what_is_selected_is_saved_and_opened_again_as_it_was() {
+        let mut st = AppState::new();
+        now(&mut st, "new", json!({ "width": 60, "height": 40 })).unwrap();
+        let dir = scratch();
+        let file = dir.path().join("selected.opal").display().to_string();
+        call(&mut st, "save_as", json!({ "path": file })).unwrap();
+        let dirty = |st: &AppState| st.active().unwrap().is_dirty();
+        assert!(!dirty(&st));
+        // Selecting is a change to save; undone back to the state saved, none.
+        let ellipse = json!({ "x": 5, "y": 5, "width": 30, "height": 20, "angle": 20 });
+        now(&mut st, "select_ellipse", ellipse).unwrap();
+        assert!(dirty(&st), "a selection is no change to save");
+        call(&mut st, "undo", json!({})).unwrap();
+        assert!(!dirty(&st), "undone back to the state saved, still a change");
+        call(&mut st, "redo", json!({})).unwrap();
+        // A rectangle taken away, the magic wand's pixels kept where both are, a feather.
+        let hole = json!({ "x": 10, "y": 10, "width": 8, "height": 6, "combine": "subtract" });
+        now(&mut st, "select_rectangle", hole).unwrap();
+        now(&mut st, "magic_wand", json!({ "x": 30, "y": 20, "combine": "intersect" })).unwrap();
+        call(&mut st, "feather_selection", json!({ "width": 3 })).unwrap();
+        let told = now(&mut st, "selection", json!({})).unwrap();
+        assert_eq!(told["steps"].as_array().map(Vec::len), Some(4), "{told}");
+        let selected = st.active().unwrap().doc().selection.clone().unwrap();
+        call(&mut st, "save", json!({})).unwrap();
+        assert!(!dirty(&st), "unsaved once saved");
+        // Closed and opened again: selected as it was, steps, mask and all, from the start of
+        // its history.
+        call(&mut st, "close", json!({})).unwrap();
+        call(&mut st, "open", json!({ "path": file })).unwrap();
+        let d = st.active().unwrap();
+        assert_eq!(d.doc().selection.as_deref(), Some(&*selected), "not selected as it was saved");
+        assert!(!d.is_dirty() && !d.history.can_undo());
+        assert_eq!(now(&mut st, "selection", json!({})).unwrap(), told);
+        // Edited as any selection is: Deselect takes it away, a change; Reselect brings it back.
+        now(&mut st, "deselect", json!({})).unwrap();
+        assert!(dirty(&st));
+        assert_eq!(now(&mut st, "reselect", json!({})).unwrap(), told);
+    }
 }
