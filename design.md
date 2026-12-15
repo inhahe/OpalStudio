@@ -893,7 +893,8 @@ documents: the app gives it pictures and takes back what a model found.
   redirection to another host not given it).
 - **Measuring** a model: the examples `measure_subject` and `measure_object` load and run one
   as the editor does, saying how long each takes and the most memory in use and committed
-  (`measure_object` writes the mask it found over the picture beside it, too).
+  (`measure_object` writes the mask it found over the picture beside it, and the mask alone,
+  too; it takes a box, `box=`, and a clean-up, `clean=`, beside the points).
 
 ### Select Subject
 
@@ -997,8 +998,11 @@ and the box; the brushes, matting and decontamination are to come.
   Shift+click begins another object, added (once the one pointed at has been found, if it is
   still being looked for, so that it adds to that; what is pointed with meanwhile is for the
   one waiting to begin, and Backspace takes that back first). Enter or Esc ends it (what it
-  selected stays), and so does choosing another tool; Backspace takes its last point back
-  (then its box), and once none is left puts back what was selected before it began.
+  selected stays), and so does choosing another tool; Backspace takes back what was pointed
+  with last, the box among the points in the order they came (`Pointing::frame_after`), and
+  once none is left puts back what was selected before it began. A point in the object
+  outside the box (the model looks inside the box alone, and the two at odds make it guess)
+  is told at once in the status bar (`Pointing::at_odds`).
   Anything else changing the selection meanwhile ends it (the keys are then no longer its):
   the next click begins anew. Each change to what is pointed at, in any image, has a number
   of its own, so that what is found for one is never taken for another's. Only what is on the
@@ -1007,7 +1011,9 @@ and the box; the brushes, matting and decontamination are to come.
   where it began. Esc while a box is dragged gives the box up (the object kept: the keys
   above are not the object's while the button is held), and so does the drag ending while
   something else has the canvas (Space, a box opened). Points in it are drawn as filled dots,
-  points out of it as white dots with a bar, the box as a rectangle (`draw`).
+  points out of it as white dots with a bar, the box as a rectangle (`draw`). While it points,
+  what is selected is shaded as View › Selection Overlay shades it, whatever that preference
+  (`canvas::overlay_shown`): the ants alone show badly an edge as ragged as an unsure model's.
 - **The finder** (`Finder`): the model runs on a thread of its own, begun when the tool is
   first used, which keeps the model loaded and what its encoder made of the image last
   looked at (`Seen`: the image's layers, held weakly, so that a closed image's pixels are not
@@ -1015,8 +1021,9 @@ and the box; the brushes, matting and decontamination are to come.
   so a selection's change costs nothing). Each image's latest ask is answered, older ones
   dropped; a script's are all answered, a panic too (as an error, the model let go of). What
   it answers is the selection made (the mask built over the canvas from the decoder's best
-  mask, each pixel as much as `Found::coverage` gives it, within the memory free, and
-  combined with what was selected before), used between frames (`poll_objects`): only if it
+  mask, its specks and pinholes taken away first, each pixel as much as `Found::coverage`
+  gives it, within the memory free, and combined with what was selected before) and how sure
+  the model is of it (its own score), used between frames (`poll_objects`): only if it
   is for what is pointed at now and what is selected is still what it was (else dropped), and
   it was found in the image as it is (its layers and canvas; else asked again: an undo, a
   turn of the image, since); kept while the image is not free for it as the user had it when
@@ -1033,6 +1040,15 @@ and the box; the brushes, matting and decontamination are to come.
   Subject's is); once it is in place, what was pointed at is found. Declined, the pointing
   ends. Already downloading (a script asked for it), the click waits for that download, which
   is then the user's too: how it ends is told.
+- **Specks and pinholes:** where the model is unsure (a flat area with faint traces in it, a
+  black background with things painted out of it), its logits hover round 0 in a fine grid of
+  its own (its mask is a quarter of its picture's side), which the edge would follow speck by
+  speck. Each part of the object and each hole in it smaller than *Clean up* (advanced; 0.1%
+  of the picture by default, 66 of the mask's 256 × 256 cells) is made the other side of its
+  edge, on the mask itself before its edge is smoothed (`Found::cleaned`), as SAM 2's own
+  predictor does (`max_sprinkle_area`, `fill_hole_area`).
+- **Doubt:** below 50% sure (its score: a click on a thing, 99%; a box at odds with points
+  clicked, 15%), the status bar says the model is unsure and what confuses it.
 - The tool settings say how to end an object and which model runs; once finding has taken
   150 ms (the first look at an image, or on the processor), a spinner says so: on the card a
   click is answered sooner, and would only flash it.

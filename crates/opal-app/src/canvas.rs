@@ -118,8 +118,8 @@ pub fn canvas_ui(ui: &mut egui::Ui, st: &mut AppState, id: DocId) {
     let select = crate::select_tool::Options::of(st.tool_settings(ToolId::Select));
     let outlining = crate::outline_tool::Options::of(st.tool_settings(ToolId::Outline));
     let threshold = opal_core::mask::level((st.prefs.f64("selection.threshold") / 100.0) as f32);
-    let overlay =
-        st.prefs.bool("selection.overlay").then(|| (st.prefs.f64("selection.overlay_opacity") / 100.0) as f32);
+    let overlay_opacity = (st.prefs.f64("selection.overlay_opacity") / 100.0) as f32;
+    let overlay = st.prefs.bool("selection.overlay").then_some(overlay_opacity);
     let snapping = st.prefs.bool("transform.snapping");
     let snap_points = st.prefs.f64("transform.snap_distance") as f32;
     let palette = st.palette;
@@ -602,6 +602,7 @@ pub fn canvas_ui(ui: &mut egui::Ui, st: &mut AppState, id: DocId) {
     // outline carried (the overlay, of the selection as it was, not shown).
     let carried = d.transform.as_ref().filter(|s| s.kind == crate::transform::Kind::Selection).map(|s| s.delta());
     // What is not selected, under red, if asked for.
+    let overlay = overlay_shown(overlay, overlay_opacity, chosen, d);
     match overlay.filter(|_| carried.is_none()).zip(d.pixel_selection().cloned()) {
         Some((opacity, s)) => {
             let (view, canvas) = (d.view, d.doc().canvas.rect());
@@ -920,6 +921,20 @@ const CANVAS_MENU: &[Option<Cmd>] = &[
     Some(Cmd::NewLayer),
     Some(Cmd::ToggleOffCanvas),
 ];
+
+/// How much of the selection overlay is shown on image `d`, `tool` chosen: as the preference
+/// says (`preferred`, its opacity), or, while the AI Object tool points at something, at
+/// `opacity` whatever it says, as the ants alone show what it selects badly where its edge is
+/// ragged.
+pub(crate) fn overlay_shown(
+    preferred: Option<f32>,
+    opacity: f32,
+    tool: ToolId,
+    d: &crate::doc::DocState,
+) -> Option<f32> {
+    let pointing = tool == ToolId::Object && d.pointing.as_ref().is_some_and(|p| p.live(d));
+    preferred.or(pointing.then_some(opacity))
+}
 
 #[cfg(test)]
 mod tests {

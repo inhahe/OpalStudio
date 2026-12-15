@@ -510,7 +510,12 @@ pub static WAND_SETTINGS: &[Def] = &[
                it, taken away from it, or keeping only what is in both. Keys held as you click \
                choose for that click: Shift adds, Alt takes away, both keep only what is in both.",
         section: "Magic Wand",
-        kind: Kind::Choice(&[("replace", "Replace"), ("add", "Add"), ("subtract", "Subtract"), ("intersect", "Intersect")]),
+        kind: Kind::Choice(&[
+            ("replace", "Replace"),
+            ("add", "Add"),
+            ("subtract", "Subtract"),
+            ("intersect", "Intersect"),
+        ]),
         default: Init::Choice("replace"),
         advanced: false,
     },
@@ -530,7 +535,12 @@ pub static WAND_SETTINGS: &[Def] = &[
         help: "The colour matched: the pixel clicked's, or the mean of the pixels round it (in a \
                noisy photograph, the colour of the area rather than of one grain).",
         section: "Magic Wand",
-        kind: Kind::Choice(&[("1", "Point"), ("3", "3 × 3 average"), ("5", "5 × 5 average"), ("11", "11 × 11 average")]),
+        kind: Kind::Choice(&[
+            ("1", "Point"),
+            ("3", "3 × 3 average"),
+            ("5", "5 × 5 average"),
+            ("11", "11 × 11 average"),
+        ]),
         default: Init::Choice("1"),
         advanced: true,
     },
@@ -555,17 +565,36 @@ static WAND: ToolInfo = ToolInfo {
     variants: None,
 };
 
-pub static OBJECT_SETTINGS: &[Def] = &[Def {
-    key: "object.combine",
-    label: "Combine",
-    help: "How an object selected combines with what was selected before it: replacing it, added \
+pub static OBJECT_SETTINGS: &[Def] = &[
+    Def {
+        key: "object.combine",
+        label: "Combine",
+        help: "How an object selected combines with what was selected before it: replacing it, added \
            to it, taken away from it, or keeping only what is in both. Keys held as it begins \
            choose for that object: Shift adds, Alt takes away, both keep only what is in both.",
-    section: "AI Object",
-    kind: Kind::Choice(&[("replace", "Replace"), ("add", "Add"), ("subtract", "Subtract"), ("intersect", "Intersect")]),
-    default: Init::Choice("replace"),
-    advanced: false,
-}];
+        section: "AI Object",
+        kind: Kind::Choice(&[
+            ("replace", "Replace"),
+            ("add", "Add"),
+            ("subtract", "Subtract"),
+            ("intersect", "Intersect"),
+        ]),
+        default: Init::Choice("replace"),
+        advanced: false,
+    },
+    Def {
+        key: "object.clean",
+        label: "Clean up",
+        help: "Specks of the object and pinholes in it smaller than this share of the picture are taken \
+               away. Where the model is unsure (a flat area with faint traces in it), its answer has a \
+               fine grid of its own, which the edge would otherwise follow speck by speck. 0 keeps \
+               everything it found.",
+        section: "AI Object",
+        kind: Kind::Float { min: 0.0, max: 5.0, decimals: 2, suffix: "%", log: false },
+        default: Init::Float(0.1),
+        advanced: true,
+    },
+];
 
 static OBJECT: ToolInfo = ToolInfo {
     id: "object",

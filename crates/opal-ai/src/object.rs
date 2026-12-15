@@ -73,6 +73,61 @@ impl Found {
         // The edge is `l / change` pixels from the middle, the pixel taken as one wide across it.
         (0.5 + l / change).clamp(0.0, 1.0)
     }
+
+    /// What was found with its specks and pinholes taken away: each part of it, and each hole
+    /// in it, of fewer than `cells` of the mask's cells (joined by a side) made the other side
+    /// of its edge, as SAM 2's own predictor does (`max_sprinkle_area`, `fill_hole_area`).
+    /// Where the model is unsure (a flat area with faint traces in it), its logits hover round
+    /// 0 in a fine grid of its own, which the edge would otherwise follow speck by speck.
+    pub fn cleaned(mut self, cells: usize) -> Found {
+        if cells > 1 {
+            flip_small(&mut self.logits, cells, true);
+            flip_small(&mut self.logits, cells, false);
+        }
+        self
+    }
+}
+
+/// Makes each group of cells of `logits` (a mask's, [`MASK_SIDE`] square) joined by a side
+/// that are in the object (`inside`; else out of it), fewer than `cells` of them, the other
+/// side of the edge, a logit's worth past it.
+fn flip_small(logits: &mut [f32], cells: usize, inside: bool) {
+    let side = MASK_SIDE;
+    let of = |l: f32| (l > 0.0) == inside;
+    let mut seen = vec![false; side * side];
+    let mut group = Vec::new();
+    for start in 0..side * side {
+        if seen[start] || !of(logits[start]) {
+            continue;
+        }
+        group.clear();
+        group.push(start);
+        seen[start] = true;
+        let mut i = 0;
+        while i < group.len() {
+            let c = group[i];
+            i += 1;
+            let (x, y) = (c % side, c / side);
+            let beside = [
+                (x > 0).then(|| c - 1),
+                (x + 1 < side).then(|| c + 1),
+                (y > 0).then(|| c - side),
+                (y + 1 < side).then(|| c + side),
+            ];
+            for b in beside.into_iter().flatten() {
+                if !seen[b] && of(logits[b]) {
+                    seen[b] = true;
+                    group.push(b);
+                }
+            }
+        }
+        if group.len() < cells {
+            for &c in &group {
+                let l = logits[c].abs().max(1.0);
+                logits[c] = if inside { -l } else { l };
+            }
+        }
+    }
 }
 
 /// Runs SAM's image encoder (loaded as `session`) on `picture`, in sRGB, of any size: what the
@@ -142,6 +197,31 @@ mod tests {
     fn fixtures() -> (std::path::PathBuf, std::path::PathBuf) {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
         (dir.join("object-encoder.onnx"), dir.join("object-decoder.onnx"))
+    }
+
+    #[test]
+    fn specks_and_pinholes_smaller_than_asked_are_taken_away() {
+        let side = MASK_SIDE;
+        // A square in (cells 50 to 150), a pinhole of 2 × 2 in it, a speck of 3 × 3 out of it,
+        // and a hole of 20 × 20.
+        let logits: Vec<f32> = (0..side * side)
+            .map(|i| {
+                let (x, y) = (i % side, i / side);
+                let square = (50..150).contains(&x) && (50..150).contains(&y);
+                let pinhole = (60..62).contains(&x) && (60..62).contains(&y);
+                let hole = (100..120).contains(&x) && (100..120).contains(&y);
+                let speck = (200..203).contains(&x) && (200..203).contains(&y);
+                if (square && !pinhole && !hole) || speck { 3.0 } else { -0.2 }
+            })
+            .collect();
+        let at = |f: &Found, x: usize, y: usize| f.logits[y * side + x];
+        let found = Found::of(logits.clone(), 0.9).cleaned(64);
+        assert!(at(&found, 60, 60) > 0.0, "the pinhole left");
+        assert!(at(&found, 201, 201) <= 0.0, "the speck left");
+        assert!(at(&found, 110, 110) <= 0.0, "a hole larger than asked filled");
+        assert!(at(&found, 70, 70) > 0.0 && at(&found, 10, 10) <= 0.0);
+        // Nothing asked: as found.
+        assert_eq!(Found::of(logits.clone(), 0.9).cleaned(0).logits, logits);
     }
 
     #[test]

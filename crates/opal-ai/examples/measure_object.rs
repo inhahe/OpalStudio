@@ -5,7 +5,10 @@
 //! point, it also writes the mask found, over the picture, beside it (`<picture>.mask.png`).
 //!
 //! `cargo run --release -p opal-ai --example measure_object -- <encoder.onnx> <decoder.onnx>
-//! <cpu|gpu> [<picture> <u,v> ...]` (points from 0 to 1 across and down; `-u,v` one outside)
+//! <cpu|gpu> [<picture> <u,v> ... [box=<u0,v0,u1,v1>] [clean=<cells>]]` (points from 0 to 1
+//! across and down; `-u,v` one outside; `box=` a box round the object, its corners as points
+//! are; `clean=` takes away specks and holes of fewer cells, as `Found::cleaned` does).
+//! Beside the picture it also writes the mask alone, white in, black out (`<picture>.levels.png`).
 
 use opal_ai::object::{Point, Prompt};
 
@@ -20,18 +23,28 @@ fn main() {
         Some(path) => image::open(path).expect("the picture").to_rgb8(),
         None => image::RgbImage::from_fn(2048, 1536, |x, y| image::Rgb([(x % 256) as u8, (y % 256) as u8, 128])),
     };
+    let clean: usize = args.iter().find_map(|a| a.strip_prefix("clean=")).map_or(0, |c| c.parse().expect("cells"));
     let points: Vec<Point> = args
         .iter()
         .skip(4)
+        .filter(|a| !a.starts_with("clean=") && !a.starts_with("box="))
         .map(|p| {
             let (inside, p) = p.strip_prefix('-').map_or((true, p.as_str()), |p| (false, p));
             let (u, v) = p.split_once(',').expect("u,v");
             Point { at: [u.parse().unwrap(), v.parse().unwrap()], inside }
         })
         .collect();
+    let frame = args.iter().find_map(|a| a.strip_prefix("box=")).map(|b| {
+        let c: Vec<f32> = b.split(',').map(|v| v.parse().expect("a number")).collect();
+        [c[0], c[1], c[2], c[3]]
+    });
     let prompt = Prompt {
-        points: if points.is_empty() { vec![Point { at: [0.5, 0.5], inside: true }] } else { points },
-        frame: None,
+        points: if points.is_empty() && frame.is_none() {
+            vec![Point { at: [0.5, 0.5], inside: true }]
+        } else {
+            points
+        },
+        frame,
     };
     let (base_used, base_committed) = peaks();
     let t = std::time::Instant::now();
@@ -50,7 +63,7 @@ fn main() {
     for _ in 0..10 {
         found = Some(opal_ai::object::decode(&mut dec.session, &embedding, &prompt).expect("it decodes"));
     }
-    let found = found.expect("decoded");
+    let found = found.expect("decoded").cleaned(clean);
     println!("decoded in {:?} each, score {}", t.elapsed() / 10, found.score);
     let (used, committed) = peaks();
     let mb = |b: u64| b / 1_000_000;
@@ -74,5 +87,10 @@ fn main() {
         let out = format!("{path}.mask.png");
         shown.save(&out).expect("written");
         println!("wrote {out}");
+        let levels = image::GrayImage::from_fn(w, h, |x, y| {
+            let (u, v) = ((f64::from(x) + 0.5) / f64::from(w), (f64::from(y) + 0.5) / f64::from(h));
+            image::Luma([(found.coverage(u, v, 1.0 / f64::from(w), 1.0 / f64::from(h)) * 255.0) as u8])
+        });
+        levels.save(format!("{path}.levels.png")).expect("written");
     }
 }

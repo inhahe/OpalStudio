@@ -213,8 +213,11 @@ cargo test --workspace                     # all tests, interface tests included
   computer finds it (SAM 2.1; base+, or its large, small or tiny version: Preferences › AI
   models; 164 MB for base+, whose license, Apache-2.0, allows any use; downloaded the first
   time, once you agree). Click more of it to add what was missed, Alt+click what is not part of it, or drag a
-  box round it: the selection follows each click. Shift+click selects another object too;
-  Enter or Esc ends one, Backspace takes its last point back. On the graphics card it answers
+  box round it: the selection follows each click, shaded while you point. Shift+click selects
+  another object too; Enter or Esc ends one, Backspace takes back the last point or box. A
+  point outside the box, or a model unsure of what you mean, is said in the status bar; specks
+  and pinholes are cleaned up (Clean up, in the advanced settings). For an area of one colour,
+  the Magic Wand is the better tool. On the graphics card it answers
   a click at once; on the processor it looks at an image for a few seconds first, then
   answers each click in a tenth of a second. Scripts call `select_object`.
 - **Layers and groups.** Add, duplicate, delete, group, reorder (buttons or dragging,

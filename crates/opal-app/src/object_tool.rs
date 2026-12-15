@@ -35,6 +35,9 @@ pub struct Pointing {
     pub points: Vec<([f64; 2], bool)>,
     /// The box dragged round it, its corners in document pixels, if one was.
     pub frame: Option<[f64; 4]>,
+    /// How many points there were when the box was dragged: Backspace takes back what was
+    /// pointed with in the order it came, the box among the points.
+    pub frame_after: usize,
     /// The number of the last change to what is pointed at ([`next_serial`]): what is found
     /// for an earlier one is not used.
     pub serial: u64,
@@ -63,6 +66,7 @@ impl Pointing {
             combine,
             points: Vec::new(),
             frame: None,
+            frame_after: 0,
             serial: next_serial(),
             asked: 0,
             answered: 0,
@@ -79,9 +83,17 @@ impl Pointing {
     fn add(&mut self, pointed: Pointed) {
         match pointed {
             Pointed::At(at, inside) => self.points.push((at, inside)),
-            Pointed::Frame(f) => self.frame = Some(f),
+            Pointed::Frame(f) => (self.frame, self.frame_after) = (Some(f), self.points.len()),
         }
         self.serial = next_serial();
+    }
+
+    /// Whether a point in the object lies outside the box: the model looks for the object
+    /// inside the box alone, and the two at odds make it guess.
+    fn at_odds(&self) -> bool {
+        let Some([x0, y0, x1, y1]) = self.frame else { return false };
+        let (xs, ys) = (x0.min(x1)..=x0.max(x1), y0.min(y1)..=y0.max(y1));
+        self.points.iter().any(|&([x, y], inside)| inside && !(xs.contains(&x) && ys.contains(&y)))
     }
 
     /// Whether it is still what `d` selects: its selection is what it made (or, before it has
@@ -164,6 +176,35 @@ pub fn point(d: &mut DocState, pointed: Pointed, modifiers: egui::Modifiers, cho
         }
     }
     d.revision += 1;
+    if d.pointing.as_ref().is_some_and(Pointing::at_odds) {
+        d.notice = Some(AT_ODDS.to_owned());
+    }
+}
+
+/// What is said when a point in the object lies outside the box.
+const AT_ODDS: &str = "A point is outside the box: the model looks for the object inside the box alone, and \
+     guesses. Backspace takes back what you pointed with last (the box too).";
+
+/// Below how sure of what it found the model must be for the user to be told it is unsure.
+const UNSURE: f32 = 0.5;
+
+/// What the user is told of what the model found, `sure` of it (its own score, 0 to 1): that
+/// it is unsure, if it is.
+fn doubt(sure: f32) -> Option<String> {
+    (sure < UNSURE).then(|| {
+        format!(
+            "The model is not sure this is what you mean ({:.0}% sure): points that disagree, or a box that does \
+             not hold them, confuse it. Backspace takes back what you pointed with last.",
+            sure * 100.0
+        )
+    })
+}
+
+/// How many of a mask's cells (`opal_ai::object::MASK_SIDE` square) `percent` of the picture
+/// is: the specks and pinholes taken away are smaller (the tool's *Clean up*).
+pub(crate) fn clean_cells(percent: f64) -> usize {
+    let cells = (opal_ai::object::MASK_SIDE * opal_ai::object::MASK_SIDE) as f64;
+    (percent.clamp(0.0, 100.0) / 100.0 * cells).round() as usize
 }
 
 /// `pointed` as far as it is on `canvas`: a point on it, or a box cut to it (at least a pixel
@@ -370,6 +411,8 @@ struct Ask {
     gpu: bool,
     measure: crate::memory::Measure,
     call: Option<Call>,
+    /// The specks and pinholes taken away: those of fewer cells of the mask.
+    clean: usize,
 }
 
 /// What the finder is sent: an ask, or to let go of the model and what it saw.
@@ -385,7 +428,7 @@ pub struct Told {
     doc: DocId,
     serial: u64,
     target: Target,
-    made: Result<(Selection, Device, Option<String>), String>,
+    made: Result<(Selection, Device, Option<String>, f32), String>,
     call: Option<Call>,
     layers: Vec<Weak<Layer>>,
     canvas: IRect,
@@ -493,12 +536,13 @@ impl Finder {
 /// The selection `ask` makes: what it points at found (the model loaded into `kept`, and the
 /// image encoded into `seen`, if they are not: see `ai::run_kept`, which checks the memory a
 /// model takes before loading it, and tries a run the card failed again on the processor),
-/// made a mask over the canvas, combined with its base.
+/// made a mask over the canvas (its specks and pinholes taken away), combined with its base;
+/// and how sure the model is of it.
 fn find(
     kept: &mut Option<crate::ai::Kept>,
     seen: &mut Option<Seen>,
     ask: &Ask,
-) -> Result<(Selection, Device, Option<String>), String> {
+) -> Result<(Selection, Device, Option<String>, f32), String> {
     let (found, device, no_gpu) =
         crate::ai::run_kept(kept, ask.model, &ask.paths, ask.gpu, ask.measure, |s, fresh| {
             // (Just loaded: what the encoder made before is not of these sessions.)
@@ -507,6 +551,7 @@ fn find(
             }
             look(s, seen, ask)
         })?;
+    let found = found.cleaned(ask.clean);
     let rect = ask.canvas;
     let (w, h) = (rect.width() as f64, rect.height() as f64);
     let cover = |x: i64, y: i64| {
@@ -519,7 +564,7 @@ fn find(
     let made = crate::memory::Admission::within(ask.measure.now(), &stop, |b| {
         opal_core::selection::with_maker_within(ask.base.as_deref(), step, b)
     })?;
-    Ok((made, device, no_gpu))
+    Ok((made, device, no_gpu, found.score))
 }
 
 /// Whether `seen` is of `layers` (an image's as they are).
@@ -655,6 +700,7 @@ impl AppState {
             gpu,
             measure,
             call,
+            clean: clean_cells(self.tool_settings(crate::tools::ToolId::Object).f64("object.clean")),
         };
         if self.ai.finder.is_none() {
             let finder = Finder::start(self.repaint.clone()).map_err(|e| format!("It could not be begun: {e}."))?;
@@ -721,8 +767,11 @@ impl AppState {
         }
         let next = d.pointing.as_mut().map(|p| std::mem::take(&mut p.next)).unwrap_or_default();
         match told.made {
-            Ok((made, device, no_gpu)) => {
+            Ok((made, device, no_gpu, sure)) => {
                 d.select_made(made, "Select object");
+                if let Some(doubt) = doubt(sure) {
+                    d.notice = Some(doubt);
+                }
                 let now = d.pixel_selection().cloned();
                 let p = d.pointing.as_mut().expect("found above");
                 (p.made, p.answered) = (Some(now), told.serial);
@@ -780,8 +829,10 @@ impl DocState {
         if p.next.pop().is_some() {
             return true;
         }
-        if p.points.pop().is_none() {
+        if p.frame.is_some() && p.frame_after == p.points.len() {
             p.frame = None;
+        } else {
+            p.points.pop();
         }
         p.serial = next_serial();
         if p.points.is_empty() && p.frame.is_none() {
@@ -842,6 +893,44 @@ pub(crate) mod tests {
                 other => panic!("{other:?}"),
             })
             .collect()
+    }
+
+    #[test]
+    fn backspace_takes_back_what_was_pointed_with_last_and_a_point_outside_the_box_is_told() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = editor(dir.path(), false);
+        keep_fixtures(&st);
+        let doc = st.active().unwrap().id;
+        let none = egui::Modifiers::NONE;
+        click(&mut st, [200.0, 150.0], none);
+        until_found(&mut st, doc);
+        // A box round the white: nothing at odds; then a point in the object outside it: told.
+        point(st.active_mut().unwrap(), Pointed::Frame([90.0, 40.0, 310.0, 260.0]), none, Combine::Replace);
+        until_found(&mut st, doc);
+        assert!(st.active().unwrap().notice.is_none(), "{:?}", st.active().unwrap().notice);
+        click(&mut st, [20.0, 20.0], none);
+        let said = st.active().unwrap().notice.clone().unwrap_or_default();
+        assert!(said.contains("outside the box"), "{said}");
+        until_found(&mut st, doc);
+        // Backspace: the point, then the box, then the first point.
+        let left = |st: &AppState| st.active().unwrap().pointing.as_ref().map(|p| (p.points.len(), p.frame.is_some()));
+        assert_eq!(left(&st), Some((2, true)));
+        st.active_mut().unwrap().end_pointing(true);
+        assert_eq!(left(&st), Some((1, true)));
+        st.active_mut().unwrap().end_pointing(true);
+        assert_eq!(left(&st), Some((1, false)));
+        // What is selected is shown while the tool points at it, whatever the preference.
+        let d = st.active().unwrap();
+        assert_eq!(crate::canvas::overlay_shown(None, 0.5, crate::tools::ToolId::Object, d), Some(0.5));
+        assert_eq!(crate::canvas::overlay_shown(None, 0.5, crate::tools::ToolId::Select, d), None);
+    }
+
+    #[test]
+    fn the_user_is_told_when_the_model_is_unsure_and_clean_up_is_a_share_of_the_picture() {
+        assert!(doubt(0.986).is_none());
+        let said = doubt(0.149).expect("not told");
+        assert!(said.contains("15% sure"), "{said}");
+        assert_eq!((clean_cells(0.1), clean_cells(0.0)), (66, 0));
     }
 
     #[test]
