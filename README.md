@@ -181,7 +181,9 @@ cargo test --workspace                     # all tests, interface tests included
   with your own Hugging Face account: Preferences › AI models), on the graphics card if it
   can (DirectML), else on the processor. With something selected, it looks within it. The
   model is downloaded the first time, once you agree to it (BiRefNet: 490 MB, and its
-  license, MIT, allows any use); Preferences › AI models lists the models, to download or
+  license, MIT, allows any use), in a window that shows how far it has got and how long is
+  left (Stop, or Hide to leave it to the status bar) and says when it is ready; Preferences ›
+  AI models lists the models, to download or
   delete them, or to go on with a download you stopped. BiRefNet needs about 7 GB of free
   memory to run on the processor, 1 GB on the graphics card (RMBG-2.0, about 8 GB and
   1.75 GB). Scripts download a model only when they ask for it (`download_model`).

@@ -50,6 +50,7 @@ pub fn show_all(ctx: &egui::Context, st: &mut AppState) {
         model_offer(ctx, st);
     }
     preferences(ctx, st);
+    download_window(ctx, st);
     crate::color_picker::picker(ctx, st);
     about(ctx, st);
     crate::assistant::window(ctx, st);
@@ -1074,6 +1075,88 @@ fn model_offer(ctx: &egui::Context, st: &mut AppState) {
     }
     if begin {
         st.download_model(m, offer.then);
+        // Begun: watched in a window of its own.
+        if let Some(d) = st.ai.download.as_ref().filter(|d| std::ptr::eq(d.model, m)) {
+            let from = d.done.load(std::sync::atomic::Ordering::Relaxed);
+            st.ai.watching = Some(crate::ai::Watch { model: m, began: std::time::Instant::now(), from, ended: false });
+        }
+    }
+}
+
+/// The download begun from a model's offer, in a window of its own while the user watches it
+/// (`AppState::ai`'s `watching`): how much has come, how fast and how long is left, Stop and
+/// Hide (the status bar shows it still); then that the model is ready, and what follows.
+fn download_window(ctx: &egui::Context, st: &mut AppState) {
+    use crate::ai::megabytes;
+    let Some(w) = st.ai.watching.as_ref() else { return };
+    let (m, weak) = (w.model, st.palette.weak_text);
+    let downloading = st.ai.download.as_ref().filter(|d| std::ptr::eq(d.model, m));
+    let (mut open, mut close, mut stop) = (true, false, false);
+    let window = egui::Window::new(format!("{}  {}", icons::DOWNLOAD, m.name))
+        .id(egui::Id::unique("model-download"))
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(false)
+        .default_pos(ctx.content_rect().center() - egui::vec2(170.0, 70.0));
+    window.show(ctx, |ui| {
+        ui.set_width(340.0);
+        match downloading {
+            _ if w.ended => {
+                ui.label(RichText::new(format!("{} is downloaded and ready.", m.name)).strong());
+                ui.label(match m.task {
+                    opal_ai::catalog::Task::Subject => "Select Subject runs on the image it was asked for.",
+                    opal_ai::catalog::Task::Object => {
+                        "What you clicked with the AI Object tool is found now; click on more."
+                    }
+                });
+                ui.add_space(4.0);
+                close = ui.button("OK").clicked();
+            }
+            Some(d) if d.stopping() => {
+                ui.label("Stopping the download…");
+                ctx.request_repaint_after(std::time::Duration::from_millis(200));
+            }
+            Some(d) => {
+                let (done, of) = (d.done.load(std::sync::atomic::Ordering::Relaxed), m.bytes());
+                let f = (done as f32 / of.max(1) as f32).clamp(0.0, 1.0);
+                ui.add(egui::ProgressBar::new(f).text(format!("{}%", (f * 100.0).floor())));
+                ui.label(format!("Downloading: {} of {}", megabytes(done), megabytes(of)));
+                // How fast, and how long is left, once it has been going a moment.
+                let (secs, came) = (w.began.elapsed().as_secs_f64(), done.saturating_sub(w.from) as f64);
+                if secs >= 1.0 && came > 0.0 {
+                    let rate = came / secs;
+                    let left = of.saturating_sub(done) as f64 / rate;
+                    let said = format!("{}/s, about {} left", megabytes(rate as u64), time_left(left));
+                    ui.label(RichText::new(said).color(weak));
+                }
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    let tip = "Stop the download; what came is kept, and the next download goes on from it.";
+                    stop = ui.button("Stop").on_hover_text(tip).clicked();
+                    let tip = "Close this window; the download goes on, shown in the status bar.";
+                    close = ui.button("Hide").on_hover_text(tip).clicked();
+                });
+                ctx.request_repaint_after(std::time::Duration::from_millis(200));
+            }
+            // Ended, and not downloaded: the message says why (`downloaded`).
+            None => close = true,
+        }
+    });
+    if stop {
+        st.stop_download();
+    }
+    if close || !open {
+        st.ai.watching = None;
+    }
+}
+
+/// `secs` seconds, in words: "40 s", "3 min 20 s", "1 h 5 min".
+fn time_left(secs: f64) -> String {
+    let s = secs.max(0.0).round() as u64;
+    match s {
+        0..60 => format!("{s} s"),
+        60..3600 => format!("{} min {} s", s / 60, s % 60),
+        _ => format!("{} h {} min", s / 3600, s % 3600 / 60),
     }
 }
 
@@ -1363,6 +1446,15 @@ fn gallery(ctx: &egui::Context, st: &mut AppState) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn time_left_is_said_in_words() {
+        assert_eq!(
+            (time_left(0.4), time_left(40.0), time_left(200.0)),
+            ("0 s".into(), "40 s".into(), "3 min 20 s".into())
+        );
+        assert_eq!(time_left(3900.0), "1 h 5 min");
+    }
 
     #[test]
     fn a_canvas_larger_than_memory_allows_says_so() {

@@ -938,7 +938,12 @@ keeps what is in both).
   be kept and where it comes from; nothing is downloaded until the user agrees. The download
   runs on a thread of its own, shown in the status bar with how much has come and a way to
   stop it (what came is kept, and the next goes on from it; asked to stop, it says so until
-  the piece of the file it waits for comes, and another download waits till then). Once in
+  the piece of the file it waits for comes, and another download waits till then). Begun
+  from the offer, it is watched in a window of its own too (`ai::Watch`): how much has come
+  (a bar, and megabytes), how fast and about how long is left, Stop, and Hide (the status bar
+  shows it still); then that the model is downloaded and ready, and what follows (Select
+  Subject runs; what the AI Object tool was clicked on is found), till OK. Not downloaded,
+  the window goes, a message saying why (unless it was stopped). Once in
   place, Select Subject runs on the image it was chosen for, if still open, as soon as that
   image is free for it (`AppState::waits_for`, as a paste waits: no edit of it under way, no
   dialog open, no box opened since; and the pointer not held), with what is selected then;

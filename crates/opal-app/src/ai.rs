@@ -78,6 +78,17 @@ impl Download {
     }
 }
 
+/// A download the user watches in a window of its own (begun from a model's offer): which
+/// model's, when it began and how much had come then (one gone on with), and how it ended,
+/// once it has: downloaded (the window says so), or not (the window goes, a message saying
+/// why, unless it was stopped).
+pub(crate) struct Watch {
+    pub model: &'static Model,
+    pub began: std::time::Instant,
+    pub from: u64,
+    pub ended: bool,
+}
+
 /// A model loaded: which, whether asked for on the graphics card, its sessions (its graphs,
 /// in the order its task runs them), and when it last ran.
 pub(crate) struct Kept {
@@ -176,6 +187,8 @@ pub struct Ai {
     loaded: Arc<Mutex<Option<Kept>>>,
     pub offer: Option<Offer>,
     pub download: Option<Download>,
+    /// The download watched in a window of its own, if one is.
+    pub(crate) watching: Option<Watch>,
     /// Select Subject asked for on images while its model downloaded, now in place: each run
     /// once its image is free for it, or dropped if the image has been closed or the model
     /// deleted meanwhile (see `run_pending`).
@@ -208,6 +221,7 @@ impl Ai {
             loaded: Arc::default(),
             offer: None,
             download: None,
+            watching: None,
             pending: Vec::new(),
             dropped: None,
             told_no_gpu: None,
@@ -597,6 +611,13 @@ impl AppState {
             }
         }
         let said = result.as_ref().err().map(|why| download_failed(model, why, forgot.as_ref()));
+        // Watched: the window says it is in place; or goes (the message says why it is not).
+        if self.ai.watching.as_ref().is_some_and(|w| std::ptr::eq(w.model, model)) {
+            match result {
+                Ok(()) => self.ai.watching.as_mut().expect("looked at").ended = true,
+                Err(_) => self.ai.watching = None,
+            }
+        }
         for then in thens.iter().copied() {
             match (then, &said) {
                 (Then::Answer(n), None) => self.answered.push((n, Ok(model_json(self, model)))),
@@ -839,7 +860,7 @@ pub(crate) mod tests {
 
     /// Has `st` download its models from `url` (the fixture, from a server on a local port, if
     /// `None`).
-    fn serve(st: &mut AppState, url: Option<String>) {
+    pub(crate) fn serve(st: &mut AppState, url: Option<String>) {
         use std::io::{BufRead, Write};
         let body = fixture();
         let sha: String = {

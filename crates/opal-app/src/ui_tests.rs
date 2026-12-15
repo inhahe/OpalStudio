@@ -6982,6 +6982,37 @@ fn a_long_notice_is_shown_whole_and_notices_are_listed() {
     render(&mut h, "notices-list");
 }
 
+/// A model downloaded from its offer is watched in a window of its own, which says once it is
+/// ready, and is closed.
+#[test]
+fn a_model_downloading_from_its_offer_is_watched_till_it_is_ready() {
+    use egui_kittest::kittest::by;
+    let _gpu = gpu_lock();
+    let mut h = harness();
+    let dir = tempfile::tempdir().unwrap();
+    let st = h.state_mut().state_mut();
+    st.ai = crate::ai::Ai::new(dir.path().to_path_buf());
+    crate::ai::tests::serve(st, None);
+    image_of(&mut h, 400, 300);
+    h.state_mut().state_mut().queue.push(Cmd::SelectSubject);
+    h.run();
+    h.get_by_label("Download").click();
+    h.step();
+    assert!(h.state().state().ai.watching.is_some(), "not watched");
+    for _ in 0..600 {
+        h.step();
+        if h.state().state().ai.watching.as_ref().is_some_and(|w| w.ended) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    h.step();
+    assert!(h.query(by().label_contains("is downloaded and ready")).is_some(), "not said");
+    h.get_by_label("OK").click();
+    h.step();
+    assert!(h.state().state().ai.watching.is_none(), "not closed");
+}
+
 /// The Magic Wand: U chooses it; a click selects what is like the pixel clicked, Shift+click
 /// adds to it, and a click while a box is open says why it does nothing.
 #[test]
