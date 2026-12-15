@@ -7008,6 +7008,10 @@ fn the_magic_wand_selects_what_is_like_the_pixel_clicked() {
     click_image(&mut h, [30.0, 30.0], egui::Modifiers::NONE);
     let notice = h.state().state().notice.as_ref().map(|(n, _)| n.clone()).unwrap_or_default();
     assert!(notice.contains("A box is open"), "{notice}");
+    // A drag is the box's (it moves it): nothing said.
+    h.state_mut().state_mut().notice = None;
+    drag_image(&mut h, &[[200.0, 150.0], [210.0, 155.0], [220.0, 160.0]], egui::Modifiers::NONE);
+    assert!(h.state().state().notice.is_none(), "{:?}", h.state().state().notice);
 }
 
 /// The Brush: B chooses it, a drag paints the primary color as one history state, Esc gives a

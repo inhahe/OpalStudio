@@ -1622,8 +1622,8 @@ const CHANGES: &[(&str, &str, &[Param])] = &[
             Param {
                 name: "sample",
                 kind: Kind::Choice(&["layer", "image"]),
-                help: "What decides which pixels are like it: the active layer's own pixels, or the image as it \
-                       shows.",
+                help: "What decides which pixels are like it: the active layer as it would show alone (a pasted \
+                       image kept whole too), or the image as it shows.",
                 otherwise: Otherwise::Now("the Fill tool's"),
             },
             Param {
@@ -1683,8 +1683,9 @@ const CHANGES: &[(&str, &str, &[Param])] = &[
             },
             Param {
                 name: "sample_size",
-                kind: Kind::Choice(&["1", "3", "5", "11"]),
-                help: "The color matched: the pixel's (1), or the mean of the 3 × 3, 5 × 5 or 11 × 11 pixels round it.",
+                kind: Kind::Number { min: 1.0, max: 11.0 },
+                help: "The color matched: the pixel's (1), or the mean of the 3 × 3, 5 × 5 or 11 × 11 pixels round it \
+                       (3, 5, 11).",
                 otherwise: Otherwise::Now("the Magic Wand's"),
             },
             COMBINE,
@@ -1741,11 +1742,8 @@ const CHANGES: &[(&str, &str, &[Param])] = &[
 /// The tolerance and softness a call gives (`tolerance`, `softness`, in percent), each else
 /// `otherwise`'s.
 fn given_likeness(args: &Args, otherwise: opal_core::likeness::Likeness) -> opal_core::likeness::Likeness {
-    let share = |name: &str, v: f32| args.opt_number(name).map_or(v, |p| (p / 100.0).clamp(0.0, 1.0) as f32);
-    opal_core::likeness::Likeness {
-        tolerance: share("tolerance", otherwise.tolerance),
-        softness: share("softness", otherwise.softness),
-    }
+    let percent = |name: &str, v: f32| args.opt_number(name).unwrap_or(f64::from(v) * 100.0);
+    crate::color_match::in_percent(percent("tolerance", otherwise.tolerance), percent("softness", otherwise.softness))
 }
 
 /// The AI model a call names.
@@ -3653,8 +3651,11 @@ impl AppState {
         if let Some(sample) = args.text("sample") {
             o.sample_image = sample == "image";
         }
-        if let Some(size) = args.text("sample_size") {
-            o.sample = crate::wand_tool::sample_size(size);
+        if let Some(side) = args.opt_number("sample_size") {
+            match crate::color_match::sample_reach(side as u32).filter(|_| side.fract() == 0.0) {
+                Some(reach) => o.sample = reach,
+                None => return Reply::Now(Err("magic_wand: sample_size is 1, 3, 5 or 11.".into())),
+            }
         }
         let combine = args.text("combine").and_then(opal_core::mask::Combine::named).unwrap_or_default();
         let c = self.doc(id).expect("found").doc().canvas;

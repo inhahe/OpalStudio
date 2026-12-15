@@ -866,10 +866,10 @@ class Editor:
         tolerance: How far a color may be from the pixel's and match wholly, in percent of the way from black to white (or opaque to transparent), compared as the eye sees colors. From 0.0 to 100.0. Default: the Fill tool's.
         softness: How far beyond the tolerance a color still matches in part, less the farther it is, in percent; 0 makes the edge hard. From 0.0 to 100.0. Default: the Fill tool's.
         contiguous: Only what is joined to the pixel; false, every pixel like it. Default: the Fill tool's.
-        sample: What decides which pixels are like it: the active layer's own pixels, or the image as it shows. Default: the Fill tool's.
+        sample: What decides which pixels are like it: the active layer as it would show alone (a pasted image kept whole too), or the image as it shows. Default: the Fill tool's.
         opacity: How much the fill covers, in percent. From 1.0 to 100.0. Default: the Fill tool's.
         """
-    def magic_wand(self, *, document: int | None = None, x: float | str | Expr, y: float | str | Expr, tolerance: float | str | Expr | None = None, softness: float | str | Expr | None = None, contiguous: bool | None = None, sample: Literal["layer", "image"] | None = None, sample_size: Literal["1", "3", "5", "11"] | None = None, combine: Literal["replace", "add", "subtract", "intersect"] = "replace") -> Any:
+    def magic_wand(self, *, document: int | None = None, x: float | str | Expr, y: float | str | Expr, tolerance: float | str | Expr | None = None, softness: float | str | Expr | None = None, contiguous: bool | None = None, sample: Literal["layer", "image"] | None = None, sample_size: float | str | Expr | None = None, combine: Literal["replace", "add", "subtract", "intersect"] = "replace") -> Any:
         """Selects the pixels like the one at x, y, as the Magic Wand does: those within the tolerance of its color wholly, those across the softness beyond it in part, joined to it or anywhere, judged by the active layer as it would show alone or by the image as it shows. Answers with what is selected then, as the selection query does.
 
         document: The image, by id. Default: the active image.
@@ -879,7 +879,7 @@ class Editor:
         softness: How far beyond the tolerance a color still matches in part, less the farther it is, in percent; 0 makes the edge hard. From 0.0 to 100.0. Default: the Magic Wand's.
         contiguous: Only what is joined to the pixel; false, every pixel like it. Default: the Magic Wand's.
         sample: What decides which pixels are like it: the active layer as it would show alone, or the image as it shows. Default: the Magic Wand's.
-        sample_size: The color matched: the pixel's (1), or the mean of the 3 × 3, 5 × 5 or 11 × 11 pixels round it. Default: the Magic Wand's.
+        sample_size: The color matched: the pixel's (1), or the mean of the 3 × 3, 5 × 5 or 11 × 11 pixels round it (3, 5, 11). From 1.0 to 11.0. Default: the Magic Wand's.
         combine: How it combines with what is selected: in its place, added to it, taken away from it, or keeping only what is in both. Default: "replace".
         """
     def select_object(self, *, document: int | None = None, points: list[tuple[float, float]] = [], outside: list[tuple[float, float]] = [], box: list[tuple[float, float]] | None = None, combine: Literal["replace", "add", "subtract", "intersect"] = "replace") -> Any:

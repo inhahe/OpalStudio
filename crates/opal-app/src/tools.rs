@@ -401,7 +401,7 @@ static ERASER: ToolInfo = ToolInfo {
 
 pub static FILL_SETTINGS: &[Def] = &[
     Def {
-        key: "fill.tolerance",
+        key: "fill.match_tolerance",
         label: "Tolerance",
         help: "How far a colour may be from the one clicked and still match wholly, as a share of the way \
                from black to white (or from opaque to transparent). Colours are compared as the eye \
@@ -434,9 +434,9 @@ pub static FILL_SETTINGS: &[Def] = &[
     Def {
         key: "fill.sample",
         label: "Look at",
-        help: "What decides which pixels are like the one clicked: the active layer's own pixels, \
-               or the image as it shows, all its layers together. The fill goes on the active \
-               layer either way.",
+        help: "What decides which pixels are like the one clicked: the active layer as it would \
+               show alone (a pasted image kept whole too), or the image as it shows, all its layers \
+               together. The fill goes on the active layer either way.",
         section: "Fill",
         kind: Kind::Choice(&[("layer", "The active layer"), ("image", "The image")]),
         default: Init::Choice("layer"),

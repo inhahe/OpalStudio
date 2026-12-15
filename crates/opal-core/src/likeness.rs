@@ -61,8 +61,14 @@ pub fn distance(x: Compared, y: Compared) -> f32 {
 /// How much each pixel of `pixels` (`width` × `height`, row after row) matches `like` the
 /// colour sampled at `seed`: the mean of the pixels `sample` or fewer away from it across and
 /// down (0, the seed alone; 1, the 3 × 3 round it; cut to the picture). From 0 to 1, row after
-/// row. With `contiguous`, only what is joined to the seed by a side, through pixels that match
-/// at least in part (each as much as it matches); else every pixel, wherever it is.
+/// row; `None` if `stop` said to stop.
+///
+/// With `contiguous`, only what is joined to the pixels of the sample that match wholly (the
+/// seed itself, if it does): first through the pixels that match wholly; then, from what that
+/// reached, through those that match in part, the soft edge round it, each as much as it
+/// matches, but never on into a region the first did not reach. (Else the softness would carry
+/// a fill or a selection across an edge it only softens.) Without, every pixel, wherever it is.
+#[allow(clippy::too_many_arguments)]
 pub fn reach(
     pixels: &[Pixel],
     width: usize,
@@ -71,42 +77,79 @@ pub fn reach(
     sample: usize,
     like: Likeness,
     contiguous: bool,
-) -> Vec<f32> {
+    stop: &(dyn Fn() -> bool + Sync),
+) -> Option<Vec<f32>> {
     assert_eq!(pixels.len(), width * height, "not a picture that size");
     assert!(seed.0 < width && seed.1 < height, "the seed is off the picture");
     let (x0, x1) = (seed.0.saturating_sub(sample), (seed.0 + sample).min(width - 1));
     let (y0, y1) = (seed.1.saturating_sub(sample), (seed.1 + sample).min(height - 1));
+    let window = || (y0..=y1).flat_map(move |y| (x0..=x1).map(move |x| y * width + x));
     let mut sum = [0.0f32; 4];
-    for y in y0..=y1 {
-        for x in x0..=x1 {
-            let p = pixel_to_f32(pixels[y * width + x]);
-            for (s, v) in sum.iter_mut().zip(p) {
-                *s += v;
-            }
+    for i in window() {
+        for (s, v) in sum.iter_mut().zip(pixel_to_f32(pixels[i])) {
+            *s += v;
         }
     }
     let n = ((x1 - x0 + 1) * (y1 - y0 + 1)) as f32;
     let target = compared(sum.map(|s| s / n));
-    let mut levels: Vec<f32> =
-        pixels.par_iter().map(|&p| like.of(distance(compared(pixel_to_f32(p)), target))).collect();
+    // (A piece at a time, so that `stop` is heard.)
+    let pieces: Option<Vec<Vec<f32>>> = pixels
+        .par_chunks(1 << 16)
+        .map(|piece| {
+            (!stop()).then(|| piece.iter().map(|&p| like.of(distance(compared(pixel_to_f32(p)), target))).collect())
+        })
+        .collect();
+    let mut levels: Vec<f32> = pieces?.concat();
     if contiguous {
-        let joined = joined(width, height, seed, |i| levels[i] > 0.0);
-        for (l, j) in levels.iter_mut().zip(joined) {
-            if !j {
+        let whole = |i: usize| levels[i] >= 1.0;
+        let seeds: Vec<usize> = window().filter(|&i| whole(i)).collect();
+        let mut reached = joined(width, height, &seeds, whole);
+        spread(width, height, &mut reached, |i| levels[i] > 0.0 && levels[i] < 1.0);
+        for (l, r) in levels.iter_mut().zip(reached) {
+            if !r {
                 *l = 0.0;
             }
         }
     }
-    levels
+    Some(levels)
 }
 
-/// Which pixels of a picture `width` × `height` are joined to `seed` by a side, through pixels
-/// `inside` says are (by their place, row after row): `true` for each, row after row; none if
-/// the seed is not.
-pub fn joined(width: usize, height: usize, seed: (usize, usize), inside: impl Fn(usize) -> bool) -> Vec<bool> {
+/// Adds to `reached` (of a picture `width` × `height`, row after row) the pixels `through` says
+/// may be crossed that are joined to it by a side through such pixels.
+fn spread(width: usize, height: usize, reached: &mut [bool], through: impl Fn(usize) -> bool) {
+    let beside = |i: usize| {
+        let (x, y) = (i % width, i / width);
+        [
+            (x > 0).then(|| i - 1),
+            (x + 1 < width).then(|| i + 1),
+            (y > 0).then(|| i - width),
+            (y + 1 < height).then(|| i + width),
+        ]
+        .into_iter()
+        .flatten()
+    };
+    let mut next: Vec<usize> =
+        (0..width * height).filter(|&i| !reached[i] && through(i) && beside(i).any(|b| reached[b])).collect();
+    for &i in &next {
+        reached[i] = true;
+    }
+    while let Some(i) = next.pop() {
+        for b in beside(i) {
+            if !reached[b] && through(b) {
+                reached[b] = true;
+                next.push(b);
+            }
+        }
+    }
+}
+
+/// Which pixels of a picture `width` × `height` are joined to one of `seeds` (their places, row
+/// after row) by a side, through pixels `inside` says are: `true` for each, row after row; none
+/// from a seed that is not.
+pub fn joined(width: usize, height: usize, seeds: &[usize], inside: impl Fn(usize) -> bool) -> Vec<bool> {
     let mut reached = vec![false; width * height];
     let like = |x: usize, y: usize| inside(y * width + x);
-    let mut stack = vec![seed];
+    let mut stack: Vec<(usize, usize)> = seeds.iter().map(|&i| (i % width, i / width)).collect();
     // A run of a row at a time, the rows above and below it looked along.
     while let Some((x, y)) = stack.pop() {
         if reached[y * width + x] || !like(x, y) {
@@ -193,24 +236,52 @@ mod tests {
             .collect();
         let hard = Likeness { tolerance: 0.05, softness: 0.0 };
         let count = |l: &[f32]| l.iter().filter(|&&v| v > 0.0).count();
+        let reach = |pixels: &[Pixel], seed, sample, like, contiguous| {
+            reach(pixels, w, h, seed, sample, like, contiguous, &|| false).expect("not stopped")
+        };
         // From the middle: the black alone, joined; anywhere, the near-black dot too.
-        let joined = reach(&pixels, w, h, (4, 4), 0, hard, true);
+        let joined = reach(&pixels, (4, 4), 0, hard, true);
         assert_eq!(count(&joined), 9);
-        let anywhere = reach(&pixels, w, h, (4, 4), 0, hard, false);
+        let anywhere = reach(&pixels, (4, 4), 0, hard, false);
         assert_eq!(count(&anywhere), 10);
         assert_eq!(anywhere[8 * w + 8], 1.0);
         // From the white: round the ring, not through it.
-        let white = reach(&pixels, w, h, (0, 0), 0, hard, true);
+        let white = reach(&pixels, (0, 0), 0, hard, true);
         assert_eq!(count(&white), w * h - 25 - 1);
         // Softness: the grey matches the black in part, so the black reaches into it.
-        let soft = reach(&pixels, w, h, (4, 4), 0, Likeness { tolerance: 0.05, softness: 0.6 }, true);
+        let soft = reach(&pixels, (4, 4), 0, Likeness { tolerance: 0.05, softness: 0.6 }, true);
         let grey = soft[2 * w + 4];
         assert!(grey > 0.0 && grey < 1.0, "{grey}");
         // A sample of 3 × 3 at the ring's corner: the mean of black and grey, matching neither
         // wholly within a small tolerance.
-        let mean = reach(&pixels, w, h, (3, 3), 1, hard, false);
+        let mean = reach(&pixels, (3, 3), 1, hard, false);
         assert_eq!(mean[4 * w + 4], 0.0);
-        // A seed that is not matched (a sample unlike it) reaches nothing, joined.
-        assert_eq!(count(&reach(&pixels, w, h, (3, 3), 1, hard, true)), 0);
+        // A sample nothing round the seed matches wholly reaches nothing, joined.
+        assert_eq!(count(&reach(&pixels, (3, 3), 1, hard, true)), 0);
+        // Asked to stop: nothing.
+        assert!(super::reach(&pixels, w, h, (4, 4), 0, hard, true, &|| true).is_none());
+    }
+
+    #[test]
+    fn a_grain_clicked_reaches_the_area_its_sample_matches_and_softness_does_not_cross_an_edge() {
+        let (w, h) = (9, 9);
+        let count = |l: &[f32]| l.iter().filter(|&&v| v > 0.0).count();
+        let hard = Likeness { tolerance: 0.08, softness: 0.0 };
+        // Black, with a grey grain clicked: unlike the 3 × 3's mean itself, but its black is.
+        let grain: Vec<Pixel> =
+            (0..w * h).map(|i| if i == 4 * w + 4 { px([40, 40, 40], 1.0) } else { px([0, 0, 0], 1.0) }).collect();
+        let r = reach(&grain, w, h, (4, 4), 1, hard, true, &|| false).unwrap();
+        assert_eq!(r[4 * w + 4], 0.0, "the grain matched");
+        assert_eq!(count(&r), w * h - 1, "the black round it not reached");
+        // White, a light grey column (20% from white), white beyond: the column matches in
+        // part, the white beyond it not at all.
+        let column: Vec<Pixel> =
+            (0..w * h).map(|i| if i % w == 4 { px([190, 190, 190], 1.0) } else { px([255, 255, 255], 1.0) }).collect();
+        let d = distance(compared(pixel_to_f32(column[4])), compared(pixel_to_f32(column[0])));
+        assert!((0.15..0.25).contains(&d), "{d}");
+        let r = reach(&column, w, h, (0, 0), 0, Likeness { tolerance: 0.1, softness: 0.15 }, true, &|| false).unwrap();
+        assert!(r[4] > 0.0 && r[4] < 1.0, "the column {}", r[4]);
+        assert_eq!(r[6], 0.0, "carried across the column");
+        assert_eq!(count(&r), 4 * h + h);
     }
 }

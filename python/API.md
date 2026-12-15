@@ -1146,7 +1146,7 @@ Fills what is like the pixel at x, y with the primary color, on the active layer
 | `tolerance` | number | How far a color may be from the pixel's and match wholly, in percent of the way from black to white (or opaque to transparent), compared as the eye sees colors. From 0.0 to 100.0. Default: the Fill tool's. |
 | `softness` | number | How far beyond the tolerance a color still matches in part, less the farther it is, in percent; 0 makes the edge hard. From 0.0 to 100.0. Default: the Fill tool's. |
 | `contiguous` | bool | Only what is joined to the pixel; false, every pixel like it. Default: the Fill tool's. |
-| `sample` | `layer`, `image` | What decides which pixels are like it: the active layer's own pixels, or the image as it shows. Default: the Fill tool's. |
+| `sample` | `layer`, `image` | What decides which pixels are like it: the active layer as it would show alone (a pasted image kept whole too), or the image as it shows. Default: the Fill tool's. |
 | `opacity` | number | How much the fill covers, in percent. From 1.0 to 100.0. Default: the Fill tool's. |
 
 ### `magic_wand`
@@ -1162,7 +1162,7 @@ Selects the pixels like the one at x, y, as the Magic Wand does: those within th
 | `softness` | number | How far beyond the tolerance a color still matches in part, less the farther it is, in percent; 0 makes the edge hard. From 0.0 to 100.0. Default: the Magic Wand's. |
 | `contiguous` | bool | Only what is joined to the pixel; false, every pixel like it. Default: the Magic Wand's. |
 | `sample` | `layer`, `image` | What decides which pixels are like it: the active layer as it would show alone, or the image as it shows. Default: the Magic Wand's. |
-| `sample_size` | `1`, `3`, `5`, `11` | The color matched: the pixel's (1), or the mean of the 3 × 3, 5 × 5 or 11 × 11 pixels round it. Default: the Magic Wand's. |
+| `sample_size` | number | The color matched: the pixel's (1), or the mean of the 3 × 3, 5 × 5 or 11 × 11 pixels round it (3, 5, 11). From 1.0 to 11.0. Default: the Magic Wand's. |
 | `combine` | `replace`, `add`, `subtract`, `intersect` | How it combines with what is selected: in its place, added to it, taken away from it, or keeping only what is in both. Default: "replace". |
 
 ### `select_object`

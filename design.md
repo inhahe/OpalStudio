@@ -2560,8 +2560,9 @@ Milestone 3 is under way. What paints now:
   primary color at its opacity, each pixel as much as it matches, on the active layer, on the
   canvas and within the selection: an edit off the interface thread, one history state,
   refused if the memory it takes (about 21 bytes a canvas pixel) is not there.
-- A click by the Brush, the Eraser, the Fill tool or the Magic Wand while a box is open is
-  the box's, and the status bar says so (Enter applies it, Esc cancels it).
+- While a box is open, a drag is the box's (it moves, sizes or turns it), and a click by any
+  tool but the view's (Hand, Zoom, Rotate View) does nothing: the status bar says so (Enter
+  applies the box, Esc cancels it).
 - **Select › Fill with Primary Color** (Alt+Backspace) and **with Secondary Color**
   (Ctrl+Backspace): what is selected on the active layer (the canvas, if nothing is), as much
   of each pixel as it is selected.
@@ -2692,9 +2693,13 @@ white, where Lr puts it at 2%, as the eye sees it), straight, weighted by the le
 the two pixels, their opacities compared too (black is 1 from white, and 1 from transparency).
 A colour matches wholly within the tolerance, then less and less across the softness beyond it
 (a smoothstep). The colour matched is the pixel clicked's, or the mean of the pixels round it
-(premultiplied, linear). The extent is contiguous (joined by a side through pixels matching
-at least in part, a run of a row at a time) or anywhere. The Magic Wand and the Fill tool use
-it. To come: stopping at edges, curves per channel, protected colours, continuous sampling,
+(premultiplied, linear). The extent is anywhere, or contiguous: joined by a side, from the
+pixels of the sample that match wholly (the one clicked, if it does), through pixels that
+match wholly (a run of a row at a time); then, from what that reached, the soft edge round
+it, the pixels matching in part joined to it through such pixels, but never on into a region
+the first did not reach, so that the softness softens an edge without carrying past it. Each
+piece of the work hears a cancel, and the composite looked at shows its progress. The Magic
+Wand and the Fill tool use it (`color_match`: what they share). To come: stopping at edges, curves per channel, protected colours, continuous sampling,
 an editable falloff.
 
 ### Each tool

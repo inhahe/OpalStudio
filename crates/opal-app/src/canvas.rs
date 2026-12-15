@@ -110,7 +110,8 @@ pub fn canvas_ui(ui: &mut egui::Ui, st: &mut AppState, id: DocId) {
     let object_combine =
         opal_core::mask::Combine::named(&st.tool_settings(ToolId::Object).choice("object.combine")).unwrap_or_default();
     let paint_opts = crate::paint_tool::Options::of(st, st.tool());
-    let wand_combine = crate::wand_tool::Options::of(st.tool_settings(ToolId::Wand)).combine;
+    let wand_combine =
+        opal_core::mask::Combine::named(&st.tool_settings(ToolId::Wand).choice("wand.combine")).unwrap_or_default();
     let mut asked = None;
     let mut wand_asked = None;
     let ms = st.tool_settings(ToolId::Move).clone();
@@ -395,11 +396,11 @@ pub fn canvas_ui(ui: &mut egui::Ui, st: &mut AppState, id: DocId) {
         let v = d.view;
         wand_asked = crate::wand_tool::canvas(&ctx, &response, &|p| to_doc(p, &v));
     }
-    // A click by a tool the box keeps from working says why, rather than doing nothing.
+    // A click by a tool the box keeps from working says why, rather than doing nothing (a drag
+    // is the box's: it moves, sizes or turns it; the view's tools work with it open).
     if boxed
-        && matches!(tool, ToolId::Brush | ToolId::Eraser | ToolId::Fill | ToolId::Wand)
-        && response.contains_pointer()
-        && ctx.input(|i| i.pointer.primary_pressed())
+        && !matches!(tool, ToolId::Hand | ToolId::Zoom | ToolId::RotateView)
+        && response.clicked_by(egui::PointerButton::Primary)
     {
         notice = Some(format!(
             "A box is open: Enter applies it, Esc cancels it; then the {} works again.",

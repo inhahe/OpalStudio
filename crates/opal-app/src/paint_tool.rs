@@ -287,8 +287,9 @@ impl AppState {
 
     /// Fills what is like the pixel at `at` (document coordinates) in image `doc` with the
     /// primary color, on the active layer, as the Fill tool's settings say (or `given`, a
-    /// script's): what is within the tolerance of its color, joined to it or anywhere, in the
-    /// layer or in the image as it shows, on the canvas and within the selection; why not, if
+    /// script's), each pixel as much as it matches (as the Magic Wand matches: within the
+    /// tolerance wholly, across the softness in part), joined to it or anywhere, judged by the
+    /// layer as it shows alone or by the image, on the canvas and within the selection; why not, if
     /// it cannot be (off the canvas, no layer that takes paint, not memory enough). An edit off the
     /// interface thread, one history state.
     pub(crate) fn bucket_fill(&mut self, doc: DocId, at: [f64; 2], given: Option<FillOptions>) -> Result<(), String> {
@@ -303,8 +304,8 @@ impl AppState {
         let layer = d.active_layer().ok_or("Choose a layer to fill on.")?;
         // (Checked now, so that a fill that cannot be is not begun.)
         target(d.doc(), layer, || ObjectId(0))?;
-        // What it holds at once over the canvas: the pixels looked at (twice, for the image's,
-        // composited first), their 8-bit picture, and what the fill reaches.
+        // What it holds at once over the canvas: the image looked at, composited, and its pixels
+        // read from it; how much each matches; and which are joined.
         let pixels = (canvas.width() * canvas.height()) as u64;
         let need = pixels * (8 + 8 + 4 + 1);
         crate::memory::Measure::here().check(need)?;
@@ -312,12 +313,11 @@ impl AppState {
             let (into, before, offset) = target(doc, layer, || ids.object())?;
             let (w, h) = (canvas.width() as usize, canvas.height() as usize);
             // What it looks at, as the magic wand does: the layer as it shows alone, or the image.
-            let seen = crate::wand_tool::looked_at(doc, Some(layer), o.sample_image, &canvas)?;
-            if progress.is_cancelled() {
-                return Err(crate::edits::CANCELLED.to_owned());
-            }
+            let seen = crate::color_match::looked_at(doc, Some(layer), o.sample_image, &canvas, progress)?;
+            let stop = || progress.is_cancelled();
             let seed = ((x - canvas.x0) as usize, (y - canvas.y0) as usize);
-            let reached = opal_core::likeness::reach(&seen, w, h, seed, 0, o.like, o.contiguous);
+            let reached = opal_core::likeness::reach(&seen, w, h, seed, 0, o.like, o.contiguous, &stop)
+                .ok_or_else(|| crate::edits::CANCELLED.to_owned())?;
             drop(seen);
             let cover = |px: i64, py: i64| reached[(py - canvas.y0) as usize * w + (px - canvas.x0) as usize];
             let within = doc.selection.as_ref().map(|s| s.mask().clone());
@@ -423,7 +423,7 @@ impl FillOptions {
     /// As the Fill tool's settings `s` say.
     pub fn of(s: &crate::settings::Settings) -> FillOptions {
         FillOptions {
-            like: crate::wand_tool::likeness(s, "fill"),
+            like: crate::color_match::likeness(s, "fill.match_tolerance", "fill.softness"),
             contiguous: s.bool("fill.contiguous"),
             sample_image: s.choice("fill.sample") == "image",
             opacity: (s.f64("fill.opacity") / 100.0) as f32,
