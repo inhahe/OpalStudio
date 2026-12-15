@@ -29,9 +29,14 @@ parking_lot = "0.12"
 [profile.dev]
 # Pixel loops are unbearably slow unoptimized; keep the app's own code debuggable.
 opt-level = 1
+# File and line in a backtrace, no more: full debug info made each test build's symbols and
+# incremental caches several gigabytes, and build output grew past 200 GB (see CLAUDE.md,
+# *Build output*).
+debug = "line-tables-only"
 
 [profile.dev.package."*"]
 opt-level = 3
+debug = false
 
 [profile.release]
 # Optimizes across crates (the pixel loops call into opal-core from opal-app) at a modest

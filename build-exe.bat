@@ -35,3 +35,5 @@ if errorlevel 1 (
     exit /b 1
 )
 echo opal-studio.exe and opal-studio.com are up to date.
+rem Keeps target\ under its limit: the workspace's old builds cleaned (see trim-target.ps1).
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0trim-target.ps1"
