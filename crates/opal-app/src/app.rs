@@ -346,7 +346,8 @@ impl OpalApp {
                     let s = self.st.tool_settings.get_mut(&tool).expect("every tool has settings");
                     // By a quarter, a pixel at least (small tips would stay where they are).
                     let was = s.f64(key);
-                    let size = if grow { (was * 1.25).round().max(was + 1.0) } else { (was / 1.25).round().min(was - 1.0) };
+                    let size =
+                        if grow { (was * 1.25).round().max(was + 1.0) } else { (was / 1.25).round().min(was - 1.0) };
                     s.set(key, crate::settings::Value::Float(size.clamp(1.0, 5000.0)));
                     self.st.settings_touched();
                 }

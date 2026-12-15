@@ -39,7 +39,11 @@ impl Options {
 
 /// The wand on a canvas: where a click with it falls, in document pixels (by `to_doc`), and the
 /// keys held then.
-pub fn canvas(ctx: &egui::Context, response: &Response, to_doc: &dyn Fn(Pos2) -> [f64; 2]) -> Option<([f64; 2], egui::Modifiers)> {
+pub fn canvas(
+    ctx: &egui::Context,
+    response: &Response,
+    to_doc: &dyn Fn(Pos2) -> [f64; 2],
+) -> Option<([f64; 2], egui::Modifiers)> {
     let (pressed, held) = ctx.input(|i| (i.pointer.primary_pressed(), i.modifiers));
     if !pressed || !response.contains_pointer() || held.command {
         return None;
@@ -138,7 +142,8 @@ mod tests {
         let d = st.active_mut().unwrap();
         let layer = d.active_layer().unwrap();
         let _ = d.apply("Picture", |doc, ids| {
-            *doc.layer_mut(layer).unwrap() = opal_core::document::Layer::new_raster(layer, ids.object(), "Background", raster);
+            *doc.layer_mut(layer).unwrap() =
+                opal_core::document::Layer::new_raster(layer, ids.object(), "Background", raster);
             Ok::<(), ()>(())
         });
         st
@@ -220,7 +225,11 @@ mod tests {
         use opal_core::document::{ImageObject, Layer, Object, ObjectKind, Position};
         let mut st = editor();
         // A red square, pasted at twice its size, kept whole, on a layer of its own.
-        let red = opal_core::raster::RasterImage::from_pixels(20, 20, &[opal_core::tile::pixel_from_f32([1.0, 0.0, 0.0, 1.0]); 400]);
+        let red = opal_core::raster::RasterImage::from_pixels(
+            20,
+            20,
+            &[opal_core::tile::pixel_from_f32([1.0, 0.0, 0.0, 1.0]); 400],
+        );
         let d = st.active_mut().unwrap();
         let _ = d.apply("Paste", |doc, ids| {
             let image = ImageObject {
@@ -229,11 +238,18 @@ mod tests {
                 transform: opal_core::geom::Affine { a: 2.0, b: 0.0, c: 0.0, d: 2.0, e: 20.0, f: 200.0 },
                 sampling: Default::default(),
             };
-            let layer = Layer::with_objects(ids.layer(), "Pasted", vec![Object { id: ids.object(), kind: ObjectKind::Image(image) }]);
+            let layer = Layer::with_objects(
+                ids.layer(),
+                "Pasted",
+                vec![Object { id: ids.object(), kind: ObjectKind::Image(image) }],
+            );
             doc.insert(Position { parent: None, index: 1 }, layer).map_err(|_| ())
         });
         // On the pasted layer, looking at it alone: the square as it shows, 40 × 40.
         wand(&mut st, [40.5, 220.5], Combine::Replace, 0.05, true);
-        assert_eq!([level(&st, 25, 205), level(&st, 55, 235), level(&st, 65, 220), level(&st, 10, 10)], [FULL, FULL, 0, 0]);
+        assert_eq!(
+            [level(&st, 25, 205), level(&st, 55, 235), level(&st, 65, 220), level(&st, 10, 10)],
+            [FULL, FULL, 0, 0]
+        );
     }
 }

@@ -394,7 +394,9 @@ mod tests {
             assert!(!m.files.is_empty() && m.files[0].name.ends_with(".onnx"), "{}", m.id);
             for f in m.files {
                 assert!(files.insert(f.name), "{} twice", f.name);
-                let hex = |h: &str, n: usize| h.len() == n && h.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+                let hex = |h: &str, n: usize| {
+                    h.len() == n && h.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+                };
                 match f.hash {
                     Hash::Sha256(h) => assert!(hex(h, 64), "{}", f.name),
                     Hash::LfsPointer(id) => assert!(hex(id, 40), "{}", f.name),

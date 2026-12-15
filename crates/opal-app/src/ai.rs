@@ -443,7 +443,9 @@ impl AppState {
             model.files.iter().map(|f| (f.url.to_owned(), f.bytes, f.hash, self.ai.store.path(f))).collect();
         #[cfg(test)]
         let files = match &self.ai.source {
-            Some(source) => files.into_iter().zip(source).map(|((.., to), (u, b, h))| (u.clone(), *b, *h, to)).collect(),
+            Some(source) => {
+                files.into_iter().zip(source).map(|((.., to), (u, b, h))| (u.clone(), *b, *h, to)).collect()
+            }
             None => files,
         };
         let (done, stop, (tell, ended)) =
@@ -468,8 +470,15 @@ impl AppState {
                 // (One there already came whole, and was checked, before.)
                 if !to.is_file() {
                     let token = token.as_deref();
-                    result =
-                        opal_ai::fetch::fetch(url, token, to, *bytes, *hash, &mut |d, _| progress(before, d), &stopping);
+                    result = opal_ai::fetch::fetch(
+                        url,
+                        token,
+                        to,
+                        *bytes,
+                        *hash,
+                        &mut |d, _| progress(before, d),
+                        &stopping,
+                    );
                     if result.is_err() {
                         break;
                     }
@@ -909,7 +918,11 @@ pub(crate) mod tests {
                 let status = match token.as_deref() {
                     None | Some("hf_revoked") => "401 Unauthorized\r\nX-Error-Message: Invalid credentials",
                     Some("hf_let_in") => {
-                        let _ = write!(out, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                        let _ = write!(
+                            out,
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            body.len()
+                        );
                         let _ = out.write_all(&body);
                         continue;
                     }
@@ -1173,7 +1186,10 @@ pub(crate) mod tests {
         st.download_model(rmbg, None);
         until_downloaded(&mut st);
         let told = st.messages.pop_back().expect("told").body;
-        assert!(told.contains("did not accept your token (Hugging Face says: Invalid credentials), so it is forgotten"), "{told}");
+        assert!(
+            told.contains("did not accept your token (Hugging Face says: Invalid credentials), so it is forgotten"),
+            "{told}"
+        );
         assert_eq!(crate::secret::token(), Ok(None));
         assert_eq!(st.ai.token_kept(), Ok(false));
         // Another kept while the download asked with one not accepted: that one stays.

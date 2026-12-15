@@ -690,7 +690,12 @@ mod tests {
             [(Task::Subject, "ai.subject_model", SUBJECT_MODELS), (Task::Object, "ai.object_model", OBJECT_MODELS)]
         {
             let catalog: Vec<(&str, String)> = for_task(task)
-                .map(|m| (m.id, if m.license.commercial { m.name.to_owned() } else { format!("{} (non-commercial)", m.name) }))
+                .map(|m| {
+                    (
+                        m.id,
+                        if m.license.commercial { m.name.to_owned() } else { format!("{} (non-commercial)", m.name) },
+                    )
+                })
                 .collect();
             let listed: Vec<(&str, String)> = listed.iter().map(|&(id, name)| (id, name.to_owned())).collect();
             assert_eq!(listed, catalog);

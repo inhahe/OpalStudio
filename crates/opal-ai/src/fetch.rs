@@ -328,7 +328,9 @@ mod tests {
                     continue;
                 }
                 if let Answer::Elsewhere(to) = answer {
-                    let head = format!("HTTP/1.1 302 Found\r\nLocation: {to}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                    let head = format!(
+                        "HTTP/1.1 302 Found\r\nLocation: {to}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    );
                     let _ = stream.write_all(head.as_bytes());
                     continue;
                 }
@@ -502,7 +504,10 @@ mod tests {
         let (there, _) = server_at("localhost", body.clone(), vec![Answer::Gated]);
         let (here, _) = server(body.clone(), vec![Answer::Elsewhere(Box::leak(there.into_boxed_str()))]);
         let refused = fetch(&here, Some("let-in"), &to, bytes, pointer, &mut |_, _| {}, &go);
-        assert!(matches!(refused, Err(FetchError::NotAllowed { status: 401, by_host_asked: false, .. })), "{refused:?}");
+        assert!(
+            matches!(refused, Err(FetchError::NotAllowed { status: 401, by_host_asked: false, .. })),
+            "{refused:?}"
+        );
     }
 
     #[test]

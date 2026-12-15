@@ -136,7 +136,8 @@ pub fn picker(ctx: &egui::Context, st: &mut AppState) {
             .map_or_else(|| format!("{:02X}{:02X}{:02X}", rgb[0], rgb[1], rgb[2]), |(text, _)| text);
         ui.horizontal(|ui| {
             let label = ui.label("Hex");
-            let edit = ui.add(egui::TextEdit::singleline(&mut hex).id(hex_id).desired_width(70.0)).labelled_by(label.id);
+            let edit =
+                ui.add(egui::TextEdit::singleline(&mut hex).id(hex_id).desired_width(70.0)).labelled_by(label.id);
             if edit.changed()
                 && let Some(parsed) = parse_hex(&hex)
             {

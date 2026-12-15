@@ -3796,7 +3796,10 @@ fn a_hugging_face_token_is_kept_and_forgotten_and_a_gated_model_waits_for_one() 
     h.run();
     h.get_by_label("Download").click();
     h.run();
-    assert!(h.state().state().ai.offer.is_some() && h.state().state().ai.download.is_none(), "downloaded without a token");
+    assert!(
+        h.state().state().ai.offer.is_some() && h.state().state().ai.download.is_none(),
+        "downloaded without a token"
+    );
     assert!(h.query(by().label_contains("not a Hugging Face token")).is_some(), "not said why");
     h.get_by_label("Cancel").click();
     h.run();
@@ -6966,7 +6969,10 @@ fn the_magic_wand_selects_what_is_like_the_pixel_clicked() {
     let px: Vec<_> = (0..400 * 300)
         .map(|i| {
             let (x, y) = (i % 400, i / 400);
-            let c = match ((100..200).contains(&x) && (100..200).contains(&y), (300..350).contains(&x) && (50..100).contains(&y)) {
+            let c = match (
+                (100..200).contains(&x) && (100..200).contains(&y),
+                (300..350).contains(&x) && (50..100).contains(&y),
+            ) {
                 (true, _) => 0.0,
                 (_, true) => 0.2,
                 _ => 1.0,
@@ -6978,7 +6984,8 @@ fn the_magic_wand_selects_what_is_like_the_pixel_clicked() {
     let d = h.state_mut().state_mut().active_mut().unwrap();
     let layer = d.active_layer().unwrap();
     let _ = d.apply("Picture", |doc, ids| {
-        *doc.layer_mut(layer).unwrap() = opal_core::document::Layer::new_raster(layer, ids.object(), "Background", raster);
+        *doc.layer_mut(layer).unwrap() =
+            opal_core::document::Layer::new_raster(layer, ids.object(), "Background", raster);
         Ok::<(), ()>(())
     });
     h.run();
@@ -7062,14 +7069,24 @@ fn the_brush_paints_and_the_fill_tool_fills() {
     h.run();
     assert!(size(&h) > was);
     // (A pixel at least each time: small tips are not stuck.)
-    h.state_mut().state_mut().tool_settings.get_mut(&ToolId::Brush).unwrap().set("brush.size", crate::settings::Value::Float(2.0));
+    h.state_mut()
+        .state_mut()
+        .tool_settings
+        .get_mut(&ToolId::Brush)
+        .unwrap()
+        .set("brush.size", crate::settings::Value::Float(2.0));
     h.key_press(egui::Key::OpenBracket);
     h.run();
     assert_eq!(size(&h), 1.0);
     h.key_press(egui::Key::CloseBracket);
     h.run();
     assert_eq!(size(&h), 2.0);
-    h.state_mut().state_mut().tool_settings.get_mut(&ToolId::Brush).unwrap().set("brush.size", crate::settings::Value::Float(was));
+    h.state_mut()
+        .state_mut()
+        .tool_settings
+        .get_mut(&ToolId::Brush)
+        .unwrap()
+        .set("brush.size", crate::settings::Value::Float(was));
     // X swaps the colors, D puts them back; Alt+click picks the color shown.
     h.key_press(egui::Key::X);
     h.run();

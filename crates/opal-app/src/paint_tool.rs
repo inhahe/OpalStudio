@@ -571,7 +571,11 @@ mod tests {
         });
         call(&mut st, "set_colors", json!({ "primary": [255, 0, 0] })).unwrap();
         st.pick_color(doc, [-10.5, 10.5]);
-        assert_eq!(call(&mut st, "colors", json!({})).unwrap()["primary"], json!([255, 0, 0, 255]), "picked off the canvas");
+        assert_eq!(
+            call(&mut st, "colors", json!({})).unwrap()["primary"],
+            json!([255, 0, 0, 255]),
+            "picked off the canvas"
+        );
         // Two objects in it: which would paint go into?
         change(&mut st, layer, |l, id| {
             if let opal_core::document::LayerContent::Objects(o) = &mut l.content {
@@ -625,10 +629,9 @@ mod tests {
     fn set_colors_refused_changes_neither_color() {
         let mut st = editor();
         let was = call(&mut st, "colors", json!({})).unwrap();
-        for given in [
-            json!({ "primary": [255, 0, 0], "secondary": [300, 0, 0] }),
-            json!({ "primary": [255, "x", 0, 0] }),
-        ] {
+        for given in
+            [json!({ "primary": [255, 0, 0], "secondary": [300, 0, 0] }), json!({ "primary": [255, "x", 0, 0] })]
+        {
             assert!(call(&mut st, "set_colors", given.clone()).is_err(), "{given} accepted");
             assert_eq!(call(&mut st, "colors", json!({})).unwrap(), was, "{given} changed a color");
         }

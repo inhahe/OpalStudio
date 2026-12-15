@@ -1200,9 +1200,11 @@ fn token_ui(ui: &mut egui::Ui, st: &mut AppState, enter_keeps: bool) -> bool {
                         st.ai.token_now(false);
                         kept = false;
                     }
-                    Err(why) => {
-                        st.message(MessageKind::Error, "Hugging Face token", format!("It could not be forgotten: {why}."))
-                    }
+                    Err(why) => st.message(
+                        MessageKind::Error,
+                        "Hugging Face token",
+                        format!("It could not be forgotten: {why}."),
+                    ),
                 }
             }
         });
