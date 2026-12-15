@@ -206,10 +206,11 @@ pub struct Selection {
 }
 
 /// Selections are alike if their steps and what they make are: what was kept on the way to it
-/// does not count.
+/// does not count. One is alike to itself at once (as one shared between history states is),
+/// without a walk through its steps and masks.
 impl PartialEq for Selection {
     fn eq(&self, other: &Selection) -> bool {
-        self.steps == other.steps && self.mask == other.mask
+        std::ptr::eq(self, other) || (self.steps == other.steps && self.mask == other.mask)
     }
 }
 
@@ -465,6 +466,20 @@ mod tests {
         assert_eq!(d.steps().len(), 1);
         let all = Step::Shape { shape: rect(0.0, 0.0, 5.0, 5.0), combine: Combine::Replace };
         assert_eq!(Selection::of(vec![Step::Invert, all.clone()]).steps(), [all]);
+    }
+
+    #[test]
+    fn a_selection_shared_is_alike_to_itself_without_its_steps_compared() {
+        // Comparing steps, one not a number would make it unlike itself: it is not compared.
+        let odd = Arc::new(Selection::kept(
+            vec![Step::Grow { by: f64::NAN, corners: crate::modify::Reach::Round }],
+            Selection::new(Step::Invert).mask().clone(),
+            None,
+        ));
+        assert!(odd == odd.clone(), "a selection shared was compared step by step");
+        // Masks compare so too, being `Eq` (an `Arc` of what is compares by address first).
+        fn compared_by_address_first<T: Eq>(_: &Arc<T>) {}
+        compared_by_address_first(odd.mask());
     }
 
     #[test]

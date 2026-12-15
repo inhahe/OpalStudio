@@ -1087,6 +1087,40 @@ mod tests {
     use opal_core::geom::IRect;
     use opal_core::raster::RasterImage;
 
+    /// Waits while the open modifier dialog waits for a job (`poll_modifying`): until what it
+    /// asked for is shown (its image showing what it showed before until then).
+    fn settle(st: &mut AppState) {
+        let mut waited = 0;
+        while st.poll_modifying() {
+            assert!(waited < 1000, "the preview never came");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            waited += 1;
+        }
+    }
+
+    /// Waits for the open modifier dialog to close (OK waiting for what it shows).
+    fn closed(st: &mut AppState) {
+        let mut waited = 0;
+        while st.modifying.is_some() {
+            assert!(waited < 1000, "the dialog never closed");
+            st.poll_modifying();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            waited += 1;
+        }
+    }
+
+    /// Waits for the saves under way to be written, each reported (`poll_writes`).
+    fn written(st: &mut AppState) {
+        let mut waited = 0;
+        while st.writer.busy() {
+            assert!(waited < 2000, "the save never ended");
+            st.poll_writes(false);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            waited += 1;
+        }
+        st.poll_writes(false);
+    }
+
     #[test]
     fn an_edit_that_selects_nothing_keeps_its_steps_to_be_put_right() {
         use opal_core::mask::{Combine, Shape};
@@ -1259,13 +1293,7 @@ mod tests {
         assert!(m.changes_a_step());
         assert_eq!(m.step, Step::Grow { by: 5.0, corners: Reach::Square });
         st.answer_modifying(Step::Grow { by: 10.0, corners: Reach::Square }, Some(true), &ctx);
-        let mut waited = 0;
-        while st.modifying.is_some() {
-            assert!(waited < 1000, "the dialog never closed");
-            st.poll_modifying();
-            std::thread::sleep(std::time::Duration::from_millis(5));
-            waited += 1;
-        }
+        closed(&mut st);
         assert_eq!(selected(&st), Some(Extent::Within(IRect::new(10, 10, 270, 90))));
         assert_eq!((steps(&st), label(&st).as_deref()), (3, Some(STEP_CHANGED)));
         // The first taken away: the second, added to nothing, grown alone; then that, and the
@@ -1352,14 +1380,6 @@ mod tests {
             .then(Step::Grow { by: 5.0, corners: Reach::Round })
             .then(Step::Grow { by: 3.0, corners: Reach::Round });
         st.active_mut().unwrap().set_pixel_selection(Some(made.clone()), "Select");
-        let settle = |st: &mut AppState| {
-            let mut waited = 0;
-            while st.poll_modifying() {
-                assert!(waited < 1000, "the preview never came");
-                std::thread::sleep(std::time::Duration::from_millis(5));
-                waited += 1;
-            }
-        };
         // Opened on the last grow, unchanged: the selection as it is, nothing worked out.
         st.edit_selection_step(2, &ctx);
         settle(&mut st);
@@ -1376,10 +1396,7 @@ mod tests {
         assert!(std::sync::Arc::ptr_eq(&kept, &again), "worked out again");
         // Changed to nothing, it is no step.
         st.answer_modifying(Step::Grow { by: 0.0, corners: Reach::Round }, Some(true), &ctx);
-        while st.modifying.is_some() {
-            st.poll_modifying();
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
+        closed(&mut st);
         assert_eq!(st.active().unwrap().pixel_selection().unwrap().steps().len(), 2);
         // A box open on the image: its steps wait, saying why, and the box stays.
         st.run(Cmd::TransformSelection, &ctx);
@@ -1567,15 +1584,6 @@ mod tests {
         assert!(why.contains("Apply or cancel the box first"), "{why}");
         st.active_mut().unwrap().cancel_transform();
         let ctx = eframe::egui::Context::default();
-        // What a job makes, once done (the image keeps what it showed until then).
-        let settle = |st: &mut AppState| {
-            let mut waited = 0;
-            while st.poll_modifying() {
-                assert!(waited < 1000, "the preview never came");
-                std::thread::sleep(std::time::Duration::from_millis(5));
-                waited += 1;
-            }
-        };
         // Opened: grown by 5, worked out off the interface thread, the selection as it was
         // until then; as an edit not yet a state; a dialog, which keys and calls wait for.
         st.modify_selection(crate::commands::Cmd::GrowSelection, &ctx);
@@ -1721,13 +1729,7 @@ mod tests {
         assert_eq!(d.history.undo_label(), Some("Feather selection"));
         assert!(matches!(d.pixel_selection().unwrap().steps(), [_, Step::Feather { .. }]));
         // The file saved is written before it goes.
-        let mut waited = 0;
-        while st.writer.busy() {
-            assert!(waited < 2000, "the save never ended");
-            st.poll_writes(false);
-            std::thread::sleep(std::time::Duration::from_millis(5));
-            waited += 1;
-        }
+        written(&mut st);
     }
 
     #[test]
@@ -1743,28 +1745,12 @@ mod tests {
         let (id, selected) = (d.id, d.pixel_selection().unwrap().clone());
         let dir = tempfile::Builder::new().prefix("opal-preview-").tempdir().unwrap();
         let path = dir.path().join("previewed.opal");
-        let written = |st: &mut AppState| {
-            let mut waited = 0;
-            while st.writer.busy() {
-                assert!(waited < 2000, "the save never ended");
-                st.poll_writes(false);
-                std::thread::sleep(std::time::Duration::from_millis(5));
-                waited += 1;
-            }
-            st.poll_writes(false);
-        };
         st.save_to(id, path.clone(), crate::writer::Then::Nothing, &ctx);
         written(&mut st);
         assert!(!st.active().unwrap().is_dirty(), "unsaved once saved");
         // Grow's dialog, what it makes shown: no change yet.
         st.modify_selection(crate::commands::Cmd::GrowSelection, &ctx);
-        for waited in 0.. {
-            assert!(waited < 1000, "the preview never came");
-            if !st.poll_modifying() {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
+        settle(&mut st);
         assert_eq!(st.active().unwrap().pending_label(), Some("Grow selection"));
         assert!(!st.active().unwrap().is_dirty(), "what the dialog shows counted unsaved");
         // Saved meanwhile: the preview stays one, and the file keeps the selection as it was.

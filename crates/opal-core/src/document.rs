@@ -487,8 +487,10 @@ pub struct Document {
 
 /// What an image's file said about it besides its pixels: its EXIF (the TIFF structure), XMP
 /// packet and IPTC IIM, each as bytes, kept as they were read and edited only where asked
-/// (`opal_io::metadata` reads and writes them). Shared between history states until changed.
-#[derive(Clone, Debug, Default)]
+/// (`opal_io::metadata` reads and writes them). Shared between history states until changed:
+/// alike if they hold the same bytes, told at once where they share them (an `Arc` of what is
+/// `Eq` compares by address first).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Metadata {
     pub exif: Option<Arc<[u8]>>,
     pub xmp: Option<Arc<[u8]>>,
@@ -502,23 +504,6 @@ impl Metadata {
     /// Whether it holds anything.
     pub fn is_empty(&self) -> bool {
         self.exif.is_none() && self.xmp.is_none() && self.iptc.is_none()
-    }
-}
-
-impl PartialEq for Metadata {
-    /// Whether they hold the same bytes (told at once where they share them).
-    fn eq(&self, other: &Metadata) -> bool {
-        fn same(a: &Option<Arc<[u8]>>, b: &Option<Arc<[u8]>>) -> bool {
-            match (a, b) {
-                (Some(a), Some(b)) => Arc::ptr_eq(a, b) || a == b,
-                (None, None) => true,
-                _ => false,
-            }
-        }
-        same(&self.exif, &other.exif)
-            && same(&self.xmp, &other.xmp)
-            && same(&self.iptc, &other.iptc)
-            && self.iptc_changed == other.iptc_changed
     }
 }
 
@@ -575,12 +560,22 @@ impl Document {
     }
 
     /// Whether saving it would write what saving `other` would: all it keeps in a file the same
-    /// (its layers alike: see [`Layer::same_as`]; its saved selections the same ones, each made
-    /// anew when saved; what is selected alike, steps and mask), whatever either would bring
-    /// back with Reselect, which files do not keep.
+    /// (see [`saves_as_besides_selection`](Self::saves_as_besides_selection)), and what is
+    /// [`selected`](Self::selected) alike, steps and mask; whatever either would bring back with
+    /// Reselect, which files do not keep.
     pub fn saves_as(&self, other: &Document) -> bool {
+        // What is selected last, as the dearest: told at once when it is the very same (as it
+        // is from one state to the next until it is changed, and undone back to), compared mask
+        // and all only when the rest is alike.
+        self.saves_as_besides_selection(other) && self.selected() == other.selected()
+    }
+
+    /// [`saves_as`](Self::saves_as), whatever either has selected: its layers alike (see
+    /// [`Layer::same_as`]), its saved selections the same ones (each made anew when saved), its
+    /// canvas, resolution and metadata the same.
+    pub fn saves_as_besides_selection(&self, other: &Document) -> bool {
         // Each field named, so that one added is weighed here too (the rest: see `same_as`).
-        let Document { canvas, resolution, layers, selection, deselected: _, saved, carried: _, metadata } = self;
+        let Document { canvas, resolution, layers, selection: _, deselected: _, saved, carried: _, metadata } = self;
         *canvas == other.canvas
             && *resolution == other.resolution
             && *metadata == other.metadata
@@ -590,13 +585,13 @@ impl Document {
             && saved.iter().zip(&other.saved).all(|(a, b)| {
                 a.name == b.name && Arc::ptr_eq(&a.kept.selection, &b.kept.selection) && a.kept.since == b.kept.since
             })
-            // Last, as the dearest: told at once when it is the very same (as it is from one
-            // state to the next until it is changed, and undone back to), compared mask and all
-            // only when the rest is alike.
-            && match (selection, &other.selection) {
-                (Some(a), Some(b)) => Arc::ptr_eq(a, b) || a == b,
-                (a, b) => a.is_none() && b.is_none(),
-            }
+    }
+
+    /// What is selected, as a file keeps it: nothing, if it selects nothing (as an edit in
+    /// progress keeps a selection come to nothing, so that its box stays to be put right; done,
+    /// it is no selection).
+    pub fn selected(&self) -> Option<&Arc<crate::selection::Selection>> {
+        self.selection.as_ref().filter(|s| !s.is_empty())
     }
 
     /// The saved selection named `name` (see [`SavedSelection::named`]).
@@ -896,6 +891,14 @@ mod tests {
         // What Reselect would bring back is not saved, but an edit tells it.
         let deselected = Document { deselected: Some(KeptSelection::new(all().unwrap())), ..d.clone() };
         assert!(deselected.saves_as(&d) && !deselected.same_as(&d));
+        // A selection come to nothing (as an edit in progress keeps one, for its box) is saved
+        // as nothing selected.
+        let none = Arc::new(crate::mask::Mask::none());
+        let nothing =
+            Document { selection: Some(Arc::new(Selection::kept(vec![Step::Invert], none, None))), ..d.clone() };
+        assert!(nothing.selected().is_none());
+        assert!(nothing.saves_as(&d) && d.saves_as(&nothing), "a selection of nothing is a change to save");
+        assert!(!nothing.saves_as(&selected));
     }
 
     #[test]

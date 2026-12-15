@@ -1261,10 +1261,10 @@ impl AppState {
     pub fn save_to(&mut self, id: DocId, path: PathBuf, then: Then, ctx: &egui::Context) {
         let Some(d) = self.doc_mut(id) else { return };
         // Applied first, so that the file keeps what the image shows: an open box, and an edit
-        // in progress that changes what a file keeps. Left in progress: what a dialog still
-        // open shows (a modifier's preview), which its OK or Cancel decides, the file keeping
-        // what was before it.
-        if d.transform.is_some() || d.pending.as_ref().is_some_and(|p| !p.preview && !p.doc.saves_as(d.history.doc())) {
+        // in progress that changes what a file keeps (as `to_save` has it). Left in progress:
+        // one that changes nothing kept, and what a dialog still open shows (a modifier's
+        // preview), which its OK or Cancel decides, the file keeping what was before it.
+        if d.transform.is_some() || !d.to_save().saves_as(d.history.doc()) {
             d.commit_pending();
         }
         let before = (d.path.replace(path.clone()), std::mem::replace(&mut d.title, file_title(&path)));

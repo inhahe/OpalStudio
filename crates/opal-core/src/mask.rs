@@ -71,7 +71,7 @@ const SIDE: usize = TILE_SIZE as usize;
 
 /// A tile of a mask: all one level; one level a column, or a row, where the levels change
 /// along one way only; or one level a pixel, row by row.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MaskTile {
     Level(u16),
     /// The same down each column: a level a column, left to right.
@@ -320,15 +320,16 @@ pub trait Coverage: Sync {
 
 /// Tiles side by side along a row of tiles, `x0..x1` (in tiles), all `tile`: only one tile,
 /// unless it is all one level.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Run {
     x0: i32,
     x1: i32,
     tile: MaskTile,
 }
 
-/// A selection's mask: see the module's description.
-#[derive(Clone, Debug, Default, PartialEq)]
+/// A selection's mask: see the module's description. Being `Eq`, two `Arc`s of one compare
+/// at once when they share it, without a walk through its tiles.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Mask {
     /// The rows of tiles with tiles of other levels than `outside`, by their y (in tiles): each
     /// one's runs, left to right, apart, none of the level `outside`, and no two of one level

@@ -340,7 +340,9 @@ red, a preference.
   query, its box, its marching ants, a step changed or added as before. It is part of the
   state the image opens in (undo goes no further back). What Reselect would bring back is not
   kept (it belongs to the history, which files do not keep), nor what a dialog still open
-  shows (a modifier's preview: see *Native file format*).
+  shows (a modifier's preview: see *Native file format*). Selecting is a change to save once
+  the image has a file to keep it in; an image made or imported, without one, has none to lose
+  (see *Native file format*, unsaved changes).
 
 ### Commands
 
@@ -3450,7 +3452,12 @@ API's `selection` query tells them, a mask step naming its mask's number, the nu
 mask its steps come to, and how the image has changed since, if it has, `[a, b, c, d, e, f]`;
 and, version 10, `selected`, what is selected, kept as a saved selection is but without a
 name or a change since (it is carried as the image changes, not once brought back), so read
-with the same checks; one selecting nothing is read as nothing selected;
+with the same checks; one selecting nothing is written and read as nothing selected (a
+version 10 entry rather than one the versions before would pass over, as saved selections,
+metadata and samplers each had a version: a version before refuses the file rather than open
+it and lose what is selected at its next save; and a kind of step counts toward a file's
+version wherever it keeps one, saved or selected, so that a step a later version brings,
+held by what is selected alone, still makes the versions before refuse it);
 and, version 5, `samplers`, the color samplers pinned on the image, each the pixel it samples
 and how it shows its colour, the editor's identifier for it (a colour model's, or `hex`: one
 not known is read as sRGB); one past the coordinates a canvas may have (a damaged file's, or
@@ -3507,14 +3514,21 @@ marked saved at the history state written, so an edit made meanwhile leaves it u
 A save writes the image as it shows: an edit in progress is applied first (`AppState::save_to`),
 and so is an open box, unless the edit changes nothing a file keeps, or is what a dialog
 still open shows (a modifier's preview, `Pending::preview`), which its OK or Cancel decides:
-those stay in progress, the file keeping what was before them.
-It has unsaved changes while what it would save differs from that state's (its layers not
-the very same, its canvas or resolution changed, its saved selections not the same ones,
-what is selected otherwise: `Document::saves_as`, which tells the selection the very same at
-once and compares it steps and mask only when all else is alike), counting an edit in
-progress but not such a preview: selecting, then, is a change to save, and undoing it back
-to the state saved leaves none. What Reselect would bring back is no such change: files do
-not keep it.
+those stay in progress, the file keeping what was before them. What a save would write is
+`DocState::to_save`, which both the save and the unsaved-changes test below go by.
+It has unsaved changes while that differs from that state's (`DocState::is_dirty`: its
+layers not the very same, its canvas or resolution changed, its saved selections not the same
+ones, what is selected otherwise: `Document::saves_as`, which tells the selection the very
+same at once and compares it steps and mask only when all else is alike, a selection of
+nothing counting as none, `Document::selected`, as an edit in progress keeps one for its box).
+What is selected counts only once the image has a file (`.opal`), which keeps it: an image
+made or imported, with none, has no selection to lose, and closing it after selecting (to
+copy, say) asks nothing. With a file, selecting is a change to save, undoing it back to the
+state saved leaves none, and a Transform Selection box moved counts too (it changes the
+selection once applied, as a save applies it). Selections alike but not the very same (one
+made again) are compared once, not on every frame the tab's title asks, the two last compared
+held weakly with the answer (`DocState::selections_compared`). What Reselect would bring back
+is no such change: files do not keep it.
 "Save" in the close and quit questions closes or quits once the writes are done, asking
 again about an image changed meanwhile; quitting otherwise waits for writes still under
 way; any failed or cancelled write stops quitting (and a close waiting for it), so that it

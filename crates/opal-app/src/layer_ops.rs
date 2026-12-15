@@ -962,7 +962,7 @@ mod tests {
         let pasted = d.ids.layer();
         let n = doc.layers.len();
         doc.insert(Position { parent: None, index: n }, Layer::new_empty(pasted, "p")).unwrap();
-        d.pending = Some(crate::doc::Pending { doc, label: "Paste".into(), preview: false });
+        d.pending = Some(crate::doc::Pending::new(doc, "Paste"));
         d.select_all_layers();
         assert_eq!(d.active_layer(), Some(pasted));
     }

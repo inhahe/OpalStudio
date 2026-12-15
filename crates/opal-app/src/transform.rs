@@ -605,7 +605,7 @@ impl DocState {
             return;
         }
         let label = if kind == Kind::Place { "Place" } else { "Paste" };
-        self.pending = Some(Pending { doc, label: label.into(), preview: false });
+        self.pending = Some(Pending::new(doc, label));
         self.transform = Some(Session {
             serial: next_serial(),
             kind,
@@ -686,7 +686,7 @@ impl DocState {
             [(t, _)] => t.own.unwrap_or(sampling),
             _ => sampling,
         };
-        self.pending = Some(Pending { doc, label: "Transform".into(), preview: false });
+        self.pending = Some(Pending::new(doc, "Transform"));
         self.transform = Some(Session {
             serial: next_serial(),
             kind: Kind::Transform,
@@ -727,7 +727,7 @@ impl DocState {
         };
         let was_selected = self.selected_layers_active_last();
         let doc = self.history.doc().clone();
-        self.pending = Some(Pending { doc, label: Kind::Selection.label().into(), preview: false });
+        self.pending = Some(Pending::new(doc, Kind::Selection.label()));
         self.transform = Some(Session {
             serial: next_serial(),
             kind: Kind::Selection,
@@ -1621,6 +1621,30 @@ mod tests {
         assert_eq!(s.history.nodes().count(), states);
         assert!(!s.is_dirty());
         assert!(s.transform.is_none());
+    }
+
+    #[test]
+    fn a_box_on_what_is_selected_moved_is_a_change_to_save_where_a_file_keeps_it() {
+        use opal_core::mask::{Combine, Shape};
+        use opal_core::selection::{Selection, Step};
+        let mut s = doc_state();
+        let a = Shape::rectangle(&opal_core::geom::IRect::new(10, 10, 30, 20).to_f(), true);
+        s.set_pixel_selection(Some(Selection::new(Step::Shape { shape: a, combine: Combine::Replace })), "Select");
+        s.path = Some("kept.opal".into());
+        s.saved_at = Some(s.history.current());
+        s.begin_selection_transform().unwrap();
+        assert!(!s.is_dirty(), "a box opened is a change to save");
+        // Moved: what is selected changes once it is applied, as a save applies it.
+        let start = s.transform.as_ref().unwrap().current;
+        let moved = start.then(Affine::translate(5.0, 0.0));
+        s.set_box(moved, None);
+        assert!(s.is_dirty(), "the box on what is selected moved is no change to save");
+        s.set_box(start, None);
+        assert!(!s.is_dirty(), "the box back where it began is a change to save");
+        // An image without a file has no selection to lose.
+        s.set_box(moved, None);
+        s.path = None;
+        assert!(!s.is_dirty());
     }
 
     #[test]

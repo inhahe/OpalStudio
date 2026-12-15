@@ -3,8 +3,11 @@
 use eframe::egui::{Pos2, Rect, Vec2};
 use opal_core::document::{Canvas, Document, IdGen, LayerId};
 use opal_core::history::{History, NodeId};
+use opal_core::selection::Selection;
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::{Arc, Weak};
 
 /// Identifies an open document for the life of the application.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -229,6 +232,13 @@ pub struct Pending {
     pub preview: bool,
 }
 
+impl Pending {
+    /// The edit in progress making `doc`, to be labeled `label` (not a dialog's preview).
+    pub fn new(doc: Document, label: impl Into<String>) -> Pending {
+        Pending { doc, label: label.into(), preview: false }
+    }
+}
+
 /// The Crop tool's box of the user's own, and the image as it was made on: the history state
 /// and the canvas then, which it holds for (see [`DocState::held_crop`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -373,6 +383,20 @@ pub struct DocState {
     /// An edit worked out off the interface thread, while one is (see `edits`): the image is
     /// not to be changed until it is applied or cancelled.
     pub busy: Option<crate::edits::Busy>,
+    /// The two selections [`is_dirty`](Self::is_dirty) last compared that were not the very
+    /// same, and whether they were alike. `is_dirty` is asked for each tab's title on every
+    /// frame, and comparing two such selections walks all their masks: it is done once for
+    /// each two.
+    selections_compared: RefCell<Option<Compared>>,
+}
+
+/// Two selections compared (what a save would write, and what the state saved has), and
+/// whether they were alike: see [`DocState::is_dirty`]. Held weakly, as `DocState::outline`
+/// holds its mask: keeping neither alive, nor letting another take its place.
+struct Compared {
+    shown: Weak<Selection>,
+    saved: Weak<Selection>,
+    alike: bool,
 }
 
 /// Before and After (see design.md, *Comparing*): the state of an image's history shown
@@ -467,6 +491,7 @@ impl DocState {
             made_by: HashMap::new(),
             named: HashSet::new(),
             busy: None,
+            selections_compared: RefCell::new(None),
         }
     }
 
@@ -660,23 +685,63 @@ impl DocState {
         }
     }
 
-    /// Whether there are changes that would be lost on closing: what the image shows (a
-    /// pending edit included, but not what a dialog still open shows, which is no change until
-    /// it is kept) would be saved otherwise than the state with nothing to save was. What is
-    /// selected counts: files keep it.
+    /// The document a save would write now: what the image shows, an edit in progress
+    /// included (which the save applies first: `AppState::save_to`), but not what a dialog still
+    /// open shows (a modifier's preview), which its OK or Cancel decides. (An open box on what
+    /// is selected changes it only once applied: see [`is_dirty`](Self::is_dirty).)
+    pub fn to_save(&self) -> &Document {
+        match &self.pending {
+            Some(p) if !p.preview => &p.doc,
+            _ => self.history.doc(),
+        }
+    }
+
+    /// Whether there are changes that would be lost on closing: what a save would write
+    /// ([`to_save`](Self::to_save)) differs from what the state with nothing to save has. What
+    /// is selected counts once the image has a file, which keeps it (an image made or imported,
+    /// with none, has no selection to lose), and so does a Transform Selection box moved.
     pub fn is_dirty(&self) -> bool {
         // Its samplers are in its file too.
         if self.pinned() != self.samplers_saved {
             return true;
         }
-        let shown = match &self.pending {
-            Some(p) if !p.preview => &p.doc,
-            _ => self.history.doc(),
+        let saved = match self.saved_at {
+            Some(s) if self.history.contains(s) => self.history.node(s).doc(),
+            _ => return true,
         };
-        match self.saved_at {
-            Some(s) if self.history.contains(s) => !shown.saves_as(self.history.node(s).doc()),
-            _ => true,
+        let shown = self.to_save();
+        if !shown.saves_as_besides_selection(saved) {
+            return true;
         }
+        if self.path.is_none() {
+            return false;
+        }
+        // A box on what is selected, moved, changes it once applied (as a save applies it).
+        let moved = self
+            .transform
+            .as_ref()
+            .is_some_and(|s| s.kind == crate::transform::Kind::Selection && s.current != s.start);
+        moved || !self.selected_alike(shown.selected(), saved.selected())
+    }
+
+    /// Whether `shown` and `saved`, what a save would write and the state saved have selected,
+    /// are alike (see `Document::saves_as`): told at once when they are the very same, or are
+    /// the two compared last (`selections_compared`); else compared, and remembered.
+    fn selected_alike(&self, shown: Option<&Arc<Selection>>, saved: Option<&Arc<Selection>>) -> bool {
+        let (shown, saved) = match (shown, saved) {
+            (Some(a), Some(b)) if !Arc::ptr_eq(a, b) => (a, b),
+            (a, b) => return a.is_some() == b.is_some(),
+        };
+        let mut compared = self.selections_compared.borrow_mut();
+        if let Some(c) = &*compared
+            && std::ptr::eq(c.shown.as_ptr(), Arc::as_ptr(shown))
+            && std::ptr::eq(c.saved.as_ptr(), Arc::as_ptr(saved))
+        {
+            return c.alike;
+        }
+        let alike = shown == saved;
+        *compared = Some(Compared { shown: Arc::downgrade(shown), saved: Arc::downgrade(saved), alike });
+        alike
     }
 
     /// Records an action: `f` changes a copy of the current document, which becomes a new
@@ -748,11 +813,7 @@ impl DocState {
         if self.pending.as_ref().is_some_and(|p| p.label != label) || self.transform.is_some() {
             self.commit_pending();
         }
-        let p = self.pending.get_or_insert_with(|| Pending {
-            doc: self.history.doc().clone(),
-            label: label.to_owned(),
-            preview: false,
-        });
+        let p = self.pending.get_or_insert_with(|| Pending::new(self.history.doc().clone(), label));
         f(&mut p.doc);
         self.revision += 1;
     }
@@ -1063,8 +1124,13 @@ mod tests {
         assert!(s.is_dirty());
         s.undo();
         assert!(!s.is_dirty(), "back at the saved state");
-        // Selecting changes what a file keeps; undone back to the saved state, nothing.
+        // Selecting changes what a file keeps, once the image has one; undone back to the saved
+        // state, nothing. An image made (or imported), with none, has no selection to lose.
         let all = opal_core::selection::Selection::new(opal_core::selection::Step::Invert);
+        s.set_pixel_selection(Some(all.clone()), "Select all");
+        assert!(!s.is_dirty(), "a selection of an image without a file is a change to save");
+        s.undo();
+        s.path = Some(PathBuf::from("kept.opal"));
         s.set_pixel_selection(Some(all), "Select all");
         assert!(s.is_dirty(), "a selection is no change to save");
         s.undo();
@@ -1081,6 +1147,38 @@ mod tests {
         assert!(!s.is_dirty(), "what a dialog shows is a change before it is kept");
         s.commit_pending();
         assert!(s.is_dirty());
+        // Saved with nothing selected, an edit in progress come to nothing (kept so that its box
+        // stays to be put right) is no change: done, nothing is selected.
+        s.saved_at = Some(s.history.current());
+        let none = Arc::new(opal_core::mask::Mask::none());
+        let nothing = opal_core::selection::Selection::kept(vec![opal_core::selection::Step::Invert], none, None);
+        s.edit_pending("Edit selection", |d| d.selection = Some(Arc::new(nothing)));
+        assert!(!s.is_dirty(), "a selection of nothing is a change to save");
+    }
+
+    #[test]
+    fn selections_alike_but_not_the_same_are_compared_once_not_on_every_frame() {
+        use opal_core::selection::{Selection, Step};
+        let mut s = state();
+        s.path = Some(PathBuf::from("kept.opal"));
+        s.set_pixel_selection(Some(Selection::new(Step::Invert)), "Select all");
+        s.saved_at = Some(s.history.current());
+        // Taken away and made again: alike, not the same one.
+        s.deselect_pixels();
+        s.set_pixel_selection(Some(Selection::new(Step::Invert)), "Select all");
+        let saved = s.history.node(s.saved_at.unwrap()).doc().selection.clone().unwrap();
+        assert!(!Arc::ptr_eq(&saved, s.pixel_selection().unwrap()));
+        assert!(!s.is_dirty(), "alike selections are a change to save");
+        // What was found is remembered, and believed (here, put wrong on purpose) without
+        // comparing them again.
+        let found = s.selections_compared.borrow_mut().take().expect("what was found was not remembered");
+        assert!(found.alike);
+        *s.selections_compared.borrow_mut() = Some(Compared { alike: false, ..found });
+        assert!(s.is_dirty(), "compared again");
+        // Another selection is compared afresh.
+        s.deselect_pixels();
+        s.set_pixel_selection(Some(Selection::new(Step::Invert)), "Select all");
+        assert!(!s.is_dirty());
     }
 
     #[test]
