@@ -306,33 +306,20 @@ impl AppState {
         // What it holds at once over the canvas: the pixels looked at (twice, for the image's,
         // composited first), their 8-bit picture, and what the fill reaches.
         let pixels = (canvas.width() * canvas.height()) as u64;
-        let need = pixels * (if o.sample_image { 16 } else { 8 } + 4 + 1);
+        let need = pixels * (8 + 8 + 4 + 1);
         crate::memory::Measure::here().check(need)?;
         let work = move |doc: &mut Document, ids: &mut opal_core::document::IdGen, progress: &opal_io::Progress| {
             let (into, before, offset) = target(doc, layer, || ids.object())?;
             let (w, h) = (canvas.width() as usize, canvas.height() as usize);
-            // What it looks at: the layer's pixels, or the image as it shows, on the canvas.
-            let seen: Vec<opal_core::tile::Pixel> = match o.sample_image {
-                true => opal_core::composite::flatten(&doc.layers, &canvas),
-                false => before.read_rect(&canvas.translate(-offset[0], -offset[1])),
-            };
+            // What it looks at, as the magic wand does: the layer as it shows alone, or the image.
+            let seen = crate::wand_tool::looked_at(doc, Some(layer), o.sample_image, &canvas)?;
             if progress.is_cancelled() {
                 return Err(crate::edits::CANCELLED.to_owned());
             }
-            let enc = |v: f32| (opal_color::srgb_encode(f64::from(v.clamp(0.0, 1.0))) * 255.0).round() as u8;
-            let picture: Vec<[u8; 4]> = seen
-                .iter()
-                .map(|&p| {
-                    let [r, g, b, a] = opal_core::tile::pixel_to_f32(p);
-                    let un = |v: f32| if a > 0.0 { enc(v / a) } else { 0 };
-                    [un(r), un(g), un(b), (a.clamp(0.0, 1.0) * 255.0).round() as u8]
-                })
-                .collect();
             let seed = ((x - canvas.x0) as usize, (y - canvas.y0) as usize);
-            let reached = opal_core::paint::flood(&picture, w, h, seed, o.tolerance, o.contiguous);
-            let cover = |px: i64, py: i64| {
-                if reached[(py - canvas.y0) as usize * w + (px - canvas.x0) as usize] { 1.0 } else { 0.0 }
-            };
+            let reached = opal_core::likeness::reach(&seen, w, h, seed, 0, o.like, o.contiguous);
+            drop(seen);
+            let cover = |px: i64, py: i64| reached[(py - canvas.y0) as usize * w + (px - canvas.x0) as usize];
             let within = doc.selection.as_ref().map(|s| s.mask().clone());
             let image = opal_core::paint::lay(
                 &before,
@@ -421,12 +408,12 @@ impl AppState {
 /// The most dabs a script's stroke may lay (see `paint_stroke`).
 const MOST_DABS: f64 = 1_000_000.0;
 
-/// The Fill tool's settings: how near a color must be to the one clicked to be filled (0 to
-/// 255 on each channel), whether only what is joined to it, whether what the image shows is
-/// looked at (else the layer's own pixels), and the fill's opacity.
+/// The Fill tool's settings: how alike a color must be to the one clicked to be filled (as the
+/// magic wand matches), whether only what is joined to it, whether what the image shows is
+/// looked at (else the active layer's), and the fill's opacity.
 #[derive(Clone, Copy, Debug)]
 pub struct FillOptions {
-    pub tolerance: u8,
+    pub like: opal_core::likeness::Likeness,
     pub contiguous: bool,
     pub sample_image: bool,
     pub opacity: f32,
@@ -436,7 +423,7 @@ impl FillOptions {
     /// As the Fill tool's settings `s` say.
     pub fn of(s: &crate::settings::Settings) -> FillOptions {
         FillOptions {
-            tolerance: s.f64("fill.tolerance").round().clamp(0.0, 255.0) as u8,
+            like: crate::wand_tool::likeness(s, "fill"),
             contiguous: s.bool("fill.contiguous"),
             sample_image: s.choice("fill.sample") == "image",
             opacity: (s.f64("fill.opacity") / 100.0) as f32,

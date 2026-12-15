@@ -198,9 +198,9 @@ color picker's first version.
     objects, inside the layer: made by the first stroke where the top object is not one,
     used from then on. The image beneath is never touched and stays whole, so transforming
     the layer again still loses nothing (the paint goes with it, as an image object too).
-  - The Fill tool's *Look at: The active layer* looks at the whole layer as it shows (its
-    objects composited), so that filling a transparent part of a pasted picture fills what
-    the eye sees.
+  - *(Done, with the Magic Wand.)* The Fill tool's *Look at: The active layer* looks at the
+    whole layer as it shows (its objects composited), so that filling a transparent part of a
+    pasted picture fills what the eye sees.
   - The Eraser erases the paint's pixels, and hides the image's beneath through a mask of
     the image object's own (painted as the eraser goes, its pixels kept: a piece of the
     masks of milestone 5 brought forward; the `.opal` format grows to keep it). Painting
@@ -209,8 +209,9 @@ color picker's first version.
     treats an image object) for the stacked pixel object; painting into the image's own
     pixels through its transform was weighed and set aside (paint on an image enlarged
     would be blocky, on one turned resampled).
-  - What still refuses says so where it cannot be missed: a click by a painting tool while
-    a box is open (apply or cancel it first), a locked layer, a hidden one, a group.
+  - What still refuses says so where it cannot be missed: a locked layer, a hidden one, a
+    group. *(Done: a click by a painting tool or the wand while a box is open says to apply
+    or cancel it first.)*
 - The brush engine that every painting and retouching tool is a preset of: what it paints
   with, how it combines, where it may act, dynamics.
 - Brush settings, basic and advanced: tip falloff curve, roundness, angle, image tips;
@@ -478,7 +479,11 @@ color picker's first version.
   one command each (a color-range step on lightness, adjustable after).
 - Color match (sampling, extent, matching, protected colors), and the tools that use it:
   magic wand; Replace color (Brush variant); Background and Click erasers, with edge color
-  decontamination.
+  decontamination. *(Begun ahead, December 2026, asked for: the matching in OKLab with
+  corrected lightness, a tolerance and a softness, a sample of the pixel or the mean round it,
+  contiguous or anywhere (`likeness`); the Magic Wand (U); the Fill tool matches by it. Left:
+  stopping at edges, curves per channel, protected colors, continuous sampling, an editable
+  falloff.)*
 
 ## 9. Vectorization
 - Heuristic tracing with the parameters in `design.md`; within the selection.

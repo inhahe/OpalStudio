@@ -164,6 +164,7 @@ fn step_icon(step: &Step) -> char {
         Step::Mask { of: MaskOf::Saved, .. } => icons::SAVED_SELECTIONS,
         Step::Mask { of: MaskOf::Subject, .. } => icons::SELECT_SUBJECT,
         Step::Mask { of: MaskOf::Object, .. } => icons::SELECT_OBJECT,
+        Step::Mask { of: MaskOf::Wand, .. } => icons::WAND,
         Step::Mask { .. } => icons::LAYER_PIXELS,
     }
 }
@@ -230,6 +231,7 @@ fn describe(step: &Step, origin: [f64; 2], unit: Unit, ppi: f64) -> String {
         Step::Mask { of: MaskOf::Saved, .. } => "A saved selection".to_owned(),
         Step::Mask { of: MaskOf::Subject, .. } => "The subject, found by a model".to_owned(),
         Step::Mask { of: MaskOf::Object, .. } => "An object pointed at, found by a model".to_owned(),
+        Step::Mask { of: MaskOf::Wand, .. } => "Pixels like the one clicked (Magic Wand)".to_owned(),
     }
 }
 

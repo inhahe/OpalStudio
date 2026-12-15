@@ -656,7 +656,7 @@ class Editor:
         path: The file, by its absolute path.
         """
     def selection(self, *, document: int | None = None) -> Any:
-        """What is selected in an image: the rectangle round it, as [x, y, width, height] from the canvas's corner (null if nothing is; "unbounded" where it reaches past every edge, inverted or feathered along a curve whose outer end is above 0), and the steps that made it, in order: shapes (rectangles and ellipses, by their middle, size and angle, and how each combines), inversions, grow steps (by, corners), feather steps (width, side, falloff), smooth steps (radius) and border steps (width, side), as grow_selection, feather_selection, smooth_selection and border_selection take them, and masks (a "mask" step is, as its of says, a layer's pixels, from select_layer_pixels; the subject a model found, from select_subject; an object pointed at, from select_object; what the steps before it came to, carried pixel by pixel by Rotate, Flip or Resize Image, which could not carry them exactly; or a saved selection, combined by load_selection; it gives no numbers, only how it combines), and outlines (their start and segments, lines and curves, from select_outline or the outline tool). select_all, deselect, reselect, invert_selection, select_layer_pixels, select_subject and select_object answer with it too.
+        """What is selected in an image: the rectangle round it, as [x, y, width, height] from the canvas's corner (null if nothing is; "unbounded" where it reaches past every edge, inverted or feathered along a curve whose outer end is above 0), and the steps that made it, in order: shapes (rectangles and ellipses, by their middle, size and angle, and how each combines), inversions, grow steps (by, corners), feather steps (width, side, falloff), smooth steps (radius) and border steps (width, side), as grow_selection, feather_selection, smooth_selection and border_selection take them, and masks (a "mask" step is, as its of says, a layer's pixels, from select_layer_pixels; the subject a model found, from select_subject; an object pointed at, from select_object; the pixels like one, from magic_wand; what the steps before it came to, carried pixel by pixel by Rotate, Flip or Resize Image, which could not carry them exactly; or a saved selection, combined by load_selection; it gives no numbers, only how it combines), and outlines (their start and segments, lines and curves, from select_outline or the outline tool). select_all, deselect, reselect, invert_selection, select_layer_pixels, select_subject, select_object and magic_wand answer with it too.
 
         document: The image, by id. Default: the active image.
         """
@@ -857,16 +857,30 @@ class Editor:
         flow: How much each dab adds, in percent. From 1.0 to 100.0. Default: the tool's.
         pencil: Each pixel painted or not, the edge hard (the Brush's Pencil variant). Default: the Brush's variant.
         """
-    def bucket_fill(self, *, document: int | None = None, x: float | str | Expr, y: float | str | Expr, tolerance: float | str | Expr | None = None, contiguous: bool | None = None, sample: Literal["layer", "image"] | None = None, opacity: float | str | Expr | None = None) -> Any:
-        """Fills what is like the pixel at x, y with the primary color, on the active layer, as the Fill tool does: the pixels within the tolerance of its color, joined to it or anywhere, on the canvas and within the selection. One history state.
+    def bucket_fill(self, *, document: int | None = None, x: float | str | Expr, y: float | str | Expr, tolerance: float | str | Expr | None = None, softness: float | str | Expr | None = None, contiguous: bool | None = None, sample: Literal["layer", "image"] | None = None, opacity: float | str | Expr | None = None) -> Any:
+        """Fills what is like the pixel at x, y with the primary color, on the active layer, as the Fill tool does: the pixels within the tolerance of its color wholly, those across the softness beyond it in part, joined to it or anywhere, on the canvas and within the selection. One history state.
 
         document: The image, by id. Default: the active image.
         x: The pixel's column, from the canvas's left edge. From -1.7976931348623157e+308 to 1.7976931348623157e+308.
         y: The pixel's row, from the canvas's top edge. From -1.7976931348623157e+308 to 1.7976931348623157e+308.
-        tolerance: How far each channel (opacity too) may be from the pixel's, from 0 to 255. From 0.0 to 255.0. Default: the Fill tool's.
+        tolerance: How far a color may be from the pixel's and match wholly, in percent of the way from black to white (or opaque to transparent), compared as the eye sees colors. From 0.0 to 100.0. Default: the Fill tool's.
+        softness: How far beyond the tolerance a color still matches in part, less the farther it is, in percent; 0 makes the edge hard. From 0.0 to 100.0. Default: the Fill tool's.
         contiguous: Only what is joined to the pixel; false, every pixel like it. Default: the Fill tool's.
         sample: What decides which pixels are like it: the active layer's own pixels, or the image as it shows. Default: the Fill tool's.
         opacity: How much the fill covers, in percent. From 1.0 to 100.0. Default: the Fill tool's.
+        """
+    def magic_wand(self, *, document: int | None = None, x: float | str | Expr, y: float | str | Expr, tolerance: float | str | Expr | None = None, softness: float | str | Expr | None = None, contiguous: bool | None = None, sample: Literal["layer", "image"] | None = None, sample_size: Literal["1", "3", "5", "11"] | None = None, combine: Literal["replace", "add", "subtract", "intersect"] = "replace") -> Any:
+        """Selects the pixels like the one at x, y, as the Magic Wand does: those within the tolerance of its color wholly, those across the softness beyond it in part, joined to it or anywhere, judged by the active layer as it would show alone or by the image as it shows. Answers with what is selected then, as the selection query does.
+
+        document: The image, by id. Default: the active image.
+        x: The pixel's column, from the canvas's left edge. From -1.7976931348623157e+308 to 1.7976931348623157e+308.
+        y: The pixel's row, from the canvas's top edge. From -1.7976931348623157e+308 to 1.7976931348623157e+308.
+        tolerance: How far a color may be from the pixel's and match wholly, in percent of the way from black to white (or opaque to transparent), compared as the eye sees colors. From 0.0 to 100.0. Default: the Magic Wand's.
+        softness: How far beyond the tolerance a color still matches in part, less the farther it is, in percent; 0 makes the edge hard. From 0.0 to 100.0. Default: the Magic Wand's.
+        contiguous: Only what is joined to the pixel; false, every pixel like it. Default: the Magic Wand's.
+        sample: What decides which pixels are like it: the active layer as it would show alone, or the image as it shows. Default: the Magic Wand's.
+        sample_size: The color matched: the pixel's (1), or the mean of the 3 × 3, 5 × 5 or 11 × 11 pixels round it. Default: the Magic Wand's.
+        combine: How it combines with what is selected: in its place, added to it, taken away from it, or keeping only what is in both. Default: "replace".
         """
     def select_object(self, *, document: int | None = None, points: list[tuple[float, float]] = [], outside: list[tuple[float, float]] = [], box: list[tuple[float, float]] | None = None, combine: Literal["replace", "add", "subtract", "intersect"] = "replace") -> Any:
         """Selects the object pointed at, as the AI Object tool does: points in it, points out of it and a box round it (one of them at least), found by its model (Preferences › AI models; refused if it is not downloaded: download_model downloads it). Answers with what is selected then, as the selection query does.

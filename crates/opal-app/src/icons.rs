@@ -170,6 +170,8 @@ pub const PENCIL: char = '\u{e8d7}';
 pub const ERASER: char = '\u{e5ec}';
 /// The Fill tool.
 pub const FILL_TOOL: char = '\u{f595}';
+/// The Magic Wand tool.
+pub const WAND: char = '\u{ee37}';
 /// Select › Fill with Primary Color.
 pub const FILL_PRIMARY: char = '\u{f2f9}';
 /// Select › Fill with Secondary Color.

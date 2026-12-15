@@ -6953,6 +6953,63 @@ fn the_ai_object_tool_selects_what_is_clicked_and_shows_what_is_pointed_at() {
     assert!(pointing(&h).is_none(), "still pointing with another tool");
 }
 
+/// The Magic Wand: U chooses it; a click selects what is like the pixel clicked, Shift+click
+/// adds to it, and a click while a box is open says why it does nothing.
+#[test]
+fn the_magic_wand_selects_what_is_like_the_pixel_clicked() {
+    use crate::tools::ToolId;
+    use opal_core::mask::FULL;
+    let _gpu = gpu_lock();
+    let mut h = harness();
+    image_of(&mut h, 400, 300);
+    // White, a black square from (100, 100) to (200, 200), and a grey one apart from it.
+    let px: Vec<_> = (0..400 * 300)
+        .map(|i| {
+            let (x, y) = (i % 400, i / 400);
+            let c = match ((100..200).contains(&x) && (100..200).contains(&y), (300..350).contains(&x) && (50..100).contains(&y)) {
+                (true, _) => 0.0,
+                (_, true) => 0.2,
+                _ => 1.0,
+            };
+            opal_core::tile::pixel_from_f32([c, c, c, 1.0])
+        })
+        .collect();
+    let raster = opal_core::raster::RasterImage::from_pixels(400, 300, &px);
+    let d = h.state_mut().state_mut().active_mut().unwrap();
+    let layer = d.active_layer().unwrap();
+    let _ = d.apply("Picture", |doc, ids| {
+        *doc.layer_mut(layer).unwrap() = opal_core::document::Layer::new_raster(layer, ids.object(), "Background", raster);
+        Ok::<(), ()>(())
+    });
+    h.run();
+    h.key_press(egui::Key::U);
+    h.run();
+    assert_eq!(h.state().state().tool(), ToolId::Wand);
+    let level = |h: &Harness<'static, OpalApp>, x: i64, y: i64| {
+        h.state().state().active().unwrap().pixel_selection().map_or(0, |s| s.mask().level_at(x, y))
+    };
+    let finish = |h: &mut Harness<'static, OpalApp>| {
+        h.state_mut().state_mut().finish_edits();
+        h.run();
+    };
+    click_image(&mut h, [150.0, 150.0], egui::Modifiers::NONE);
+    finish(&mut h);
+    assert_eq!([level(&h, 150, 150), level(&h, 50, 50), level(&h, 320, 70)], [FULL, 0, 0]);
+    click_image(&mut h, [320.0, 70.0], egui::Modifiers::SHIFT);
+    finish(&mut h);
+    assert_eq!([level(&h, 150, 150), level(&h, 320, 70), level(&h, 50, 50)], [FULL, FULL, 0]);
+    render(&mut h, "wand");
+    // A box open (a paste's): the click is the box's, and the status bar says so.
+    put_on_clipboard(&mut h, pasted(20, 20, [1.0, 0.0, 0.0, 1.0]));
+    h.event(egui::Event::Paste(String::new()));
+    h.run();
+    h.state_mut().state_mut().set_tool(ToolId::Wand);
+    h.run();
+    click_image(&mut h, [30.0, 30.0], egui::Modifiers::NONE);
+    let notice = h.state().state().notice.as_ref().map(|(n, _)| n.clone()).unwrap_or_default();
+    assert!(notice.contains("A box is open"), "{notice}");
+}
+
 /// The Brush: B chooses it, a drag paints the primary color as one history state, Esc gives a
 /// stroke up, Shift+click paints a straight line from where the last ended, Alt+click picks a
 /// color; [ and ] size its tip; D and X reset and swap the colors; a swatch opens the picker.

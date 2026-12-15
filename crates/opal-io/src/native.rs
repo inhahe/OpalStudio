@@ -1,4 +1,4 @@
-//! The native `.opal` format, version 8 (see [`FORMAT_VERSION`]: each file is written as the
+//! The native `.opal` format, version 9 (see [`FORMAT_VERSION`]: each file is written as the
 //! lowest version what it holds needs).
 //!
 //! A zip archive holding:
@@ -31,6 +31,8 @@
 //!   Subject): a file holding one is version 7.
 //! - A saved selection's mask step of an object pointed at, as a model found it (`"of":
 //!   "object"`, the AI Object tool): a file holding one is version 8.
+//! - A saved selection's mask step of the pixels alike in colour to one clicked (`"of":
+//!   "wand"`, the magic wand): a file holding one is version 9.
 //!
 //! Version 0 had only pixel objects, called `raster`, without offsets, and a canvas
 //! without a position; it is still read.
@@ -70,7 +72,7 @@ pub const MIME_TYPE: &str = "application/x-opal-studio";
 /// (a curve); version 7, a saved selection's subject a model found (a mask step `of`
 /// `subject`); version 8, a saved selection's object pointed at, as a model found it (`of`
 /// `object`): each which the versions before cannot read.
-pub const FORMAT_VERSION: u32 = 8;
+pub const FORMAT_VERSION: u32 = 9;
 /// The most color samplers a file is read with (more are a damaged or hostile file's, and
 /// left out).
 const MOST_PINNED: usize = 1000;
@@ -325,8 +327,10 @@ pub fn save(doc: &Document, ids: &IdGen, pinned: &[Pinned], path: &Path, progres
     // A file holds nothing a version before it did not, and is written as that version: the
     // versions before what it holds open it.
     let saved_step = |is: &dyn Fn(&Step) -> bool| doc.saved.iter().any(|s| s.kept.selection.steps().iter().any(is));
-    let version = if saved_step(&|s| matches!(s, Step::Mask { of: MaskOf::Object, .. })) {
+    let version = if saved_step(&|s| matches!(s, Step::Mask { of: MaskOf::Wand, .. })) {
         FORMAT_VERSION
+    } else if saved_step(&|s| matches!(s, Step::Mask { of: MaskOf::Object, .. })) {
+        8
     } else if saved_step(&|s| matches!(s, Step::Mask { of: MaskOf::Subject, .. })) {
         7
     } else if saved_step(&|s| matches!(s, Step::Feather { falloff: Falloff::Custom(_), .. })) {
@@ -1115,6 +1119,21 @@ mod tests {
         std::fs::remove_file(&path).ok();
         assert_eq!(version, serde_json::json!(8));
         assert_eq!(*loaded.unwrap().doc.saved[1].kept.selection, object);
+        // Pixels alike in colour, beside them: version 9.
+        let found = subject.mask().clone();
+        let wand = Selection::new(Step::Mask { mask: found, combine: Combine::Replace, of: MaskOf::Wand });
+        doc.saved.push(SavedSelection { name: "Sky".into(), kept: KeptSelection::new(Arc::new(wand.clone())) });
+        save(&doc, &ids, &[], &path, &Progress::default()).unwrap();
+        let version = {
+            let mut zip = ZipArchive::new(std::fs::File::open(&path).unwrap()).unwrap();
+            let mut json = String::new();
+            zip.by_name("document.json").unwrap().read_to_string(&mut json).unwrap();
+            serde_json::from_str::<serde_json::Value>(&json).unwrap()["version"].clone()
+        };
+        let loaded = load(&path, None);
+        std::fs::remove_file(&path).ok();
+        assert_eq!(version, serde_json::json!(9));
+        assert_eq!(*loaded.unwrap().doc.saved[2].kept.selection, wand);
     }
 
     #[test]

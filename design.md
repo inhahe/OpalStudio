@@ -533,10 +533,10 @@ stored as Bézier curves; makers that produce pixels (AI, color range, painted m
 their settings and their resulting mask. AI steps cache their result and rerun only when
 their own inputs change. Users who never open the panel just make selections as usual.
 
-The makers that look at the pixels (AI, color range, magic wand) work within a selection
-that exists (intersect); AI selection inside a selection runs the model on that crop. The
-shape makers (rectangle, ellipse, outline) combine as their mode says, replacing it by
-default.
+The makers that look at the whole picture (Select Subject, color range) work within a
+selection that exists (intersect); AI selection inside a selection runs the model on that
+crop. Those clicked (the AI Object tool, the Magic Wand) and the shape makers (rectangle,
+ellipse, outline) combine as their mode says, replacing it by default.
 
 ### Feather
 
@@ -1042,6 +1042,25 @@ and the box; the brushes, matting and decontamination are to come.
   script run, a step), as an edit's does; if the image changed meanwhile, the user's change
   stays and the call is refused.
 - A saved selection holding such a step is format version 8.
+
+### Magic Wand
+
+The Magic Wand tool (U; `wand_tool`) selects, at a click, the pixels alike in colour to the one
+clicked, matched as *Color match* says (`opal_core::likeness`). Its settings: Tolerance and
+Softness (each in percent of the way from black to white), Contiguous, Look at (the active
+layer as it would show alone, whatever its objects, visibility or opacity, a pasted image kept
+whole too; or the image as it shows), Combine, and, advanced, Sample (the pixel, or the mean
+of the 3 × 3, 5 × 5 or 11 × 11 round it).
+
+- Each click is a step of the recipe, a mask (`MaskOf::Wand`, *Pixels like the one clicked*),
+  combined as the keys held say (Shift adds, Alt takes away, both keep what is in both) or
+  else as Combine does (Replace by default): an edit off the interface thread (the pixels
+  looked at, composited; how much each matches; the mask), one history state, *Magic wand*.
+  Refused before it begins, saying why, off the canvas, with no layer to look at, or if the
+  memory it takes (about 23 bytes a canvas pixel) is not there.
+- Scripts call `magic_wand` (`x`, `y`, `tolerance`, `softness`, `contiguous`, `sample`,
+  `sample_size`, `combine`), answered with what is selected then.
+- A saved selection holding such a step is format version 9.
 
 ### Extracting objects
 
@@ -2534,11 +2553,15 @@ Milestone 3 is under way. What paints now:
   stroke*, *Erase*); Esc, or the tool changing under it (Space, a box), gives it up.
   Shift+click strokes a straight line from where the last ended (`DocState::painted_to`).
   [ and ] make the tip smaller and larger (by a quarter, a pixel at least). The tip's outline follows the pointer.
-- **The Fill tool** (G): a click fills what is like the pixel clicked (tolerance, contiguous
-  or anywhere, by the active layer's own pixels or the image as it shows) with the primary
-  color at its opacity, on the active layer, on the canvas and within the selection: an edit
-  off the interface thread, one history state, refused if the memory it takes (about 13 bytes
-  a canvas pixel, 21 looking at the image) is not there.
+- **The Fill tool** (G): a click fills what is like the pixel clicked, as the Magic Wand
+  matches (*Color match*: within the tolerance wholly, across the softness in part, so that
+  its edge is soft where colours blend; joined to it or anywhere; by the active layer as it
+  would show alone, a pasted image kept whole too, or by the image as it shows), with the
+  primary color at its opacity, each pixel as much as it matches, on the active layer, on the
+  canvas and within the selection: an edit off the interface thread, one history state,
+  refused if the memory it takes (about 21 bytes a canvas pixel) is not there.
+- A click by the Brush, the Eraser, the Fill tool or the Magic Wand while a box is open is
+  the box's, and the status bar says so (Enter applies it, Esc cancels it).
 - **Select › Fill with Primary Color** (Alt+Backspace) and **with Secondary Color**
   (Ctrl+Backspace): what is selected on the active layer (the canvas, if nothing is), as much
   of each pixel as it is selected.
@@ -2661,6 +2684,18 @@ A limit shared by Replace color, the Background and Click erasers, and the magic
 - **Protected colors,** each with its own tolerance.
 - Matches are fractional, so edges are soft, instead of a yes/no match smoothed by
   antialiasing.
+
+**Built so far** (December 2026, ahead of milestone 8; `opal_core::likeness`): colours are
+compared in OKLab with Ottosson's corrected lightness, Lr (`opal_color::linear_srgb_to_oklrab`:
+OKLab's own L, a cube root, sets near-blacks far apart, sRGB's 2/255 grey 8.5% of the way to
+white, where Lr puts it at 2%, as the eye sees it), straight, weighted by the less opaque of
+the two pixels, their opacities compared too (black is 1 from white, and 1 from transparency).
+A colour matches wholly within the tolerance, then less and less across the softness beyond it
+(a smoothstep). The colour matched is the pixel clicked's, or the mean of the pixels round it
+(premultiplied, linear). The extent is contiguous (joined by a side through pixels matching
+at least in part, a run of a row at a time) or anywhere. The Magic Wand and the Fill tool use
+it. To come: stopping at edges, curves per channel, protected colours, continuous sampling,
+an editable falloff.
 
 ### Each tool
 
@@ -3351,12 +3386,12 @@ server. Both rest on one language-neutral API.
 
 ## Native file format
 
-`.opal`, version 8 (each file written as the lowest version what it holds needs, which the
+`.opal`, version 9 (each file written as the lowest version what it holds needs, which the
 versions before read: 2 without saved selections, 3 with them, 4 with metadata, 5 with color
 samplers, 6 with a saved selection feathered along a curve of the user's own, which a step's
 falloff names as `{"custom": {"points", "interpolation", "periodic"}}`, 7 with one of the
 subject a model found, a mask step `"of": "subject"`, 8 with one of an object pointed at,
-`"of": "object"`): a zip archive holding `mimetype` (stored first, uncompressed:
+`"of": "object"`, 9 with one of the pixels like one clicked, `"of": "wand"`): a zip archive holding `mimetype` (stored first, uncompressed:
 `application/x-opal-studio`), `document.json` (the canvas rectangle, the resolution, the
 layer tree and the next free identifier; a file without a resolution, as files before it
 are, has 72 ppi, and versions before it ignore it, so it needed no new version; a layer's

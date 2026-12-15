@@ -732,7 +732,13 @@ fn tool_rows(single: bool) -> usize {
 /// a column more: the single-line one has no room, and the painting tools' settings show them).
 fn tools_width(single: bool) -> f32 {
     let swatches = if single { 0.0 } else { SWATCHES + 4.0 };
-    (ToolId::ALL.len().div_ceil(tool_rows(single)) as f32 * (TOOL_SIZE + 2.0) + swatches).max(40.0)
+    (ToolId::ALL.len().div_ceil(tool_rows(single)) as f32 * (tool_side(single) + 2.0) + swatches).max(40.0)
+}
+
+/// A tool button's side: in the single-line ribbon, as its one row is high (a narrower step
+/// across, so that its groups keep their room).
+fn tool_side(single: bool) -> f32 {
+    if single { SINGLE_H - 6.0 } else { TOOL_SIZE }
 }
 
 /// The side of the colors' swatches in the full ribbon's Tools group.
@@ -744,11 +750,12 @@ fn tools_group(ui: &mut egui::Ui, st: &mut AppState, area: Rect, single: bool) {
     let rows = tool_rows(single);
     let label_h = if single { 0.0 } else { LABEL_H };
     let top = area.top() + 3.0;
+    let (side, step) = (tool_side(single), tool_side(single) + 2.0);
     for (i, &t) in ToolId::ALL.iter().enumerate() {
         let (c, r) = (i / rows, i % rows);
         let rect = Rect::from_min_size(
-            Pos2::new(area.left() + c as f32 * (TOOL_SIZE + 2.0), top + r as f32 * (TOOL_SIZE + 2.0)),
-            Vec2::splat(TOOL_SIZE.min(area.height() - 6.0)),
+            Pos2::new(area.left() + c as f32 * step, top + r as f32 * step),
+            Vec2::splat(side.min(area.height() - 6.0)),
         );
         tool_button(ui, st, t, rect);
     }
@@ -756,7 +763,7 @@ fn tools_group(ui: &mut egui::Ui, st: &mut AppState, area: Rect, single: bool) {
     if !single {
         let column = ToolId::ALL.len().div_ceil(rows) as f32;
         let side = SWATCHES.min(area.height() - 6.0);
-        let at = Pos2::new(area.left() + column * (TOOL_SIZE + 2.0) + 2.0, top);
+        let at = Pos2::new(area.left() + column * step + 2.0, top);
         crate::color_picker::swatches(ui, st, Rect::from_min_size(at, Vec2::splat(side)));
     }
     if !single {

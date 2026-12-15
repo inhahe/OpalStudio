@@ -60,6 +60,9 @@ pub enum MaskOf {
     /// The object pointed at, as a model found it, each pixel as much as its edge leaves in
     /// it (the AI Object tool).
     Object,
+    /// The pixels alike in colour to the one clicked, each as much as it matches (the magic
+    /// wand: `likeness`).
+    Wand,
 }
 
 impl Step {

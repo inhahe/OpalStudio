@@ -68,6 +68,7 @@ mod transform;
 mod transform_ui;
 #[cfg(test)]
 mod ui_tests;
+mod wand_tool;
 mod widgets;
 mod writer;
 

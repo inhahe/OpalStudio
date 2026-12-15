@@ -110,7 +110,9 @@ pub fn canvas_ui(ui: &mut egui::Ui, st: &mut AppState, id: DocId) {
     let object_combine =
         opal_core::mask::Combine::named(&st.tool_settings(ToolId::Object).choice("object.combine")).unwrap_or_default();
     let paint_opts = crate::paint_tool::Options::of(st, st.tool());
+    let wand_combine = crate::wand_tool::Options::of(st.tool_settings(ToolId::Wand)).combine;
     let mut asked = None;
+    let mut wand_asked = None;
     let ms = st.tool_settings(ToolId::Move).clone();
     let select = crate::select_tool::Options::of(st.tool_settings(ToolId::Select));
     let outlining = crate::outline_tool::Options::of(st.tool_settings(ToolId::Outline));
@@ -388,6 +390,22 @@ pub fn canvas_ui(ui: &mut egui::Ui, st: &mut AppState, id: DocId) {
         // The tool changed (Space made it the hand, a box opened) mid-stroke: the stroke is given up.
         d.give_up_drag();
     }
+    // The magic wand: a click selects what is like the pixel clicked.
+    if tool == ToolId::Wand && !boxed {
+        let v = d.view;
+        wand_asked = crate::wand_tool::canvas(&ctx, &response, &|p| to_doc(p, &v));
+    }
+    // A click by a tool the box keeps from working says why, rather than doing nothing.
+    if boxed
+        && matches!(tool, ToolId::Brush | ToolId::Eraser | ToolId::Fill | ToolId::Wand)
+        && response.contains_pointer()
+        && ctx.input(|i| i.pointer.primary_pressed())
+    {
+        notice = Some(format!(
+            "A box is open: Enter applies it, Esc cancels it; then the {} works again.",
+            tool.info().name
+        ));
+    }
     // The AI Object tool: an object pointed at, by clicks and a box.
     let object_frame = if tool == ToolId::Object && !boxed {
         let v = d.view;
@@ -413,7 +431,8 @@ pub fn canvas_ui(ui: &mut egui::Ui, st: &mut AppState, id: DocId) {
         | ToolId::ColorSampler
         | ToolId::Brush
         | ToolId::Eraser
-        | ToolId::Fill => CursorIcon::Crosshair,
+        | ToolId::Fill
+        | ToolId::Wand => CursorIcon::Crosshair,
     };
     // The boxes set their own cursors, by the handle under the pointer.
     // The crop box belongs to the chosen tool, so it stays while Space scrolls the view.
@@ -673,6 +692,12 @@ pub fn canvas_ui(ui: &mut egui::Ui, st: &mut AppState, id: DocId) {
             }
         }
         None => {}
+    }
+    if let Some((at, held)) = wand_asked {
+        let combine = crate::select_tool::combine_held(held, wand_combine);
+        if let Err(why) = st.magic_wand(id, at, combine, None) {
+            st.notify(why);
+        }
     }
     if let Some(n) = notice {
         st.notify(n);

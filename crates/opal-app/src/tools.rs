@@ -19,6 +19,7 @@ pub enum ToolId {
     Brush,
     Eraser,
     Fill,
+    Wand,
 }
 
 /// What the user needs to know about a tool.
@@ -81,11 +82,12 @@ impl ToolId {
     }
 
     /// Every tool, in toolbar order.
-    pub const ALL: [ToolId; 13] = [
+    pub const ALL: [ToolId; 14] = [
         ToolId::Move,
         ToolId::Select,
         ToolId::Outline,
         ToolId::Object,
+        ToolId::Wand,
         ToolId::Brush,
         ToolId::Eraser,
         ToolId::Fill,
@@ -112,6 +114,7 @@ impl ToolId {
             ToolId::Brush => &BRUSH,
             ToolId::Eraser => &ERASER,
             ToolId::Fill => &FILL,
+            ToolId::Wand => &WAND,
         }
     }
 }
@@ -400,12 +403,24 @@ pub static FILL_SETTINGS: &[Def] = &[
     Def {
         key: "fill.tolerance",
         label: "Tolerance",
-        help: "How far each channel of a pixel's color (its opacity too) may be from the color \
-               clicked for it to be filled, from 0 (the same) to 255 (any).",
+        help: "How far a colour may be from the one clicked and still match wholly, as a share of the way \
+               from black to white (or from opaque to transparent). Colours are compared as the eye \
+               sees them, near-blacks too: the 2/255 grey left where something was painted out of a \
+               black background is 2% from black.",
         section: "Fill",
-        kind: Kind::Float { min: 0.0, max: 255.0, decimals: 0, suffix: "", log: false },
-        default: Init::Float(32.0),
+        kind: Kind::Float { min: 0.0, max: 100.0, decimals: 1, suffix: "%", log: false },
+        default: Init::Float(10.0),
         advanced: false,
+    },
+    Def {
+        key: "fill.softness",
+        label: "Softness",
+        help: "How far beyond the tolerance a colour still matches in part, the less the farther it is, \
+               so that edges where colours blend are soft. 0 makes them hard.",
+        section: "Fill",
+        kind: Kind::Float { min: 0.0, max: 100.0, decimals: 1, suffix: "%", log: false },
+        default: Init::Float(5.0),
+        advanced: true,
     },
     Def {
         key: "fill.contiguous",
@@ -445,12 +460,98 @@ static FILL: ToolInfo = ToolInfo {
     key: Key::G,
     description: "Click to fill what is like the pixel clicked with the primary color.",
     help: "Click on the image to fill, on the active layer, what is like the pixel clicked with the \
-           primary color: the pixels within the tolerance of its color, joined to it (or anywhere, \
-           with Contiguous off), on the canvas and within the selection, if anything is selected. \
-           What is like it is decided by the active layer's own pixels, or by the image as it \
-           shows (Look at). One history state. Alt+click picks a color; Select › Fill with Primary \
+           primary color: the pixels within the tolerance of its color wholly, those a little \
+           further in part (Softness), joined to it (or anywhere, with Contiguous off), on the \
+           canvas and within the selection, if anything is selected. What is like it is decided \
+           by the active layer as it shows alone, or by the image as it shows (Look at), as the \
+           Magic Wand decides. One history state. Alt+click picks a color; Select › Fill with Primary \
            Color (Alt+Backspace) fills what is selected instead.",
     settings: FILL_SETTINGS,
+    variants: None,
+};
+
+pub static WAND_SETTINGS: &[Def] = &[
+    Def {
+        key: "wand.tolerance",
+        label: "Tolerance",
+        help: "How far a colour may be from the one clicked and still match wholly, as a share of the way \
+               from black to white (or from opaque to transparent). Colours are compared as the eye \
+               sees them, near-blacks too: the 2/255 grey left where something was painted out of a \
+               black background is 2% from black.",
+        section: "Magic Wand",
+        kind: Kind::Float { min: 0.0, max: 100.0, decimals: 1, suffix: "%", log: false },
+        default: Init::Float(10.0),
+        advanced: false,
+    },
+    Def {
+        key: "wand.contiguous",
+        label: "Contiguous",
+        help: "Select only what is joined to the pixel clicked; off, every pixel like it, anywhere.",
+        section: "Magic Wand",
+        kind: Kind::Bool,
+        default: Init::Bool(true),
+        advanced: false,
+    },
+    Def {
+        key: "wand.sample",
+        label: "Look at",
+        help: "What decides which pixels are like the one clicked: the active layer as it would \
+               show alone (a pasted image kept whole too), or the image as it shows, all its layers \
+               together.",
+        section: "Magic Wand",
+        kind: Kind::Choice(&[("layer", "The active layer"), ("image", "The image")]),
+        default: Init::Choice("layer"),
+        advanced: false,
+    },
+    Def {
+        key: "wand.combine",
+        label: "Combine",
+        help: "How what is selected combines with what was selected before: replacing it, added to \
+               it, taken away from it, or keeping only what is in both. Keys held as you click \
+               choose for that click: Shift adds, Alt takes away, both keep only what is in both.",
+        section: "Magic Wand",
+        kind: Kind::Choice(&[("replace", "Replace"), ("add", "Add"), ("subtract", "Subtract"), ("intersect", "Intersect")]),
+        default: Init::Choice("replace"),
+        advanced: false,
+    },
+    Def {
+        key: "wand.softness",
+        label: "Softness",
+        help: "How far beyond the tolerance a colour still matches in part, the less the farther it is, \
+               so that edges where colours blend are soft. 0 makes them hard.",
+        section: "Magic Wand",
+        kind: Kind::Float { min: 0.0, max: 100.0, decimals: 1, suffix: "%", log: false },
+        default: Init::Float(5.0),
+        advanced: true,
+    },
+    Def {
+        key: "wand.sample_size",
+        label: "Sample",
+        help: "The colour matched: the pixel clicked's, or the mean of the pixels round it (in a \
+               noisy photograph, the colour of the area rather than of one grain).",
+        section: "Magic Wand",
+        kind: Kind::Choice(&[("1", "Point"), ("3", "3 × 3 average"), ("5", "5 × 5 average"), ("11", "11 × 11 average")]),
+        default: Init::Choice("1"),
+        advanced: true,
+    },
+];
+
+static WAND: ToolInfo = ToolInfo {
+    id: "wand",
+    name: "Magic Wand",
+    icon: icons::WAND,
+    key: Key::U,
+    description: "Click to select what is like the pixel clicked (Shift adds, Alt takes away).",
+    help: "Click on the image to select the pixels alike in colour to the one clicked: those within \
+           the Tolerance of it wholly, and those across the Softness beyond it in part, so that \
+           edges where colours blend stay soft; joined to it, or anywhere with Contiguous off. \
+           What is alike is judged by the active layer as it would show alone (a pasted image kept \
+           whole too), or by the image as it shows (Look at). Colours are compared as the eye sees \
+           them, near-blacks too. Shift+click adds to what is selected, Alt+click takes away, and \
+           both keep only what is in both (or choose with Combine). One history state; the \
+           selection keeps it as a step of its recipe. Delete then clears what is selected to \
+           transparency.",
+    settings: WAND_SETTINGS,
     variants: None,
 };
 

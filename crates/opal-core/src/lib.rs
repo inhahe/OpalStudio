@@ -38,6 +38,7 @@ pub mod document;
 pub mod expr;
 pub mod geom;
 pub mod history;
+pub mod likeness;
 pub mod mask;
 pub mod matting;
 pub mod modify;

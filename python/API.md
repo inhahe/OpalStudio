@@ -1136,17 +1136,34 @@ Paints a stroke through points on the active layer with the primary color, as th
 
 ### `bucket_fill`
 
-Fills what is like the pixel at x, y with the primary color, on the active layer, as the Fill tool does: the pixels within the tolerance of its color, joined to it or anywhere, on the canvas and within the selection. One history state.
+Fills what is like the pixel at x, y with the primary color, on the active layer, as the Fill tool does: the pixels within the tolerance of its color wholly, those across the softness beyond it in part, joined to it or anywhere, on the canvas and within the selection. One history state.
 
 | Parameter | Kind | |
 |---|---|---|
 | `document` | document | The image, by id. Default: the active image. |
 | `x` (required) | number | The pixel's column, from the canvas's left edge. From -1.7976931348623157e+308 to 1.7976931348623157e+308. |
 | `y` (required) | number | The pixel's row, from the canvas's top edge. From -1.7976931348623157e+308 to 1.7976931348623157e+308. |
-| `tolerance` | number | How far each channel (opacity too) may be from the pixel's, from 0 to 255. From 0.0 to 255.0. Default: the Fill tool's. |
+| `tolerance` | number | How far a color may be from the pixel's and match wholly, in percent of the way from black to white (or opaque to transparent), compared as the eye sees colors. From 0.0 to 100.0. Default: the Fill tool's. |
+| `softness` | number | How far beyond the tolerance a color still matches in part, less the farther it is, in percent; 0 makes the edge hard. From 0.0 to 100.0. Default: the Fill tool's. |
 | `contiguous` | bool | Only what is joined to the pixel; false, every pixel like it. Default: the Fill tool's. |
 | `sample` | `layer`, `image` | What decides which pixels are like it: the active layer's own pixels, or the image as it shows. Default: the Fill tool's. |
 | `opacity` | number | How much the fill covers, in percent. From 1.0 to 100.0. Default: the Fill tool's. |
+
+### `magic_wand`
+
+Selects the pixels like the one at x, y, as the Magic Wand does: those within the tolerance of its color wholly, those across the softness beyond it in part, joined to it or anywhere, judged by the active layer as it would show alone or by the image as it shows. Answers with what is selected then, as the selection query does.
+
+| Parameter | Kind | |
+|---|---|---|
+| `document` | document | The image, by id. Default: the active image. |
+| `x` (required) | number | The pixel's column, from the canvas's left edge. From -1.7976931348623157e+308 to 1.7976931348623157e+308. |
+| `y` (required) | number | The pixel's row, from the canvas's top edge. From -1.7976931348623157e+308 to 1.7976931348623157e+308. |
+| `tolerance` | number | How far a color may be from the pixel's and match wholly, in percent of the way from black to white (or opaque to transparent), compared as the eye sees colors. From 0.0 to 100.0. Default: the Magic Wand's. |
+| `softness` | number | How far beyond the tolerance a color still matches in part, less the farther it is, in percent; 0 makes the edge hard. From 0.0 to 100.0. Default: the Magic Wand's. |
+| `contiguous` | bool | Only what is joined to the pixel; false, every pixel like it. Default: the Magic Wand's. |
+| `sample` | `layer`, `image` | What decides which pixels are like it: the active layer as it would show alone, or the image as it shows. Default: the Magic Wand's. |
+| `sample_size` | `1`, `3`, `5`, `11` | The color matched: the pixel's (1), or the mean of the 3 × 3, 5 × 5 or 11 × 11 pixels round it. Default: the Magic Wand's. |
+| `combine` | `replace`, `add`, `subtract`, `intersect` | How it combines with what is selected: in its place, added to it, taken away from it, or keeping only what is in both. Default: "replace". |
 
 ### `select_object`
 
@@ -1196,7 +1213,7 @@ An image file's metadata, as the metadata query tells it, read without opening i
 
 ### `selection`
 
-What is selected in an image: the rectangle round it, as [x, y, width, height] from the canvas's corner (null if nothing is; "unbounded" where it reaches past every edge, inverted or feathered along a curve whose outer end is above 0), and the steps that made it, in order: shapes (rectangles and ellipses, by their middle, size and angle, and how each combines), inversions, grow steps (by, corners), feather steps (width, side, falloff), smooth steps (radius) and border steps (width, side), as grow_selection, feather_selection, smooth_selection and border_selection take them, and masks (a "mask" step is, as its of says, a layer's pixels, from select_layer_pixels; the subject a model found, from select_subject; an object pointed at, from select_object; what the steps before it came to, carried pixel by pixel by Rotate, Flip or Resize Image, which could not carry them exactly; or a saved selection, combined by load_selection; it gives no numbers, only how it combines), and outlines (their start and segments, lines and curves, from select_outline or the outline tool). select_all, deselect, reselect, invert_selection, select_layer_pixels, select_subject and select_object answer with it too.
+What is selected in an image: the rectangle round it, as [x, y, width, height] from the canvas's corner (null if nothing is; "unbounded" where it reaches past every edge, inverted or feathered along a curve whose outer end is above 0), and the steps that made it, in order: shapes (rectangles and ellipses, by their middle, size and angle, and how each combines), inversions, grow steps (by, corners), feather steps (width, side, falloff), smooth steps (radius) and border steps (width, side), as grow_selection, feather_selection, smooth_selection and border_selection take them, and masks (a "mask" step is, as its of says, a layer's pixels, from select_layer_pixels; the subject a model found, from select_subject; an object pointed at, from select_object; the pixels like one, from magic_wand; what the steps before it came to, carried pixel by pixel by Rotate, Flip or Resize Image, which could not carry them exactly; or a saved selection, combined by load_selection; it gives no numbers, only how it combines), and outlines (their start and segments, lines and curves, from select_outline or the outline tool). select_all, deselect, reselect, invert_selection, select_layer_pixels, select_subject, select_object and magic_wand answer with it too.
 
 | Parameter | Kind | |
 |---|---|---|

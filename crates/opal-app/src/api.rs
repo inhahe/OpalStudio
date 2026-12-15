@@ -842,11 +842,12 @@ const QUERIES: &[(&str, &str, &[Param])] = &[
          falloff), smooth steps (radius) and border steps (width, side), as grow_selection, \
          feather_selection, smooth_selection and border_selection take them, and masks (a \"mask\" step is, as \
          its of says, a layer's pixels, from select_layer_pixels; the subject a model found, from \
-         select_subject; an object pointed at, from select_object; what the steps before it came to, carried pixel by pixel by Rotate, Flip or Resize \
+         select_subject; an object pointed at, from select_object; the pixels like one, from magic_wand; what the \
+         steps before it came to, carried pixel by pixel by Rotate, Flip or Resize \
          Image, which could not carry them exactly; or a saved selection, combined by load_selection; it gives \
          no numbers, only how it combines), and outlines (their start and segments, lines and curves, from \
          select_outline or the outline tool). select_all, deselect, reselect, invert_selection, \
-         select_layer_pixels, select_subject and select_object answer with it too.",
+         select_layer_pixels, select_subject, select_object and magic_wand answer with it too.",
         &[DOCUMENT],
     ),
     (
@@ -1582,8 +1583,8 @@ const CHANGES: &[(&str, &str, &[Param])] = &[
     (
         "bucket_fill",
         "Fills what is like the pixel at x, y with the primary color, on the active layer, as the Fill tool \
-         does: the pixels within the tolerance of its color, joined to it or anywhere, on the canvas and \
-         within the selection. One history state.",
+         does: the pixels within the tolerance of its color wholly, those across the softness beyond it in \
+         part, joined to it or anywhere, on the canvas and within the selection. One history state.",
         &[
             DOCUMENT,
             Param {
@@ -1600,8 +1601,16 @@ const CHANGES: &[(&str, &str, &[Param])] = &[
             },
             Param {
                 name: "tolerance",
-                kind: Kind::Number { min: 0.0, max: 255.0 },
-                help: "How far each channel (opacity too) may be from the pixel's, from 0 to 255.",
+                kind: Kind::Number { min: 0.0, max: 100.0 },
+                help: "How far a color may be from the pixel's and match wholly, in percent of the way from black to \
+                       white (or opaque to transparent), compared as the eye sees colors.",
+                otherwise: Otherwise::Now("the Fill tool's"),
+            },
+            Param {
+                name: "softness",
+                kind: Kind::Number { min: 0.0, max: 100.0 },
+                help: "How far beyond the tolerance a color still matches in part, less the farther it is, in \
+                       percent; 0 makes the edge hard.",
                 otherwise: Otherwise::Now("the Fill tool's"),
             },
             Param {
@@ -1623,6 +1632,62 @@ const CHANGES: &[(&str, &str, &[Param])] = &[
                 help: "How much the fill covers, in percent.",
                 otherwise: Otherwise::Now("the Fill tool's"),
             },
+        ],
+    ),
+    (
+        "magic_wand",
+        "Selects the pixels like the one at x, y, as the Magic Wand does: those within the tolerance of its \
+         color wholly, those across the softness beyond it in part, joined to it or anywhere, judged by the \
+         active layer as it would show alone or by the image as it shows. Answers with what is selected \
+         then, as the selection query does.",
+        &[
+            DOCUMENT,
+            Param {
+                name: "x",
+                kind: Kind::Number { min: f64::MIN, max: f64::MAX },
+                help: "The pixel's column, from the canvas's left edge.",
+                otherwise: Otherwise::Required,
+            },
+            Param {
+                name: "y",
+                kind: Kind::Number { min: f64::MIN, max: f64::MAX },
+                help: "The pixel's row, from the canvas's top edge.",
+                otherwise: Otherwise::Required,
+            },
+            Param {
+                name: "tolerance",
+                kind: Kind::Number { min: 0.0, max: 100.0 },
+                help: "How far a color may be from the pixel's and match wholly, in percent of the way from black to \
+                       white (or opaque to transparent), compared as the eye sees colors.",
+                otherwise: Otherwise::Now("the Magic Wand's"),
+            },
+            Param {
+                name: "softness",
+                kind: Kind::Number { min: 0.0, max: 100.0 },
+                help: "How far beyond the tolerance a color still matches in part, less the farther it is, in \
+                       percent; 0 makes the edge hard.",
+                otherwise: Otherwise::Now("the Magic Wand's"),
+            },
+            Param {
+                name: "contiguous",
+                kind: Kind::Bool,
+                help: "Only what is joined to the pixel; false, every pixel like it.",
+                otherwise: Otherwise::Now("the Magic Wand's"),
+            },
+            Param {
+                name: "sample",
+                kind: Kind::Choice(&["layer", "image"]),
+                help: "What decides which pixels are like it: the active layer as it would show alone, or the image \
+                       as it shows.",
+                otherwise: Otherwise::Now("the Magic Wand's"),
+            },
+            Param {
+                name: "sample_size",
+                kind: Kind::Choice(&["1", "3", "5", "11"]),
+                help: "The color matched: the pixel's (1), or the mean of the 3 × 3, 5 × 5 or 11 × 11 pixels round it.",
+                otherwise: Otherwise::Now("the Magic Wand's"),
+            },
+            COMBINE,
         ],
     ),
     (
@@ -1672,6 +1737,16 @@ const CHANGES: &[(&str, &str, &[Param])] = &[
         &[MODEL],
     ),
 ];
+
+/// The tolerance and softness a call gives (`tolerance`, `softness`, in percent), each else
+/// `otherwise`'s.
+fn given_likeness(args: &Args, otherwise: opal_core::likeness::Likeness) -> opal_core::likeness::Likeness {
+    let share = |name: &str, v: f32| args.opt_number(name).map_or(v, |p| (p / 100.0).clamp(0.0, 1.0) as f32);
+    opal_core::likeness::Likeness {
+        tolerance: share("tolerance", otherwise.tolerance),
+        softness: share("softness", otherwise.softness),
+    }
+}
 
 /// The AI model a call names.
 const MODEL: Param = Param {
@@ -2658,6 +2733,7 @@ impl AppState {
             None if method.name == "set_colors" => Reply::Now(self.set_colors_by_args(&args)),
             None if method.name == "paint" => Reply::Now(self.paint_by_args(&args)),
             None if method.name == "bucket_fill" => self.bucket_fill_by_args(&args),
+            None if method.name == "magic_wand" => self.magic_wand_by_args(&args),
             None if method.name == "delete_model" => Reply::Now(self.delete_model_by_args(&args)),
             None => Reply::Now(self.answer(&method.name, &args)),
         };
@@ -3548,9 +3624,7 @@ impl AppState {
         };
         self.show_doc(id);
         let mut o = crate::paint_tool::FillOptions::of(self.tool_settings(crate::tools::ToolId::Fill));
-        if let Some(t) = args.opt_number("tolerance") {
-            o.tolerance = t.round() as u8;
-        }
+        o.like = given_likeness(args, o.like);
         o.contiguous = args.flag("contiguous").unwrap_or(o.contiguous);
         if let Some(sample) = args.text("sample") {
             o.sample_image = sample == "image";
@@ -3564,6 +3638,31 @@ impl AppState {
             return Reply::Now(Err(format!("bucket_fill: {why}")));
         }
         self.reply_when_done(|_, _| json!({}))
+    }
+
+    /// `magic_wand`: answered once what is like the pixel is selected, or refused.
+    fn magic_wand_by_args(&mut self, args: &Args) -> Reply {
+        let id = match self.which(args) {
+            Ok(id) => id,
+            Err(why) => return Reply::Now(Err(why)),
+        };
+        self.show_doc(id);
+        let mut o = crate::wand_tool::Options::of(self.tool_settings(crate::tools::ToolId::Wand));
+        o.like = given_likeness(args, o.like);
+        o.contiguous = args.flag("contiguous").unwrap_or(o.contiguous);
+        if let Some(sample) = args.text("sample") {
+            o.sample_image = sample == "image";
+        }
+        if let Some(size) = args.text("sample_size") {
+            o.sample = crate::wand_tool::sample_size(size);
+        }
+        let combine = args.text("combine").and_then(opal_core::mask::Combine::named).unwrap_or_default();
+        let c = self.doc(id).expect("found").doc().canvas;
+        let at = [args.number("x") + c.x as f64, args.number("y") + c.y as f64];
+        if let Err(why) = self.magic_wand(id, at, combine, Some(o)) {
+            return Reply::Now(Err(format!("magic_wand: {why}")));
+        }
+        self.reply_when_done(|st, id| selection_json(st.doc(id).expect("its edit was applied")))
     }
 
     /// `select_object`: answered once the object is found, or refused.

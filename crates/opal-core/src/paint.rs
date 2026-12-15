@@ -302,93 +302,10 @@ pub fn lay(
     out
 }
 
-/// Which pixels a fill from `seed` reaches in a picture `width` × `height` (sRGB, 8 bits a
-/// channel, not premultiplied, row after row): those whose every channel, opacity too, is
-/// within `tolerance` of the seed's, joined to it side by side (`contiguous`) or anywhere.
-/// Row after row, `true` for each reached.
-pub fn flood(
-    pixels: &[[u8; 4]],
-    width: usize,
-    height: usize,
-    seed: (usize, usize),
-    tolerance: u8,
-    contiguous: bool,
-) -> Vec<bool> {
-    assert_eq!(pixels.len(), width * height, "not a picture that size");
-    let at = |x: usize, y: usize| pixels[y * width + x];
-    let s = at(seed.0, seed.1);
-    let like = |p: [u8; 4]| p.iter().zip(s).all(|(&a, b)| a.abs_diff(b) <= tolerance);
-    if !contiguous {
-        return pixels.iter().map(|&p| like(p)).collect();
-    }
-    let mut reached = vec![false; width * height];
-    let mut stack = vec![seed];
-    // A run of a row at a time, the rows above and below it looked along.
-    while let Some((x, y)) = stack.pop() {
-        if reached[y * width + x] || !like(at(x, y)) {
-            continue;
-        }
-        let (mut l, mut r) = (x, x);
-        while l > 0 && !reached[y * width + l - 1] && like(at(l - 1, y)) {
-            l -= 1;
-        }
-        while r + 1 < width && !reached[y * width + r + 1] && like(at(r + 1, y)) {
-            r += 1;
-        }
-        for i in l..=r {
-            reached[y * width + i] = true;
-        }
-        for ny in [y.wrapping_sub(1), y + 1] {
-            if ny >= height {
-                continue;
-            }
-            let mut i = l;
-            while i <= r {
-                if !reached[ny * width + i] && like(at(i, ny)) {
-                    stack.push((i, ny));
-                    // (One a run: its neighbours are found from it.)
-                    while i <= r && like(at(i, ny)) {
-                        i += 1;
-                    }
-                } else {
-                    i += 1;
-                }
-            }
-        }
-    }
-    reached
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::tile::pixel_to_f32;
-
-    #[test]
-    fn a_fill_reaches_what_is_like_its_seed_joined_to_it_or_anywhere() {
-        // A grey ring of white round a black middle, and white beyond it in a corner.
-        let (w, h) = (9, 9);
-        let px: Vec<[u8; 4]> = (0..w * h)
-            .map(|i| {
-                let (x, y) = (i % w, i / w);
-                let ring = x == 2 || x == 6 || y == 2 || y == 6;
-                let inside = (2..=6).contains(&x) && (2..=6).contains(&y);
-                match (inside && ring, inside) {
-                    (true, _) => [128, 128, 128, 255],
-                    (_, true) => [0, 0, 0, 255],
-                    _ => [250, 250, 250, 255],
-                }
-            })
-            .collect();
-        let joined = flood(&px, w, h, (0, 0), 10, true);
-        assert!(joined[0] && joined[8 * w + 8] && !joined[4 * w + 4] && !joined[2 * w + 2]);
-        assert_eq!(joined.iter().filter(|&&r| r).count(), w * h - 25);
-        let inside = flood(&px, w, h, (4, 4), 0, true);
-        assert_eq!(inside.iter().filter(|&&r| r).count(), 9);
-        // Anywhere: the grey too, within a tolerance that takes it in.
-        let anywhere = flood(&px, w, h, (4, 4), 128, false);
-        assert_eq!(anywhere.iter().filter(|&&r| r).count(), 25);
-    }
 
     #[test]
     fn a_fill_lays_paint_over_what_it_covers_within_the_selection() {

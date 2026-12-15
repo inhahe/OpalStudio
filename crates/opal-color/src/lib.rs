@@ -472,6 +472,23 @@ fn rect_to_polar([l, a, b]: [f64; 3]) -> [f64; 3] {
     [l, c, h]
 }
 
+/// Linear sRGB to OKLab with Björn Ottosson's corrected lightness, Lr (the "toe" OKHSL is built
+/// on): near black, lightness spread as the eye sees it, where OKLab's own L, a cube root, sets
+/// near-blacks far apart (sRGB's 2/255 grey is 8.5% of the way to white in L, 2% in Lr). Black
+/// is 0 and white 1 in Lr, as in L; a and b are OKLab's.
+pub fn linear_srgb_to_oklrab(rgb: [f64; 3]) -> [f64; 3] {
+    let [l, a, b] = linear_srgb_to_oklab(rgb);
+    [oklab_toe(l), a, b]
+}
+
+/// OKLab's lightness `l` as Lr (see [`linear_srgb_to_oklrab`]).
+fn oklab_toe(l: f64) -> f64 {
+    const K1: f64 = 0.206;
+    const K2: f64 = 0.03;
+    const K3: f64 = (1.0 + K1) / (1.0 + K2);
+    0.5 * (K3 * l - K1 + ((K3 * l - K1).powi(2) + 4.0 * K2 * K3 * l).sqrt())
+}
+
 fn linear_srgb_to_oklab(rgb: [f64; 3]) -> [f64; 3] {
     let lms = mul_vec(&OKLAB_M1, rgb).map(f64::cbrt);
     mul_vec(&OKLAB_M2, lms)
@@ -730,6 +747,21 @@ mod tests {
         assert!(close(ColorModel::Lab.denormalize(n), lab, 1e-12));
         let hsl = ColorModel::Hsl.normalize([180.0, 50.0, 25.0]);
         assert!(close(hsl, [0.5, 0.5, 0.25], 1e-12));
+    }
+
+    #[test]
+    fn corrected_lightness_spreads_the_darks_and_keeps_black_and_white() {
+        let grey = |v: f64| [srgb_decode(v / 255.0); 3];
+        assert!(linear_srgb_to_oklrab(grey(0.0))[0].abs() < 1e-9);
+        assert!((linear_srgb_to_oklrab(grey(255.0))[0] - 1.0).abs() < 1e-4);
+        // A near-black: far from black in L, near it in Lr.
+        let (l, lr) = (linear_srgb_to_oklab(grey(2.0))[0], linear_srgb_to_oklrab(grey(2.0))[0]);
+        assert!(l > 0.08 && lr < 0.03, "{l} {lr}");
+        // Mid grey stays near the middle, and Lr rises with L.
+        let mid = linear_srgb_to_oklrab(grey(119.0))[0];
+        assert!((0.45..0.55).contains(&mid), "{mid}");
+        let lrs: Vec<f64> = (0..=255).step_by(5).map(|v| linear_srgb_to_oklrab(grey(f64::from(v)))[0]).collect();
+        assert!(lrs.windows(2).all(|w| w[1] > w[0]));
     }
 
     #[test]
