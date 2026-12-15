@@ -190,6 +190,27 @@ Under way, taken up before the rest of A (asked for in December 2026). Done: the
 (Paint and Pencil), the Eraser (to transparency), the Fill tool and Select › Fill with the primary
 or secondary color, the eyedropper (Alt+click), primary and secondary colors (D, X), and the
 color picker's first version.
+- **Next: painting on any layer, never "rasterize first"** (Principle 1; asked for in December
+  2026). The tools refuse, for now, a layer that holds an image kept whole (pasted, placed or
+  transformed) or several objects, with a note in the status bar alone; and a click while a
+  box is open is ignored with no word at all (against Principle 2). Instead:
+  - The Brush and the Fill tool paint into a pixel object stacked on top of the layer's
+    objects, inside the layer: made by the first stroke where the top object is not one,
+    used from then on. The image beneath is never touched and stays whole, so transforming
+    the layer again still loses nothing (the paint goes with it, as an image object too).
+  - The Fill tool's *Look at: The active layer* looks at the whole layer as it shows (its
+    objects composited), so that filling a transparent part of a pasted picture fills what
+    the eye sees.
+  - The Eraser erases the paint's pixels, and hides the image's beneath through a mask of
+    the image object's own (painted as the eraser goes, its pixels kept: a piece of the
+    masks of milestone 5 brought forward; the `.opal` format grows to keep it). Painting
+    over a hidden part afterwards shows the new paint, the mask being the image's alone.
+  - Settles `design.md`'s open question (*Pixel objects and image objects*: how painting
+    treats an image object) for the stacked pixel object; painting into the image's own
+    pixels through its transform was weighed and set aside (paint on an image enlarged
+    would be blocky, on one turned resampled).
+  - What still refuses says so where it cannot be missed: a click by a painting tool while
+    a box is open (apply or cancel it first), a locked layer, a hidden one, a group.
 - The brush engine that every painting and retouching tool is a preset of: what it paints
   with, how it combines, where it may act, dynamics.
 - Brush settings, basic and advanced: tip falloff curve, roundness, angle, image tips;
