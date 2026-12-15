@@ -73,11 +73,21 @@ impl Snapping {
         Snapping { on: prefs.bool("transform.snapping"), distance: f64::from(points * ppp / zoom) }
     }
 
-    /// The snapping distance with `flipped` held (the key that turns snapping off or on for
-    /// a drag), or a negative one for no snapping.
-    pub fn distance(self, flipped: bool) -> f64 {
+    /// The snapping distance a drag goes by with `flipped` held (the key that turns snapping
+    /// off or on for a drag), or a negative one for no snapping.
+    pub fn tol(self, flipped: bool) -> f64 {
         if self.on != flipped { self.distance } else { -1.0 }
     }
+}
+
+/// Whether a snap that makes a box's sides `snapped` long (document pixels), where the pointer
+/// alone makes them `raw` and they were `start` as the drag began, squashes it: makes a side
+/// shorter than the pointer has it, and shorter than the snapping distance `tol` (or, for a
+/// side that began shorter than that, than it began). So a box is never snapped flat onto a
+/// line through the corner held still, while one the pointer has made thin, or that was thin
+/// already, still snaps. (`start` infinite: judged by `tol` alone.)
+pub fn squashes(snapped: [f64; 2], raw: [f64; 2], start: [f64; 2], tol: f64) -> bool {
+    (0..2).any(|i| snapped[i] < raw[i] && snapped[i] < tol.min(start[i]))
 }
 
 /// How far apart (document pixels) a point and a line may be and still count as one on the
@@ -216,18 +226,19 @@ pub fn along_line(
     refused: impl Fn(f64) -> bool,
 ) -> (f64, Guides) {
     let origin = sticky.going(Way::Along(along), [raw, 0.0], [origin, 0.0])[0];
+    let length = along[0].hypot(along[1]);
+    // The axes the motion crosses lines of: not one it runs beside, which it never reaches
+    // (a box turned a quarter goes along its axis but for rounding: no stop from that).
+    let crosses = |axis: usize| along[axis].abs() > 1e-9 * length;
     let mut stops = Vec::new();
-    for axis in 0..2 {
-        // A line the motion runs beside is never reached.
-        if along[axis] != 0.0 {
-            stops.extend(targets.lines(axis).iter().map(|&t| (t - from[axis]) / along[axis]).filter(|&s| !refused(s)));
-        }
+    for axis in (0..2).filter(|&a| crosses(a)) {
+        stops.extend(targets.lines(axis).iter().map(|&t| (t - from[axis]) / along[axis]).filter(|&s| !refused(s)));
     }
     let stick = &mut sticky.sticks[0];
-    let s = stick.follow(raw, origin, &stops, along[0].hypot(along[1]), tol);
+    let s = stick.follow(raw, origin, &stops, length, tol);
     let mut guides = Guides::default();
     if stick.held.is_some() {
-        for axis in (0..2).filter(|&a| along[a] != 0.0) {
+        for axis in (0..2).filter(|&a| crosses(a)) {
             let v = from[axis] + s * along[axis];
             for &t in targets.lines(axis).iter().filter(|&&t| (t - v).abs() <= ON) {
                 guides.add(axis, t);
@@ -400,8 +411,34 @@ mod tests {
     fn the_key_held_turns_snapping_the_other_way_from_the_preference() {
         let on = Snapping { on: true, distance: 5.0 };
         let off = Snapping { on: false, ..on };
-        let tol = [on.distance(false), on.distance(true), off.distance(false), off.distance(true)];
+        let tol = [on.tol(false), on.tol(true), off.tol(false), off.tol(true)];
         assert_eq!(tol, [5.0, -1.0, -1.0, 5.0]);
+    }
+
+    #[test]
+    fn a_snap_squashes_a_box_only_by_making_a_side_shorter_than_the_pointer_does() {
+        let wide = [100.0, 50.0];
+        // Onto a line beside the held corner: 2 long where the pointer has 6.
+        assert!(squashes([2.0, 50.0], [6.0, 50.0], wide, 5.0));
+        // Longer than the pointer has it, or no shorter than the snapping distance: not.
+        assert!(!squashes([2.0, 50.0], [1.5, 50.0], wide, 5.0));
+        assert!(!squashes([5.0, 50.0], [9.0, 50.0], wide, 5.0));
+        // The pointer has made it 3 tall: a snap across leaves that as it is.
+        assert!(!squashes([150.0, 3.0], [152.0, 3.0], wide, 5.0));
+        // Begun 2 tall, it snaps while it stays as tall, though that is under the distance.
+        assert!(!squashes([150.0, 3.0], [152.0, 3.04], [100.0, 2.0], 5.0));
+        assert!(squashes([1.0, 0.5], [4.0, 2.0], [100.0, 2.0], 5.0));
+    }
+
+    #[test]
+    fn a_motion_along_a_line_but_for_rounding_never_reaches_it() {
+        // Down x = 200 (a box turned a quarter: across, a rounding's worth): the line x = 200
+        // is no stop, wherever the point goes along it.
+        let targets = SnapTargets { xs: vec![200.0], ys: vec![] };
+        let mut sticky = Sticky::default();
+        let along = [6.123e-17, 1.0];
+        let (s, g) = along_line(&mut sticky, [200.0, 0.0], along, -5.0, 10.0, &targets, 5.0, |_| false);
+        assert_eq!((s, g), (-5.0, Guides::default()));
     }
 
     #[test]

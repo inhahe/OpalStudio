@@ -95,22 +95,29 @@ impl SelectDrag {
 
     /// Follows the pointer to `p` (document pixels): the corner dragged goes there, a square's
     /// corner if it draws one, sticking to `targets`' lines within `tol` (the snapping
-    /// distance, negative for none), but not where the shape would be thinner than that; then
-    /// to the nearest pixel corner.
+    /// distance, negative for none), but not where that squashes the shape
+    /// (`snap::squashes`); then to the nearest pixel corner.
     fn follow(&mut self, p: [f64; 2], targets: &SnapTargets, tol: f64) {
         let a = self.from;
         // Each side of the shape is `k` times as long as the corner is far from where the drag
         // began: twice, drawn from its middle.
         let k = if self.centered { 2.0 } else { 1.0 };
+        let squashes = |snapped: [f64; 2], raw: [f64; 2]| snap::squashes(snapped, raw, [f64::INFINITY; 2], tol);
         let (corner, guides) = if self.square {
             let d = [p[0] - a[0], p[1] - a[1]];
             let way = d.map(|v| if v < 0.0 { -1.0 } else { 1.0 });
             let side = d[0].abs().max(d[1].abs());
-            let refused = |m: f64| k * m.abs() < tol;
+            let refused = |m: f64| squashes([k * m.abs(); 2], [k * side; 2]);
             let (m, guides) = snap::along_line(&mut self.sticky, a, way, side, 0.0, targets, tol, refused);
             ([a[0] + m * way[0], a[1] + m * way[1]], guides)
         } else {
-            snap::free_point(&mut self.sticky, p, a, targets, tol, |axis, t| k * (t - a[axis]).abs() < tol)
+            let raw = [0, 1].map(|i| k * (p[i] - a[i]).abs());
+            let refused = |axis: usize, t: f64| {
+                let mut snapped = raw;
+                snapped[axis] = k * (t - a[axis]).abs();
+                squashes(snapped, raw)
+            };
+            snap::free_point(&mut self.sticky, p, a, targets, tol, refused)
         };
         self.to = on_corner(corner);
         self.guides = guides;
@@ -273,7 +280,6 @@ fn on_corner(p: [f64; 2]) -> [f64; 2] {
 /// `to_doc` turns a screen point into document pixels, and `to_screen` back; `snapping`, as
 /// the preferences have it on this view (Ctrl turns it the other way while a shape is drawn,
 /// Alt while its box is dragged).
-#[allow(clippy::too_many_arguments)]
 pub fn canvas(
     ctx: &egui::Context,
     d: &mut DocState,
@@ -314,8 +320,8 @@ pub fn canvas(
             // Shift keeps its proportions; upright, its sides stay on the pixels' edges. Alt
             // turns snapping off or on, as on the transform box.
             let keep = modifiers.shift.then(|| s.drag.start.size[0] / s.drag.start.size[1]);
-            let targets = snap_targets(d.doc(), &[], s.before_bounds);
-            let tol = snapping.distance(modifiers.alt);
+            let tol = snapping.tol(modifiers.alt);
+            let targets = if tol < 0.0 { SnapTargets::default() } else { snap_targets(d.doc(), &[], s.before_bounds) };
             let (b, guides) = s.drag.snapped(to_doc(p), keep, &mut s.sticky, &targets, tol);
             s.guides = guides;
             let shape = b.on_pixels(&s.drag.start, s.drag.part).shape(&s.shape);
@@ -336,8 +342,10 @@ pub fn canvas(
         d.drag = Some(Drag::Select(SelectDrag::begun(point(origin), combine, modifiers)));
     }
     // What a shape being drawn snaps to: every layer that shows (the active one too, so that
-    // a selection can be drawn to its edges), and the box round what is selected.
-    let targets = if matches!(d.drag, Some(Drag::Select(_))) && !options.line() {
+    // a selection can be drawn to its edges), and the box round what is selected. Ctrl turns
+    // snapping off or on (Alt draws from the middle).
+    let tol = snapping.tol(modifiers.command);
+    let targets = if matches!(d.drag, Some(Drag::Select(_))) && !options.line() && tol >= 0.0 {
         snap_targets(d.doc(), &[], selection_bounds(d.doc()))
     } else {
         SnapTargets::default()
@@ -351,8 +359,7 @@ pub fn canvas(
             if options.line() {
                 drag.to = point(p);
             } else {
-                // Ctrl turns snapping off or on (Alt draws from the middle).
-                drag.follow(to_doc(p), &targets, snapping.distance(modifiers.command));
+                drag.follow(to_doc(p), &targets, tol);
             }
         }
     }

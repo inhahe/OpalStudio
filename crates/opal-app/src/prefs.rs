@@ -501,7 +501,8 @@ pub static PREFS: &[Def] = &[
         key: "transform.snap_distance",
         label: "Snapping distance",
         help: "How far past a line, on screen, you must drag before an edge stopped on it lets go. A \
-               snap that would leave a box or a selection thinner than this is not made.",
+               snap that would leave a box or a selection thinner than this, and thinner than you \
+               have dragged it, is not made.",
         section: "Transform",
         kind: Kind::Float { min: 1.0, max: 40.0, decimals: 0, suffix: " px", log: false },
         default: Init::Float(8.0),

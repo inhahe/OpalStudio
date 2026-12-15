@@ -4,7 +4,7 @@
 use crate::doc::DocId;
 use crate::icons;
 use crate::number_field::NumberField;
-use crate::snap::{Snapping, selection_bounds, snap_targets};
+use crate::snap::{SnapTargets, Snapping, selection_bounds, snap_targets};
 use crate::state::AppState;
 use crate::theme::icon;
 use crate::transform::{Drag, DragInput, Handle};
@@ -131,15 +131,18 @@ pub fn canvas_box(ui: &mut egui::Ui, st: &mut AppState, id: DocId, response: &Re
             ctrl: m.command,
             alt: m.alt,
             aspect_locked,
-            snapping: snapping.on,
-            snap_distance: snapping.distance,
+            snapping,
             rotate_step,
         };
         let s = d.transform.as_ref().expect("checked above");
-        let except: Vec<_> = s.targets.iter().map(|t| t.layer).collect();
-        // Not the selection's own box, when it is the selection that moves.
-        let selection = if s.moves_the_selection() { None } else { selection_bounds(d.doc()) };
-        let targets = snap_targets(d.doc(), &except, selection);
+        let targets = if snapping.tol(m.alt) < 0.0 {
+            SnapTargets::default()
+        } else {
+            let except: Vec<_> = s.targets.iter().map(|t| t.layer).collect();
+            // Not the selection's own box, when it is the selection that moves.
+            let selection = if s.moves_the_selection() { None } else { selection_bounds(d.doc()) };
+            snap_targets(d.doc(), &except, selection)
+        };
         let (m, guides) = s.dragged(&mut drag, &input, &targets);
         d.set_box(m, draft.then_some(Sampling::DRAFT));
         if let Some(s) = d.transform.as_mut() {

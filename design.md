@@ -428,8 +428,8 @@ state, *Rectangle selection* or *Ellipse selection*. The corner dragged snaps as
 transform box does (*Paste and transform*, Snapping), before it goes to the nearest pixel
 corner: to the canvas's, every visible layer's (the active one's too, so that a selection
 can be drawn exactly to a pasted image's edges) and the selection's edges and centers; a
-square's corner where its diagonal crosses a line; never where the shape would be thinner
-than the snapping distance (a drag begun on a line is not held there). Ctrl toggles
+square's corner where its diagonal crosses a line; never where that would squash the shape,
+as a box is not (a drag begun on a line is not held there). Ctrl toggles
 snapping while drawing, as Alt draws from the middle.
 
 **Single row and single column**, its other two variants, select a line of pixels a pixel
@@ -1868,8 +1868,10 @@ the selection itself (see *Transform Selection*).
   edge dragged does, the corner's two coordinates each on its own. A corner with the
   aspect kept, and an edge, can only move along one line (the diagonal, or across the
   edge): it stops where that line crosses a snap line, and the snapping distance is
-  measured along it. A snap that would leave the box thinner than the snapping distance
-  (onto a line through the corner held still) is not made.
+  measured along it. No snap is made that would squash the box (`snap::squashes`): make a
+  side shorter than the pointer has it and shorter than the snapping distance (or, for a
+  side that began shorter than that, than it began), as onto a line through the corner held
+  still. A box the pointer has made thin, or that was thin already, still snaps.
 - **On the box:** Fit (into the canvas), Fill (cover the canvas), the aspect lock, snapping,
   Into active layer, and Commit and Cancel, also on Enter and Esc, so the box never
   lingers like GIMP's floating selection. While dragging, the box shows the size and angle.

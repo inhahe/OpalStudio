@@ -264,7 +264,7 @@ pub fn canvas_ui(ui: &mut egui::Ui, st: &mut AppState, id: DocId) {
             && let Some(p) = response.interact_pointer_pos()
         {
             let to = to_doc(p, &d.view);
-            let (delta, guides) = d.move_delta(&mut drag, to, modifiers.shift, snapping.distance(modifiers.alt));
+            let (delta, guides) = d.move_delta(&mut drag, to, modifiers.shift, snapping.tol(modifiers.alt));
             // Only a change of place redraws (holding still costs nothing).
             if drag.shown != Some(delta) {
                 d.move_selected_layers_to(delta);
