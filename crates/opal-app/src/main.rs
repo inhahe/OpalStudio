@@ -61,6 +61,7 @@ mod selection_panel;
 mod server;
 mod settings;
 mod shared_memory;
+mod snap;
 mod state;
 mod theme;
 mod thumbs;

@@ -629,11 +629,14 @@ static SELECT: ToolInfo = ToolInfo {
            a row or column follows the pointer while it is held). Edges fall on whole pixels. \
            Holding Shift as the drag starts adds to what is selected, Alt takes away, and both \
            keep only what is in both (or choose with Combine); pressing Shift once dragging \
-           makes it a square or a circle, and Alt draws it from its middle. Esc while dragging \
-           gives up the drag; a click without a drag selects nothing, but a row or column. The \
-           last shape selected keeps a box, while a rectangle or an ellipse is chosen: drag \
-           inside it to move it, a handle to size it (Shift keeps its proportions), or just \
-           outside a corner to turn it; the button under it gives its exact position, size and \
+           makes it a square or a circle, and Alt draws it from its middle. The corner you drag \
+           stops on the edges and centers of the canvas, the layers and the selection as it \
+           reaches them, until you drag on past (Ctrl while dragging turns snapping off or on). \
+           Esc while dragging gives up the drag; a click without a drag selects nothing, but a \
+           row or column. The last shape selected keeps a box, while a rectangle or an ellipse \
+           is chosen: drag inside it to move it, a handle to size it (Shift keeps its \
+           proportions), or just outside a corner to turn it, snapping as the transform box does \
+           (Alt turns it off or on); the button under it gives its exact position, size and \
            angle, in any unit.",
     settings: SELECT_SETTINGS,
     variants: Some(Variants {
@@ -744,8 +747,9 @@ static MOVE: ToolInfo = ToolInfo {
     icon: icons::MOVE,
     key: Key::V,
     description: "Drag to move the selected layers; click to select the layer under the pointer.",
-    help: "Dragging moves the selected layers by whole pixels, snapping to the canvas's and \
-           other layers' edges and centers (Alt while dragging turns snapping off or on; Shift \
+    help: "Dragging moves the selected layers by whole pixels; their edges and centers stop on \
+           the edges and centers of the canvas, other layers and the selection as they reach \
+           them, until you drag on past (Alt while dragging turns snapping off or on; Shift \
            keeps the move horizontal, vertical or diagonal). Clicking selects the topmost \
            layer under the pointer; Shift+click adds it to the selection, Alt+click selects its \
            group, and right-clicking lists every layer there. With any tool, the arrow keys \

@@ -487,8 +487,11 @@ pub static PREFS: &[Def] = &[
     Def {
         key: "transform.snapping",
         label: "Snapping",
-        help: "While dragging, edges and centers snap to the canvas's and to other layers'. Alt \
-               while dragging does the opposite. The snapping button on the box switches this too.",
+        help: "While dragging a box, layers with the Move tool, or a new selection, an edge or center \
+               that reaches an edge or the middle of the canvas, another layer or the selection stops \
+               there, until you drag the snapping distance past it; nothing is pulled in as it comes \
+               near. Alt while dragging (Ctrl while drawing a selection, where Alt draws from the \
+               middle) does the opposite of this setting. The snapping button on the box switches it too.",
         section: "Transform",
         kind: Kind::Bool,
         default: Init::Bool(true),
@@ -497,7 +500,8 @@ pub static PREFS: &[Def] = &[
     Def {
         key: "transform.snap_distance",
         label: "Snapping distance",
-        help: "How close, on screen, an edge must come to snap.",
+        help: "How far past a line, on screen, you must drag before an edge stopped on it lets go. A \
+               snap that would leave a box or a selection thinner than this is not made.",
         section: "Transform",
         kind: Kind::Float { min: 1.0, max: 40.0, decimals: 0, suffix: " px", log: false },
         default: Init::Float(8.0),

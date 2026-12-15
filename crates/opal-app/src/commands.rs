@@ -463,8 +463,10 @@ impl Cmd {
                 "Move, scale and rotate the selected layers with a box.",
                 "Drag inside the box to move, a corner or edge to scale, the handle above it (or \
                  anywhere outside it) to rotate. Shift frees the aspect ratio (or locks it, when \
-                 the box's lock is open), Ctrl scales from the center, Alt turns snapping off or \
-                 on while dragging. Enter or the check mark applies it; Esc cancels. Pixel layers \
+                 the box's lock is open), Ctrl scales from the center. An edge that reaches an \
+                 edge or the middle of the canvas, another layer or the selection stops there \
+                 until you drag on past; Alt turns snapping off or on while dragging. Enter or \
+                 the check mark applies it; Esc cancels. Pixel layers \
                  transformed this way keep their pixels, so they can be transformed again without \
                  losing quality.",
                 const { &[ctrl(Key::T)] },

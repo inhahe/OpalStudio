@@ -2,7 +2,8 @@
 //! with the arrow keys.
 
 use crate::doc::{DocState, Pending};
-use crate::transform::{Guides, constrain, snap, snap_targets};
+use crate::snap::{Guides, SnapTargets, Sticky, selection_bounds, snap_targets};
+use crate::transform::{constrain, line_of};
 use opal_core::document::{Document, Layer, LayerContent, LayerId, ObjectKind};
 use opal_core::geom::{Affine, FRect};
 use std::sync::Arc;
@@ -25,10 +26,18 @@ pub struct MoveDrag {
     pub from: [f64; 2],
     /// The bounds of what moves, where it began (for snapping).
     pub bounds: Option<FRect>,
-    /// The snap lines in use, to show.
+    /// How what moves sticks to snap lines, and the lines it is stuck to, to show.
+    pub sticky: Sticky,
     pub guides: Guides,
     /// The move shown so far, if any.
     pub shown: Option<[i64; 2]>,
+}
+
+impl MoveDrag {
+    /// A drag begun at `from` (document pixels) of what lies within `bounds`.
+    pub fn new(from: [f64; 2], bounds: Option<FRect>) -> MoveDrag {
+        MoveDrag { from, bounds, sticky: Sticky::default(), guides: Guides::default(), shown: None }
+    }
 }
 
 /// Moves everything in `layer` (and the layers inside it) by `d` whole pixels.
@@ -113,31 +122,33 @@ impl DocState {
         });
     }
 
-    /// Where a Move tool drag from `drag.from` to `pointer` puts the selection: whole
-    /// pixels, kept horizontal, vertical or diagonal with `shift`, snapped within
-    /// `snap_distance` (document pixels; negative for none).
+    /// Where a Move tool drag from `drag.from` to `pointer` puts the selected layers: by whole
+    /// pixels, kept horizontal, vertical or diagonal with `shift`, their edges and centers
+    /// sticking to snap lines as `drag.sticky` says (which this keeps up to date), within
+    /// `snap_distance` (document pixels; negative for no snapping). With the lines they are
+    /// stuck to.
     pub fn move_delta(
         &self,
-        drag: &MoveDrag,
+        drag: &mut MoveDrag,
         pointer: [f64; 2],
         shift: bool,
         snap_distance: f64,
     ) -> ([i64; 2], Guides) {
         let mut d = [pointer[0] - drag.from[0], pointer[1] - drag.from[1]];
-        if shift {
+        let along = shift.then(|| {
             d = constrain(d);
-        }
+            line_of(d)
+        });
         let mut guides = Guides::default();
-        if let Some(b) = drag.bounds
-            && snap_distance >= 0.0
-        {
-            // What moves never snaps to itself: the layers inside a moved group included.
-            let targets = snap_targets(self.history.doc(), &self.selected_layers_and_inside());
-            let (x0, x1, y0, y1) = (b.x0 + d[0], b.x1 + d[0], b.y0 + d[1], b.y1 + d[1]);
-            let (gx, tx) = snap(&[x0, (x0 + x1) * 0.5, x1], &targets.xs, snap_distance);
-            let (gy, ty) = snap(&[y0, (y0 + y1) * 0.5, y1], &targets.ys, snap_distance);
-            d = [d[0] + gx, d[1] + gy];
-            guides = Guides { xs: tx.into_iter().collect(), ys: ty.into_iter().collect() };
+        if let Some(b) = drag.bounds {
+            let doc = self.history.doc();
+            let targets = if snap_distance < 0.0 {
+                SnapTargets::default()
+            } else {
+                // What moves never snaps to itself: the layers inside a moved group included.
+                snap_targets(doc, &self.selected_layers_and_inside(), selection_bounds(doc))
+            };
+            (d, guides) = crate::snap::moved(&mut drag.sticky, d, along, &b, &targets, snap_distance);
         }
         ([d[0].round() as i64, d[1].round() as i64], guides)
     }
@@ -196,11 +207,10 @@ mod tests {
         })
         .unwrap();
         s.select_only(g);
-        let drag =
-            MoveDrag { from: [5.0, 5.0], bounds: s.selected_layers_bounds(), guides: Guides::default(), shown: None };
-        // Two pixels right: within snapping distance of the dot's own edges, which must not
-        // pull it back.
-        let (d, _) = s.move_delta(&drag, [7.0, 5.0], false, 3.0);
+        let mut drag = MoveDrag::new([5.0, 5.0], s.selected_layers_bounds());
+        // Two pixels right: within snapping distance of the dot's own edges, which it began on,
+        // and which must not hold it back.
+        let (d, _) = s.move_delta(&mut drag, [7.0, 5.0], false, 3.0);
         assert_eq!(d, [2, 0]);
     }
 
@@ -217,15 +227,24 @@ mod tests {
     }
 
     #[test]
-    fn moves_snap_to_the_canvas_edges() {
+    fn moves_stick_to_the_canvas_edges_they_cross() {
         let (s, _) = doc_with_dot();
-        let drag =
-            MoveDrag { from: [5.0, 5.0], bounds: s.selected_layers_bounds(), guides: Guides::default(), shown: None };
-        // The dot (5..6) dragged to x = 96.6: its right edge, at 97.6, snaps to the canvas's at 100.
-        let (d, g) = s.move_delta(&drag, [96.6, 5.0], false, 3.0);
-        assert_eq!(d, [94, 0]);
-        assert_eq!(g.xs, vec![100.0]);
-        let (d, _) = s.move_delta(&drag, [96.6, 5.0], false, -1.0);
-        assert_eq!(d, [92, 0], "no snapping: just rounded");
+        let mut drag = MoveDrag::new([5.0, 5.0], s.selected_layers_bounds());
+        // The dot (5..6) dragged right: on the canvas's middle (50) as its right edge crosses
+        // it, however far the pointer goes in one step; let go there; its right edge comes to
+        // 97.6, short of the canvas's at 100 (no jump); crosses it, and stays on it while the
+        // pointer is within 3 past it.
+        let steps: Vec<_> = [60.0, 70.0, 96.6, 99.2, 96.0, 95.9]
+            .map(|x| s.move_delta(&mut drag, [x, 5.0], false, 3.0))
+            .into_iter()
+            .map(|(d, g)| (d[0], g.xs))
+            .collect();
+        assert_eq!(
+            steps,
+            [(44, vec![50.0]), (65, vec![]), (92, vec![]), (94, vec![100.0]), (94, vec![100.0]), (91, vec![])]
+        );
+        let mut drag = MoveDrag::new([5.0, 5.0], s.selected_layers_bounds());
+        let (d, _) = s.move_delta(&mut drag, [99.6, 5.0], false, -1.0);
+        assert_eq!(d, [95, 0], "no snapping: just rounded");
     }
 }

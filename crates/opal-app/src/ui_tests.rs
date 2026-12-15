@@ -3883,6 +3883,9 @@ fn the_box_round_the_last_shape_moves_it_sizes_it_and_takes_its_numbers() {
     let _gpu = gpu_lock();
     let mut h = harness();
     image_of(&mut h, 400, 300);
+    // (Not snapping, as the box crosses the canvas's middle: what this tests is how a drag
+    // moves and sizes it.)
+    h.state_mut().state_mut().prefs.set("transform.snapping", crate::settings::Value::Bool(false));
     let none = Modifiers::NONE;
     let within = |x0, y0, x1, y1| Some(Extent::Within(IRect::new(x0, y0, x1, y1)));
     let label = |h: &Harness<'static, OpalApp>| {
@@ -4223,6 +4226,9 @@ fn the_select_tool_selects_a_rectangle_dragged_on_whole_pixels_and_combines_by_t
     let _gpu = gpu_lock();
     let mut h = harness();
     image_of(&mut h, 400, 300);
+    // (Not snapping, as the corners cross the canvas's middle: what this tests is where the
+    // pointer puts them.)
+    h.state_mut().state_mut().prefs.set("transform.snapping", crate::settings::Value::Bool(false));
     let none = Modifiers::NONE;
     // Its corners on the pixels' corners nearest the pointer.
     select_drag(&mut h, [100.3, 50.7], [200.6, 120.2], none, none);
@@ -5353,6 +5359,8 @@ fn the_select_tool_s_variant_is_chosen_atop_its_settings_and_an_ellipse_drawn() 
     assert_eq!(settings(&h).choice("select.shape"), "ellipse");
     assert_eq!(ToolId::Select.icon_with(&settings(&h)), crate::icons::ELLIPSE, "the tool's button shows the rectangle");
     assert!(h.query(on_side(by().label("Shape"), false)).is_none(), "the variant is listed as a setting too");
+    // (Not snapping, as the ellipse's corner crosses the canvas's middle.)
+    h.state_mut().state_mut().prefs.set("transform.snapping", crate::settings::Value::Bool(false));
     select_drag(&mut h, [100.0, 100.0], [200.0, 160.0], egui::Modifiers::NONE, egui::Modifiers::NONE);
     assert_eq!(selected(&h), Some(Extent::Within(IRect::new(100, 100, 200, 160))));
     assert_eq!(h.state().state().active().unwrap().history.undo_label(), Some("Ellipse selection"));
@@ -7193,4 +7201,220 @@ fn the_brush_paints_and_the_fill_tool_fills() {
     h.state_mut().state_mut().finish_edits();
     h.run();
     assert!(shows(&h, 350, 250)[0] < 0.01, "not filled");
+}
+
+// ---- Snapping: sticky, everywhere something snaps -------------------------------------
+
+/// Adds a layer of opaque red over `[x0, y0, x1, y1]` (document pixels) at the top of the
+/// active image, selected.
+fn add_block(h: &mut Harness<'static, OpalApp>, [x0, y0, x1, y1]: [i64; 4]) -> opal_core::document::LayerId {
+    let d = h.state_mut().state_mut().active_mut().unwrap();
+    let mut img = opal_core::raster::RasterImage::new();
+    for y in y0..y1 {
+        for x in x0..x1 {
+            img.set_pixel(x, y, opal_core::tile::pixel_from_f32([1.0, 0.0, 0.0, 1.0]));
+        }
+    }
+    let mut added = None;
+    d.apply("Add", |doc, ids| {
+        let l = opal_core::document::Layer::new_raster(ids.layer(), ids.object(), "block", img);
+        added = Some(l.id);
+        let index = doc.layers.len();
+        doc.insert(opal_core::document::Position { parent: None, index }, l)
+    })
+    .expect("the layer is added");
+    let id = added.unwrap();
+    d.select_only(id);
+    h.run();
+    id
+}
+
+/// How far (document pixels) the pointer must go past a line before what is stuck to it lets
+/// go, on the active image's view.
+fn snapping_distance(h: &Harness<'static, OpalApp>) -> f32 {
+    let st = h.state().state();
+    let points = st.prefs.f64("transform.snap_distance") as f32;
+    points * h.ctx.pixels_per_point() / st.active().unwrap().view.zoom
+}
+
+/// Drags with the primary button on the active image from `path[0]` through the rest of
+/// `path` (document pixels), a frame or more at each, then lets go at the last: what `look`
+/// sees after each step but the first.
+fn drag_along<T>(
+    h: &mut Harness<'static, OpalApp>,
+    path: &[[f32; 2]],
+    look: impl Fn(&Harness<'static, OpalApp>) -> T,
+) -> Vec<T> {
+    let v = h.state().state().active().unwrap().view;
+    let ppp = h.ctx.pixels_per_point();
+    let at = |[x, y]: [f32; 2]| v.screen_rect.min + v.to_screen(egui::vec2(x, y)) / ppp;
+    h.hover_at(at(path[0]));
+    h.run();
+    h.drag_at(at(path[0]));
+    h.run();
+    let mut seen = Vec::new();
+    for &p in &path[1..] {
+        h.hover_at(at(p));
+        h.run();
+        seen.push(look(h));
+    }
+    h.drop_at(at(path[path.len() - 1]));
+    h.run();
+    seen
+}
+
+/// A 40 × 40 paste on a 400 × 300 image, its box put at (220, 200), dragged by its middle
+/// right toward x = 300 (where the caller has put a line): to 30 right; to 38 (its right edge
+/// 2 short of the line); to 43 (past it); to 39 + the snapping distance (still within it);
+/// and to 42 + it. Where the box's left edge was after each, and the vertical lines shown.
+fn paste_box_dragged_toward_300(h: &mut Harness<'static, OpalApp>) -> (f32, Vec<(f64, Vec<f64>)>) {
+    put_on_clipboard(h, pasted(40, 40, [0.0, 1.0, 0.0, 1.0]));
+    h.state_mut().state_mut().queue.push(Cmd::Paste);
+    h.run();
+    h.state_mut().state_mut().active_mut().unwrap().set_box(opal_core::geom::Affine::translate(220.0, 200.0), None);
+    h.run();
+    let tol = snapping_distance(h);
+    assert!(tol > 3.0 && tol < 15.0, "a snapping distance the steps do not allow for: {tol}");
+    let path =
+        [[240.0, 220.0], [270.0, 220.0], [278.0, 220.0], [283.0, 220.0], [279.0 + tol, 220.0], [282.0 + tol, 220.0]];
+    let seen = drag_along(h, &path, |h| {
+        let s = h.state().state().active().unwrap().transform.as_ref().unwrap();
+        assert_eq!(s.current.f, 200.0, "the box moved up or down");
+        (s.current.e, s.guides.xs.clone())
+    });
+    (tol, seen)
+}
+
+#[test]
+fn a_paste_box_sticks_to_another_layer_s_edge_it_crosses_and_lets_go_past_it() {
+    let _gpu = gpu_lock();
+    let mut h = harness();
+    image_of(&mut h, 400, 300);
+    add_block(&mut h, [300, 40, 340, 100]);
+    let (tol, seen) = paste_box_dragged_toward_300(&mut h);
+    let let_go = f64::from(262.0 + tol).round();
+    assert_eq!(seen, [(250.0, vec![]), (258.0, vec![]), (260.0, vec![300.0]), (260.0, vec![300.0]), (let_go, vec![])]);
+}
+
+#[test]
+fn a_paste_box_sticks_to_the_selection_s_edge() {
+    let _gpu = gpu_lock();
+    let mut h = harness();
+    image_of(&mut h, 400, 300);
+    select_rect(&mut h, [300.0, 40.0, 340.0, 100.0]);
+    let (tol, seen) = paste_box_dragged_toward_300(&mut h);
+    let let_go = f64::from(262.0 + tol).round();
+    let left: Vec<f64> = seen.iter().map(|(e, _)| *e).collect();
+    assert_eq!(left, [250.0, 258.0, 260.0, 260.0, let_go]);
+    assert_eq!(seen[2].1, [300.0], "the selection's left edge not shown");
+}
+
+#[test]
+fn transform_selection_s_box_does_not_stick_to_the_selection_it_moves() {
+    let _gpu = gpu_lock();
+    let mut h = harness();
+    image_of(&mut h, 400, 300);
+    select_rect(&mut h, [210.0, 50.0, 250.0, 90.0]);
+    command(&mut h, Cmd::TransformSelection);
+    // Right 12, then back over where it began to 5 left: its own edges are no lines to stop on.
+    let seen = drag_along(&mut h, &[[230.0, 70.0], [242.0, 70.0], [225.0, 70.0]], |h| {
+        h.state().state().active().unwrap().transform.as_ref().unwrap().current.e
+    });
+    assert_eq!(seen, [12.0, -5.0]);
+}
+
+#[test]
+fn the_move_tool_sticks_what_it_moves_to_a_layer_s_edge_it_crosses() {
+    let _gpu = gpu_lock();
+    let mut h = harness();
+    image_of(&mut h, 400, 300);
+    add_block(&mut h, [300, 40, 340, 100]);
+    let moved = add_block(&mut h, [210, 200, 250, 240]);
+    h.state_mut().state_mut().set_tool(crate::tools::ToolId::Move);
+    h.run();
+    let tol = snapping_distance(&h);
+    assert!(tol > 3.0 && tol < 15.0, "a snapping distance the steps do not allow for: {tol}");
+    // Its right edge, at 250, right toward the other's left at 300: 30; 47 (3 short, no jump);
+    // 53 (past it: on it); 52 + the snapping distance (let go: with the pointer).
+    let path = [[230.0, 220.0], [260.0, 220.0], [277.0, 220.0], [283.0, 220.0], [282.0 + tol, 220.0]];
+    let seen = drag_along(&mut h, &path, |h| match &h.state().state().active().unwrap().drag {
+        Some(crate::doc::Drag::Move(m)) => (m.shown.unwrap_or([0, 0]), m.guides.xs.clone()),
+        _ => panic!("not moving"),
+    });
+    let let_go = f64::from(52.0 + tol).round() as i64;
+    assert_eq!(seen, [([30, 0], vec![]), ([47, 0], vec![]), ([50, 0], vec![300.0]), ([let_go, 0], vec![])]);
+    let d = h.state().state().active().unwrap();
+    let b = d.doc().layer(moved).unwrap().bounds().unwrap();
+    assert_eq!((b.x0, b.y0), (210.0 + let_go as f64, 200.0), "moved as shown");
+}
+
+#[test]
+fn a_rectangle_drawn_sticks_its_corner_to_a_layer_s_edges() {
+    use opal_core::geom::IRect;
+    use opal_core::mask::Extent;
+    let _gpu = gpu_lock();
+    let mut h = harness();
+    image_of(&mut h, 400, 300);
+    // A pasted image's edges, say: 300..340 across, 40..100 down.
+    add_block(&mut h, [300, 40, 340, 100]);
+    h.state_mut().state_mut().set_tool(crate::tools::ToolId::Select);
+    h.run();
+    let tol = snapping_distance(&h);
+    assert!(tol > 3.0 && tol < 15.0, "a snapping distance the steps do not allow for: {tol}");
+    // From (250, 140) up and right: its corner 3 short of the layer's bottom left corner (no
+    // jump); past it (on it, both ways); then right 2 past the snapping distance (let go)
+    // and up 1 within it (held).
+    let path = [[250.0, 140.0], [280.0, 120.0], [297.0, 103.0], [303.0, 97.0], [302.0 + tol, 101.0 - tol]];
+    let seen = drag_along(&mut h, &path, |h| match &h.state().state().active().unwrap().drag {
+        Some(crate::doc::Drag::Select(s)) => (s.to, s.guides.clone()),
+        _ => panic!("not drawing a selection"),
+    });
+    let right = f64::from(302.0 + tol).round();
+    let to: Vec<[f64; 2]> = seen.iter().map(|(to, _)| *to).collect();
+    assert_eq!(to, [[280.0, 120.0], [297.0, 103.0], [300.0, 100.0], [right, 100.0]]);
+    assert_eq!((seen[2].1.xs.clone(), seen[2].1.ys.clone()), (vec![300.0], vec![100.0]), "the lines not shown");
+    assert_eq!(selected(&h), Some(Extent::Within(IRect::new(250, 100, right as i64, 140))));
+}
+
+#[test]
+fn the_selection_s_box_sticks_to_a_layer_s_edge_and_not_to_its_own() {
+    use opal_core::geom::IRect;
+    use opal_core::mask::Extent;
+    let _gpu = gpu_lock();
+    let mut h = harness();
+    image_of(&mut h, 400, 300);
+    add_block(&mut h, [260, 40, 300, 100]);
+    select_rect(&mut h, [210.0, 50.0, 230.0, 90.0]);
+    h.state_mut().state_mut().set_tool(crate::tools::ToolId::Select);
+    h.run();
+    // Its right side dragged right 7, less than the snapping distance from where it began (its
+    // own edge, no line to stay on), back to 227, then to 3 short of the layer's left edge at
+    // 260 (no jump), and past it (on it).
+    assert!(snapping_distance(&h) > 7.5, "a snapping distance the steps do not allow for");
+    let path = [[230.0, 70.0], [237.0, 70.0], [227.0, 70.0], [257.0, 70.0], [263.0, 70.0]];
+    let seen = drag_along(&mut h, &path, |h| match selected(h) {
+        Some(Extent::Within(r)) => r.x1,
+        other => panic!("{other:?} selected"),
+    });
+    assert_eq!(seen, [237, 227, 257, 260]);
+    assert_eq!(selected(&h), Some(Extent::Within(IRect::new(210, 50, 260, 90))));
+}
+
+#[test]
+fn ctrl_while_drawing_a_selection_turns_snapping_off_or_on() {
+    use egui::Modifiers;
+    use opal_core::geom::IRect;
+    use opal_core::mask::Extent;
+    let _gpu = gpu_lock();
+    let mut h = harness();
+    image_of(&mut h, 400, 300);
+    add_block(&mut h, [300, 40, 340, 100]);
+    // Pressed once the drag has begun, as the corner crosses the layer's: not stopped on it.
+    select_drag(&mut h, [250.0, 140.0], [303.0, 97.0], Modifiers::NONE, Modifiers::COMMAND);
+    assert_eq!(selected(&h), Some(Extent::Within(IRect::new(250, 97, 303, 140))));
+    command(&mut h, Cmd::Deselect);
+    // With snapping off in the preferences, Ctrl turns it on.
+    h.state_mut().state_mut().prefs.set("transform.snapping", crate::settings::Value::Bool(false));
+    select_drag(&mut h, [250.0, 140.0], [303.0, 97.0], Modifiers::NONE, Modifiers::COMMAND);
+    assert_eq!(selected(&h), Some(Extent::Within(IRect::new(250, 100, 300, 140))));
 }

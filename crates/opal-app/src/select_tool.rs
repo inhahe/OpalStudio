@@ -3,15 +3,17 @@
 //! row or column of pixels across the canvas, combined with what is selected as the keys held
 //! when it began, or the tool's setting, say. The selection's last shape has a box round it
 //! whose handles move, size and turn it, and whose numbers (`box_fields::selection`) give it
-//! exactly.
+//! exactly. The corner of a shape being drawn, and what a drag on its box moves, stick to snap
+//! lines (`snap`).
 
 use crate::doc::{DocId, DocState, Drag};
 use crate::edit_box::{BoxDrag, EditBox, OnScreen, Part};
 use crate::settings::Settings;
+use crate::snap::{self, Guides, SnapTargets, Snapping, Sticky, selection_bounds, snap_targets};
 use crate::state::AppState;
 use eframe::egui::{self, Key, PointerButton, Pos2, Rect, Response, Stroke};
-use opal_core::geom::IRect;
-use opal_core::mask::{Combine, Shape, ShapeKind};
+use opal_core::geom::{FRect, IRect};
+use opal_core::mask::{Combine, Extent, Shape, ShapeKind};
 use opal_core::selection::{Selection, Step};
 use std::sync::Arc;
 
@@ -52,10 +54,11 @@ impl Options {
 }
 
 /// A drag of the Select tool.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct SelectDrag {
     /// Where it began and where it is, on the pixels' corners, in document pixels: the nearest
-    /// corner, for a shape; for a row or column, the corner of the pixel under the pointer.
+    /// corner, for a shape (the corner dragged sticking to snap lines); for a row or column,
+    /// the corner of the pixel under the pointer.
     pub from: [f64; 2],
     pub to: [f64; 2],
     /// How what it draws combines with what is selected (chosen as it began).
@@ -68,6 +71,9 @@ pub struct SelectDrag {
     /// yet squaring or centering it).
     shift_held: bool,
     alt_held: bool,
+    /// How the corner dragged sticks to snap lines, and the lines it is stuck to, to show.
+    sticky: Sticky,
+    pub guides: Guides,
 }
 
 impl SelectDrag {
@@ -82,7 +88,32 @@ impl SelectDrag {
             centered: false,
             shift_held: modifiers.shift,
             alt_held: modifiers.alt,
+            sticky: Sticky::default(),
+            guides: Guides::default(),
         }
+    }
+
+    /// Follows the pointer to `p` (document pixels): the corner dragged goes there, a square's
+    /// corner if it draws one, sticking to `targets`' lines within `tol` (the snapping
+    /// distance, negative for none), but not where the shape would be thinner than that; then
+    /// to the nearest pixel corner.
+    fn follow(&mut self, p: [f64; 2], targets: &SnapTargets, tol: f64) {
+        let a = self.from;
+        // Each side of the shape is `k` times as long as the corner is far from where the drag
+        // began: twice, drawn from its middle.
+        let k = if self.centered { 2.0 } else { 1.0 };
+        let (corner, guides) = if self.square {
+            let d = [p[0] - a[0], p[1] - a[1]];
+            let way = d.map(|v| if v < 0.0 { -1.0 } else { 1.0 });
+            let side = d[0].abs().max(d[1].abs());
+            let refused = |m: f64| k * m.abs() < tol;
+            let (m, guides) = snap::along_line(&mut self.sticky, a, way, side, 0.0, targets, tol, refused);
+            ([a[0] + m * way[0], a[1] + m * way[1]], guides)
+        } else {
+            snap::free_point(&mut self.sticky, p, a, targets, tol, |axis, t| k * (t - a[axis]).abs() < tol)
+        };
+        self.to = on_corner(corner);
+        self.guides = guides;
     }
 
     /// The shape it selects with the tool's `options`, on an image whose canvas is `canvas`:
@@ -121,21 +152,38 @@ pub struct ShapeDrag {
     /// The shape as it was (its kind and smoothing are kept), and how it combines.
     shape: Shape,
     combine: Combine,
-    /// What the steps before it select.
+    /// What the steps before it select, and the box round that, which the box snaps to (not
+    /// the whole selection's, which moves with it).
     before: Selection,
+    before_bounds: Option<FRect>,
+    /// How what is dragged sticks to snap lines, and the lines it is stuck to, to show.
+    sticky: Sticky,
+    pub guides: Guides,
 }
 
 impl ShapeDrag {
+    /// A drag of `part` of the box round `shape` (which combines as `combine` with what
+    /// `before` selects), begun at `from` (document pixels).
+    fn new(part: Part, from: [f64; 2], shape: Shape, combine: Combine, before: Selection) -> ShapeDrag {
+        let before_bounds = match before.mask().extent() {
+            Extent::Within(r) => Some(r.to_f()),
+            Extent::Unbounded | Extent::Nothing => None,
+        };
+        ShapeDrag {
+            drag: BoxDrag { part, from, start: EditBox::of_shape(&shape) },
+            shape,
+            combine,
+            before,
+            before_bounds,
+            sticky: Sticky::default(),
+            guides: Guides::default(),
+        }
+    }
+
     /// A drag of the box round `shape`, moving it, for tests.
     #[cfg(test)]
     pub(crate) fn testing(shape: Shape) -> ShapeDrag {
-        let start = EditBox::of_shape(&shape);
-        ShapeDrag {
-            drag: BoxDrag { part: Part::Move, from: shape.center, start },
-            shape,
-            combine: Combine::Replace,
-            before: Selection::of(Vec::new()),
-        }
+        ShapeDrag::new(Part::Move, shape.center, shape, Combine::Replace, Selection::of(Vec::new()))
     }
 
     /// The history state a drag of `part` makes.
@@ -222,7 +270,10 @@ fn on_corner(p: [f64; 2]) -> [f64; 2] {
 }
 
 /// What the Select tool does with a frame of the canvas's `response` on document `d`:
-/// `to_doc` turns a screen point into document pixels, and `to_screen` back.
+/// `to_doc` turns a screen point into document pixels, and `to_screen` back; `snapping`, as
+/// the preferences have it on this view (Ctrl turns it the other way while a shape is drawn,
+/// Alt while its box is dragged).
+#[allow(clippy::too_many_arguments)]
 pub fn canvas(
     ctx: &egui::Context,
     d: &mut DocState,
@@ -230,6 +281,7 @@ pub fn canvas(
     to_doc: &dyn Fn(Pos2) -> [f64; 2],
     to_screen: &dyn Fn([f64; 2]) -> Pos2,
     options: Options,
+    snapping: Snapping,
 ) {
     let modifiers = ctx.input(|i| i.modifiers);
     // (A drag on an image no longer drawn is given up by `AppState::leave_undrawn`.)
@@ -244,15 +296,13 @@ pub fn canvas(
         && let Some(origin) = ctx.input(|i| i.pointer.press_origin())
         && let Some((shape, combine)) = editable(d)
     {
-        let start = EditBox::of_shape(&shape);
-        let part = OnScreen { corners: start.corners().map(to_screen) }.part_at(origin);
+        let part = OnScreen { corners: EditBox::of_shape(&shape).corners().map(to_screen) }.part_at(origin);
         if part != Part::New {
             let before = d.pixel_selection().expect("one with a shape").before_last();
-            let drag = BoxDrag { part, from: to_doc(origin), start };
-            d.drag = Some(Drag::Shape(ShapeDrag { drag, shape, combine, before }));
+            d.drag = Some(Drag::Shape(ShapeDrag::new(part, to_doc(origin), shape, combine, before)));
         }
     }
-    if let Some(Drag::Shape(s)) = d.drag.take_if(|g| matches!(g, Drag::Shape(_))) {
+    if let Some(Drag::Shape(mut s)) = d.drag.take_if(|g| matches!(g, Drag::Shape(_))) {
         if !ctx.input(|i| i.pointer.primary_down()) {
             // Let go: the edit is a history state of its own.
             if d.pending_label() == Some(ShapeDrag::label(s.drag.part)) {
@@ -261,10 +311,14 @@ pub fn canvas(
             return;
         }
         if let Some(p) = response.interact_pointer_pos() {
-            // Shift keeps its proportions; upright, its sides stay on the pixels' edges.
+            // Shift keeps its proportions; upright, its sides stay on the pixels' edges. Alt
+            // turns snapping off or on, as on the transform box.
             let keep = modifiers.shift.then(|| s.drag.start.size[0] / s.drag.start.size[1]);
-            let b = EditBox::dragged(&s.drag, to_doc(p), keep).on_pixels(&s.drag.start, s.drag.part);
-            let shape = b.shape(&s.shape);
+            let targets = snap_targets(d.doc(), &[], s.before_bounds);
+            let tol = snapping.distance(modifiers.alt);
+            let (b, guides) = s.drag.snapped(to_doc(p), keep, &mut s.sticky, &targets, tol);
+            s.guides = guides;
+            let shape = b.on_pixels(&s.drag.start, s.drag.part).shape(&s.shape);
             if editable(d).map(|(now, _)| now) != Some(shape) {
                 reshape(d, &s.before, shape, s.combine, ShapeDrag::label(s.drag.part));
             }
@@ -281,13 +335,25 @@ pub fn canvas(
     {
         d.drag = Some(Drag::Select(SelectDrag::begun(point(origin), combine, modifiers)));
     }
+    // What a shape being drawn snaps to: every layer that shows (the active one too, so that
+    // a selection can be drawn to its edges), and the box round what is selected.
+    let targets = if matches!(d.drag, Some(Drag::Select(_))) && !options.line() {
+        snap_targets(d.doc(), &[], selection_bounds(d.doc()))
+    } else {
+        SnapTargets::default()
+    };
     if let Some(Drag::Select(drag)) = &mut d.drag {
         drag.shift_held &= modifiers.shift;
         drag.alt_held &= modifiers.alt;
         drag.square = modifiers.shift && !drag.shift_held;
         drag.centered = modifiers.alt && !drag.alt_held;
         if let Some(p) = response.interact_pointer_pos() {
-            drag.to = point(p);
+            if options.line() {
+                drag.to = point(p);
+            } else {
+                // Ctrl turns snapping off or on (Alt draws from the middle).
+                drag.follow(to_doc(p), &targets, snapping.distance(modifiers.command));
+            }
         }
     }
     // Let go: what it draws is selected, unless it has no width or height (a click).
@@ -397,4 +463,30 @@ pub fn draw(
     };
     let seen = crate::canvas::draw_ants(ui, &[line], rect, to_screen, ui.ctx().input(|i| i.time));
     crate::canvas::march(ui.ctx(), seen);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_corner_drawn_sticks_to_lines_but_never_leaves_the_shape_thinner_than_the_distance() {
+        let targets = SnapTargets { xs: vec![103.0, 150.0], ys: vec![] };
+        let mut drag = SelectDrag::begun([100.0, 100.0], Combine::Replace, egui::Modifiers::NONE);
+        // Across x = 103, 3 from where it began: not stopped there (it would be 3 wide).
+        drag.follow([106.2, 120.0], &targets, 5.0);
+        assert_eq!((drag.to, drag.guides.xs.as_slice()), ([106.0, 120.0], &[][..]));
+        // Across 150: on it, shown.
+        drag.follow([152.0, 130.0], &targets, 5.0);
+        assert_eq!((drag.to, drag.guides.xs.as_slice()), ([150.0, 130.0], &[150.0][..]));
+        // Made a square: its corner runs along the diagonal from where it began, and stops
+        // where that crosses x = 150, until the pointer is 5 past along it.
+        drag.square = true;
+        drag.follow([160.0, 130.0], &targets, 5.0);
+        assert_eq!(drag.to, [160.0, 160.0]);
+        drag.follow([148.0, 130.0], &targets, 5.0);
+        assert_eq!(drag.to, [150.0, 150.0]);
+        drag.follow([145.0, 130.0], &targets, 5.0);
+        assert_eq!(drag.to, [145.0, 145.0]);
+    }
 }

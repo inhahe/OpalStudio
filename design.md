@@ -424,7 +424,13 @@ gives a drag up, as does showing another image before it is let go; a click with
 held selects nothing, and a drag that would change nothing (taking away with nothing
 selected) makes no history state. *Smooth edges* (on by default)
 selects a pixel the edge crosses as much as the shape covers it. Each selection is a history
-state, *Rectangle selection* or *Ellipse selection*.
+state, *Rectangle selection* or *Ellipse selection*. The corner dragged snaps as the
+transform box does (*Paste and transform*, Snapping), before it goes to the nearest pixel
+corner: to the canvas's, every visible layer's (the active one's too, so that a selection
+can be drawn exactly to a pasted image's edges) and the selection's edges and centers; a
+square's corner where its diagonal crosses a line; never where the shape would be thinner
+than the snapping distance (a drag begun on a line is not held there). Ctrl toggles
+snapping while drawing, as Alt draws from the middle.
 
 **Single row and single column**, its other two variants, select a line of pixels a pixel
 thin, the canvas across (or down): the one under the pointer, not the nearest corner, and
@@ -434,15 +440,23 @@ selected (*Single row selection*, *Single column selection*), combined as a shap
 is. Each is a rectangle step, so the box below edits it once a rectangle or an ellipse is
 chosen again, and `select_rectangle` with a `height` (or `width`) of 1 selects one from a
 script; while a row or column is chosen the box is not shown, since round a line a pixel
-thin it would catch the presses meant for the next one.
+thin it would catch the presses meant for the next one. They do not snap: they take the row
+of pixels under the pointer, and a line between two rows would make the one beside an edge
+hard to pick.
 
 **Its box.** The selection's last step, when it is a shape, has a box round it (`edit_box`,
 shared with the Crop tool; an ellipse's is the rectangle round it, turned with it). Where a
 drag would replace what is selected (no key held, *Combine* replace), a drag from inside it
 moves the shape, from a handle sizes it (the opposite corner or side staying; Shift keeps its
-proportions), and from just outside a corner turns it; upright, a side dragged goes to the
+proportions; the handle moves as far as the pointer, wherever near it it was grabbed, as the
+crop box's do), and from just outside a corner turns it; upright, a side dragged goes to the
 nearest pixel edge (the others stay where they are), and a move puts its corner on a pixel's
-corner, keeping its size as it is. Elsewhere, or where a drag would combine a new shape with
+corner, keeping its size as it is. It snaps as the transform box does (*Paste and
+transform*, Snapping), before going on the pixels: moved, by its edges and center (the
+rectangle's round it, turned); sized, by the corner or side dragged, a corner keeping the
+proportions along the line from the corner held; to the canvas, the visible layers, and the
+box round what the steps before it select (not the whole selection's, which moves with it).
+Alt toggles snapping. Elsewhere, or where a drag would combine a new shape with
 what is selected, a drag draws one as above, and the pointer says so. A drag edits that step in place, the steps
 before it kept as they were worked out (a selection keeps the mask its steps but the last
 make, which its own mask was worked out from), as one history state: *Move selection*,
@@ -490,8 +504,9 @@ steps as saved, and `changed_since`).
 
 Transform Selection (Select › Modify) puts the transform box (*Paste and transform*) round
 what is selected, as a session of its own (`transform::Kind::Selection`): its frame the
-rectangle round the selection; its handles, numbers, snapping, Fit and Fill as for layers;
-no drawing method, since nothing is drawn. Only the selection changes, not the pixels: it is
+rectangle round the selection; its handles, numbers, snapping (to all but the box round
+the selection, which moves with it), Fit and Fill as for layers; no drawing method, since
+nothing is drawn. Only the selection changes, not the pixels: it is
 carried by the box's change as Rotate, Flip and Resize Image carry it
 (`Selection::transformed`), its shapes exactly, its modifiers worked out again where they
 are carried to, a step that cannot be carried becoming a mask carried pixel by pixel. While
@@ -1574,9 +1589,11 @@ they go: refused then, saying so, the image as it was.
   act on all of them.
 - **The Move tool** drags the selected layers by whole pixels; Shift keeps the move
   horizontal, vertical or diagonal. It snaps as the transform box does (*Paste and
-  transform*). The arrow keys nudge by one pixel, and with Shift by ten (adjustable), with
-  any tool. Clicking first selects the layer under the pointer (a setting turns that off,
-  to drag the selected layers from anywhere).
+  transform*): the edges and centers of what moves stick to the lines they cross (not to
+  those of the layers it moves, a group's own included), and the move stays whole pixels;
+  Alt turns snapping off, or on. The arrow keys nudge by one pixel, and with Shift by ten
+  (adjustable), with any tool. Clicking first selects the layer under the pointer (a
+  setting turns that off, to drag the selected layers from anywhere).
 - **Align and distribute** the selected layers (Layer › Align, and the Move tool's
   settings), each by the bounds of what it shows (a group by all inside it), and moved by
   whole pixels, as the Move tool moves them. Each is one history state.
@@ -1826,14 +1843,33 @@ the selection itself (see *Transform Selection*).
   handle above the box rotates around its center. The aspect ratio is locked by default;
   Shift, or the lock button on the box, frees it. Ctrl scales from the center. Shift while
   rotating steps by 15° (adjustable). Dragging outside the box rotates too.
-- **Snapping** to the canvas's edges and center and to other layers' edges (later the
-  selection's bounds too). Alt toggles it during a drag, a button on the box toggles it
-  until clicked again, and the snapping distance is adjustable. Moving, the box's edges
-  and center snap; scaling, the corner or edge dragged does. A corner with the aspect
-  kept, and an edge, can only move along one line (the diagonal, or across the edge): it
-  stops where that line crosses a snap line, if it is that near the crossing. A snap that
-  would leave the box thinner than the snapping distance (onto a line through the corner
-  held still) is not made.
+- **Snapping** (`snap.rs`), the same wherever something snaps: this box (a paste's, a
+  transform's, Transform Selection's), the Move tool, and the Select tool's shapes and their
+  box. The lines: the canvas's edges and center; the edges and centers of the other visible
+  layers (of what each holds: the box round its pixels, or round an image object's frame
+  as it is transformed); and those of the box round what is selected
+  (`arrange::selection_box`), but not when it is the selection that moves. Snapping is
+  **sticky**: what snaps is never pulled onto a line as it comes near; once it reaches or
+  crosses one, between one pointer position and the next however far apart (a fast drag
+  does not jump past it), it stops on it and stays there while the pointer goes on, until
+  the pointer is the snapping distance past the line, either way (crossed in one jump that
+  already went that far, until the pointer next moves; a frame drawn again with the pointer
+  still changes nothing); then it follows the pointer again, exactly, nothing gathered.
+  What begins a drag on a line (a box fitted to the canvas, or left on a line by an earlier
+  drag) stays on it the same way. Of several lines crossed at once, the first along the way
+  holds it; let go, it stops on the next it meets, or on one
+  the pointer crossed while it was held and is not yet the snapping distance past; going
+  back over the line it left is a crossing like any other. While something is stuck, a
+  thin magenta line runs across the view along each line it is on. Alt toggles snapping
+  during a drag, a button on the box toggles it until clicked again, and the snapping
+  distance (on screen, 8 points by default) is adjustable. Moving, the box's edges and
+  center snap, each axis on its own (moving kept horizontal, vertical or diagonal with
+  Shift, it stops where that line of motion crosses a snap line); scaling, the corner or
+  edge dragged does, the corner's two coordinates each on its own. A corner with the
+  aspect kept, and an edge, can only move along one line (the diagonal, or across the
+  edge): it stops where that line crosses a snap line, and the snapping distance is
+  measured along it. A snap that would leave the box thinner than the snapping distance
+  (onto a line through the corner held still) is not made.
 - **On the box:** Fit (into the canvas), Fill (cover the canvas), the aspect lock, snapping,
   Into active layer, and Commit and Cancel, also on Enter and Esc, so the box never
   lingers like GIMP's floating selection. While dragging, the box shows the size and angle.

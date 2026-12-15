@@ -4,9 +4,10 @@
 use crate::doc::DocId;
 use crate::icons;
 use crate::number_field::NumberField;
+use crate::snap::{Snapping, selection_bounds, snap_targets};
 use crate::state::AppState;
 use crate::theme::icon;
-use crate::transform::{Drag, DragInput, Handle, snap_targets};
+use crate::transform::{Drag, DragInput, Handle};
 use eframe::egui::{self, Color32, CursorIcon, Pos2, Rect, Response, RichText, Shape, Stroke, Vec2};
 use opal_core::expr::Scope;
 use opal_core::resample::{Method, Sampling};
@@ -82,8 +83,7 @@ pub fn canvas_box(ui: &mut egui::Ui, st: &mut AppState, id: DocId, response: &Re
     let ctx = ui.ctx().clone();
     let ppp = ctx.pixels_per_point();
     let aspect_locked = st.prefs.bool("transform.aspect_locked");
-    let snapping = st.prefs.bool("transform.snapping");
-    let snap_points = st.prefs.f64("transform.snap_distance") as f32;
+    let snapping = Snapping::of(&st.prefs, ppp, st.doc(id).map_or(1.0, |d| d.view.zoom));
     let rotate_step = st.prefs.f64("transform.rotate_step").to_radians();
     let draft = st.prefs.bool("transform.draft");
     let palette = st.palette;
@@ -116,11 +116,11 @@ pub fn canvas_box(ui: &mut egui::Ui, st: &mut AppState, id: DocId, response: &Re
         let handle = screen.handle_at(origin);
         let start = s.current;
         if let Some(s) = d.transform.as_mut() {
-            s.drag = Some(Drag { handle, from: to_doc(origin), start });
+            s.drag = Some(Drag::new(handle, to_doc(origin), start));
         }
     }
     let dragging = d.transform.as_ref().and_then(|s| s.drag);
-    if let Some(drag) = dragging
+    if let Some(mut drag) = dragging
         && primary
         && let Some(p) = response.interact_pointer_pos()
     {
@@ -131,16 +131,19 @@ pub fn canvas_box(ui: &mut egui::Ui, st: &mut AppState, id: DocId, response: &Re
             ctrl: m.command,
             alt: m.alt,
             aspect_locked,
-            snapping,
-            snap_distance: f64::from(snap_points * ppp / view.zoom),
+            snapping: snapping.on,
+            snap_distance: snapping.distance,
             rotate_step,
         };
         let s = d.transform.as_ref().expect("checked above");
         let except: Vec<_> = s.targets.iter().map(|t| t.layer).collect();
-        let targets = snap_targets(d.doc(), &except);
-        let (m, guides) = s.dragged(&drag, &input, &targets);
+        // Not the selection's own box, when it is the selection that moves.
+        let selection = if s.moves_the_selection() { None } else { selection_bounds(d.doc()) };
+        let targets = snap_targets(d.doc(), &except, selection);
+        let (m, guides) = s.dragged(&mut drag, &input, &targets);
         d.set_box(m, draft.then_some(Sampling::DRAFT));
         if let Some(s) = d.transform.as_mut() {
+            s.drag = Some(drag);
             s.guides = guides;
         }
     }
@@ -271,7 +274,9 @@ fn toolbar(ctx: &egui::Context, st: &mut AppState, id: DocId, rect: Rect, screen
                     action = Some(Action::Aspect);
                 }
                 let tip = if snapping {
-                    "Snapping is on (Alt while dragging turns it off). Click to turn it off."
+                    "Snapping is on: an edge that reaches an edge or the middle of the canvas, another \
+                     layer or the selection stops there until you drag on past it (Alt while dragging \
+                     turns it off). Click to turn it off."
                 } else {
                     "Snapping is off (Alt while dragging turns it on). Click to turn it on."
                 };

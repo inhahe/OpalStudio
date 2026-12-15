@@ -4,8 +4,9 @@
 //! handles. The Crop tool's own (the box over a canvas, and the canvas a box makes) are in
 //! `crop`.
 
+use crate::snap::{self, Guides, SnapTargets, Sticky};
 use eframe::egui::{self, Color32, CursorIcon, Pos2, Rect, Stroke, Vec2};
-use opal_core::geom::Affine;
+use opal_core::geom::{Affine, FRect};
 use opal_core::mask::Shape;
 
 /// A box: a rectangle `size` wide and tall around `center` (document pixels), turned by
@@ -126,10 +127,10 @@ impl EditBox {
         EditBox { center, size: [p.width, p.height], angle }
     }
 
-    /// The box after dragging `drag` to `p`, keeping width ÷ height at `aspect` if given.
+    /// The box after dragging `drag` to `p`, keeping width ÷ height at `aspect` if given. A
+    /// corner or an edge moves as far as the pointer has, wherever near it it was grabbed.
     pub fn dragged(drag: &BoxDrag, p: [f64; 2], aspect: Option<f64>) -> EditBox {
         let s = drag.start;
-        let Some(inv) = s.frame().inverse() else { return s };
         match drag.part {
             Part::Move => {
                 let d = [p[0] - drag.from[0], p[1] - drag.from[1]];
@@ -150,13 +151,37 @@ impl EditBox {
                 let center = [a[0] + w * 0.5 * (b[0] - a[0]).signum(), a[1] + h * 0.5 * (b[1] - a[1]).signum()];
                 EditBox { center, size: [w.max(1.0), h.max(1.0)], angle: 0.0 }
             }
+            Part::Corner(_) | Part::Edge(_) => s.with_handle(drag.part, drag.handle_to(p), aspect),
+        }
+    }
+
+    /// Where the handle `part` (a corner, or an edge's middle) is, in the document (the
+    /// center, for any other part).
+    pub fn handle(&self, part: Part) -> [f64; 2] {
+        let c = self.corners();
+        match part {
+            Part::Corner(k) => c[k],
+            Part::Edge(k) => [(c[k][0] + c[(k + 1) % 4][0]) * 0.5, (c[k][1] + c[(k + 1) % 4][1]) * 0.5],
+            Part::Move | Part::New | Part::Rotate => self.center,
+        }
+    }
+
+    /// The box with its handle `part` (a corner, or an edge's middle) at `q` (document pixels;
+    /// an edge goes only across itself), keeping width ÷ height at `aspect` if given: the
+    /// corner across from a corner stays, and the side across from an edge, a pixel apart at
+    /// least. (Any other part leaves it as it is.)
+    pub fn with_handle(&self, part: Part, q: [f64; 2], aspect: Option<f64>) -> EditBox {
+        let s = *self;
+        let Some(inv) = s.frame().inverse() else { return s };
+        match part {
+            Part::Move | Part::New | Part::Rotate => s,
             Part::Corner(k) | Part::Edge(k) => {
                 // Work in the box's own frame, where it is centered and unturned.
                 let [hw, hh] = [s.size[0] * 0.5, s.size[1] * 0.5];
                 let local = [[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]];
-                let q = inv.apply(p);
+                let q = inv.apply(q);
                 let (mut x0, mut y0, mut x1, mut y1) = (-hw, -hh, hw, hh);
-                let corner = matches!(drag.part, Part::Corner(_));
+                let corner = matches!(part, Part::Corner(_));
                 if corner {
                     let held = local[(k + 2) % 4];
                     (x0, x1) = (held[0].min(q[0]), held[0].max(q[0]));
@@ -197,6 +222,77 @@ impl EditBox {
 /// long for the ratio grows the other.
 fn fit_aspect(w: f64, h: f64, r: f64) -> (f64, f64) {
     if w / r >= h { (w, w / r) } else { (h * r, h) }
+}
+
+impl BoxDrag {
+    /// Where the handle dragged would be with the pointer at `p`: as far from where it was as
+    /// the pointer is from where the drag began.
+    fn handle_to(&self, p: [f64; 2]) -> [f64; 2] {
+        let at = self.start.handle(self.part);
+        [at[0] + p[0] - self.from[0], at[1] + p[1] - self.from[1]]
+    }
+
+    /// [`EditBox::dragged`], what is dragged sticking to `targets`' lines as `sticky` says
+    /// (which this keeps up to date), within `tol` (the snapping distance, negative for none):
+    /// a box moved, by its edges and center (the rectangle's round it, when it is turned); a
+    /// corner or an edge, itself. A snap that would leave the box thinner than `tol` is not
+    /// made. With the lines it is stuck to. (A turn does not snap, nor a new box.)
+    pub fn snapped(
+        &self,
+        p: [f64; 2],
+        aspect: Option<f64>,
+        sticky: &mut Sticky,
+        targets: &SnapTargets,
+        tol: f64,
+    ) -> (EditBox, Guides) {
+        let (s, part) = (self.start, self.part);
+        let turn = Affine::rotate(s.angle);
+        let [hw, hh] = [s.size[0] * 0.5, s.size[1] * 0.5];
+        let Some(inv) = s.frame().inverse() else { return (s, Guides::default()) };
+        match part {
+            Part::Move => {
+                let d = [p[0] - self.from[0], p[1] - self.from[1]];
+                let (d, guides) = snap::moved(sticky, d, None, &FRect::bounding(&s.corners()), targets, tol);
+                (EditBox::dragged(self, [self.from[0] + d[0], self.from[1] + d[1]], aspect), guides)
+            }
+            Part::Corner(k) => {
+                let (at, to) = (s.handle(part), self.handle_to(p));
+                let Some(r) = aspect else {
+                    let refused = |axis: usize, t: f64| {
+                        let mut q = to;
+                        q[axis] = t;
+                        let b = s.with_handle(part, q, None);
+                        b.size[0] < tol || b.size[1] < tol
+                    };
+                    let (q, guides) = snap::free_point(sticky, to, at, targets, tol, refused);
+                    return (s.with_handle(part, q, None), guides);
+                };
+                // Keeping the ratio, the corner moves along the line from the one held through
+                // where it keeps it, on the pointer's side of the held corner, by how tall the
+                // box is.
+                let held = [[hw, hh], [-hw, hh], [-hw, -hh], [hw, -hh]][k];
+                let q = inv.apply(to);
+                let way = [0, 1].map(|a| if q[a] < held[a] { -1.0 } else { 1.0 });
+                let tall = ((q[0] - held[0]).abs() / r).max((q[1] - held[1]).abs());
+                let from = s.frame().apply(held);
+                let along = turn.apply([way[0] * r, way[1]]);
+                let refused = |h: f64| h * r < tol || h < tol;
+                let (h, guides) = snap::along_line(sticky, from, along, tall, s.size[1], targets, tol, refused);
+                (s.with_handle(part, [from[0] + h * along[0], from[1] + h * along[1]], aspect), guides)
+            }
+            Part::Edge(k) => {
+                // Across itself: its middle moves along the line through the box's center.
+                let axis = if k % 2 == 0 { 1 } else { 0 };
+                let at = [-hh, hw, hh, -hw][k];
+                let q = inv.apply(self.handle_to(p));
+                let along = turn.apply(if axis == 0 { [1.0, 0.0] } else { [0.0, 1.0] });
+                let refused = |v: f64| (v + at).abs() < tol;
+                let (v, guides) = snap::along_line(sticky, s.center, along, q[axis], at, targets, tol, refused);
+                (s.with_handle(part, [s.center[0] + v * along[0], s.center[1] + v * along[1]], aspect), guides)
+            }
+            Part::Rotate | Part::New => (EditBox::dragged(self, p, aspect), Guides::default()),
+        }
+    }
 }
 
 /// The box on screen, in points.
@@ -287,6 +383,47 @@ mod tests {
         let n = EditBox::dragged(&drag, [80.0, 60.0], Some(2.0));
         assert!((n.size[0] / n.size[1] - 2.0).abs() < 1e-9, "{n:?}");
         assert!(close(n.corners()[0], [0.0, 0.0]));
+    }
+
+    #[test]
+    fn a_corner_or_side_dragged_sticks_to_a_line_it_crosses() {
+        use crate::snap::{SnapTargets, Sticky};
+        // 0..100 across, 0..50 down; a line at x = 150.
+        let b = EditBox { center: [50.0, 25.0], size: [100.0, 50.0], angle: 0.0 };
+        let targets = SnapTargets { xs: vec![150.0], ys: vec![] };
+        // Keeping its proportions, the bottom-right corner runs along the diagonal from the
+        // top-left one: 4 short of the line it goes where the pointer puts it; past it, it
+        // stops where the diagonal crosses it.
+        let corner = BoxDrag { part: Part::Corner(2), from: [100.0, 50.0], start: b };
+        let mut sticky = Sticky::default();
+        let (n, g) = corner.snapped([146.0, 73.0], Some(2.0), &mut sticky, &targets, 5.0);
+        assert!(close(n.corners()[2], [146.0, 73.0]) && g.xs.is_empty(), "{n:?}");
+        let (n, g) = corner.snapped([153.0, 76.5], Some(2.0), &mut sticky, &targets, 5.0);
+        assert!(close(n.corners()[2], [150.0, 75.0]) && g.xs == [150.0], "{n:?}");
+        // Its right side moves across only, wherever the pointer goes up or down.
+        let side = BoxDrag { part: Part::Edge(1), from: [100.0, 25.0], start: b };
+        let mut sticky = Sticky::default();
+        let (n, _) = side.snapped([147.0, 40.0], None, &mut sticky, &targets, 5.0);
+        assert!((n.corners()[2][0] - 147.0).abs() < 1e-9, "{n:?}");
+        let (n, g) = side.snapped([152.0, 40.0], None, &mut sticky, &targets, 5.0);
+        assert!((n.corners()[2][0] - 150.0).abs() < 1e-9 && g.xs == [150.0], "{n:?}");
+    }
+
+    #[test]
+    fn a_handle_grabbed_beside_it_moves_as_far_as_the_pointer_without_jumping() {
+        let b = EditBox { center: [50.0, 50.0], size: [100.0, 100.0], angle: 0.3 };
+        let same = |n: EditBox| n.corners().iter().zip(b.corners()).all(|(&p, q)| close(p, q));
+        // Grabbed 3 pixels inside the bottom-right corner, and 2 off the right side's middle.
+        let inside = [b.corners()[2][0] - 3.0, b.corners()[2][1] - 3.0];
+        let corner = BoxDrag { part: Part::Corner(2), from: inside, start: b };
+        assert!(same(EditBox::dragged(&corner, inside, None)), "the corner jumped to the pointer");
+        let moved = EditBox::dragged(&corner, [inside[0] + 10.0, inside[1] + 5.0], None);
+        let c = b.corners()[2];
+        assert!(close(moved.corners()[2], [c[0] + 10.0, c[1] + 5.0]), "{moved:?}");
+        let side = b.handle(Part::Edge(1));
+        let beside = [side[0] + 2.0, side[1]];
+        let edge = BoxDrag { part: Part::Edge(1), from: beside, start: b };
+        assert!(same(EditBox::dragged(&edge, beside, None)), "the side jumped to the pointer");
     }
 
     #[test]

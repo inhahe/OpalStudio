@@ -120,8 +120,8 @@ pub fn canvas_ui(ui: &mut egui::Ui, st: &mut AppState, id: DocId) {
     let threshold = opal_core::mask::level((st.prefs.f64("selection.threshold") / 100.0) as f32);
     let overlay_opacity = (st.prefs.f64("selection.overlay_opacity") / 100.0) as f32;
     let overlay = st.prefs.bool("selection.overlay").then_some(overlay_opacity);
-    let snapping = st.prefs.bool("transform.snapping");
-    let snap_points = st.prefs.f64("transform.snap_distance") as f32;
+    // (At a zoom of 1: divided by the view's, once it is known, below.)
+    let snapping = crate::snap::Snapping::of(&st.prefs, ppp, 1.0);
     let palette = st.palette;
     let unit = st.unit();
     let space = ctx.input(|i| i.key_down(Key::Space)) && !ctx.egui_wants_keyboard_input();
@@ -230,8 +230,8 @@ pub fn canvas_ui(ui: &mut egui::Ui, st: &mut AppState, id: DocId) {
     {
         d.select_only(l);
     }
+    let snapping = crate::snap::Snapping { distance: snapping.distance / f64::from(d.view.zoom), ..snapping };
     if tool == ToolId::Move && !boxed {
-        let snap = if snapping { f64::from(snap_points * ppp / d.view.zoom) } else { -1.0 };
         let pick = ms.bool("move.pick");
         if response.clicked()
             && pick
@@ -254,23 +254,23 @@ pub fn canvas_ui(ui: &mut egui::Ui, st: &mut AppState, id: DocId) {
             match crate::move_tool::locked_in_selected_layers(d) {
                 Some(name) => notice = Some(format!("\"{name}\" is locked, so it cannot be moved. Unlock it first.")),
                 None => {
-                    let bounds = d.selected_layers_bounds();
-                    let m = crate::move_tool::MoveDrag { from, bounds, guides: Default::default(), shown: None };
+                    let m = crate::move_tool::MoveDrag::new(from, d.selected_layers_bounds());
                     d.drag = Some(Drag::Move(m));
                 }
             }
         }
-        if let Some(drag) = crate::move_tool::moving(d).cloned()
+        if let Some(mut drag) = crate::move_tool::moving(d).cloned()
             && response.dragged_by(PointerButton::Primary)
             && let Some(p) = response.interact_pointer_pos()
         {
-            let (delta, guides) =
-                d.move_delta(&drag, to_doc(p, &d.view), modifiers.shift, if modifiers.alt { -1.0 } else { snap });
+            let to = to_doc(p, &d.view);
+            let (delta, guides) = d.move_delta(&mut drag, to, modifiers.shift, snapping.distance(modifiers.alt));
             // Only a change of place redraws (holding still costs nothing).
             if drag.shown != Some(delta) {
                 d.move_selected_layers_to(delta);
             }
             if let Some(Drag::Move(m)) = &mut d.drag {
+                m.sticky = drag.sticky;
                 m.guides = guides;
                 m.shown = Some(delta);
             }
@@ -287,7 +287,7 @@ pub fn canvas_ui(ui: &mut egui::Ui, st: &mut AppState, id: DocId) {
     if tool == ToolId::Select && !boxed {
         let v = d.view;
         let to_screen = |p: [f64; 2]| rect.min + v.to_screen(Vec2::new(p[0] as f32, p[1] as f32)) / ppp;
-        crate::select_tool::canvas(&ctx, d, &response, &|p| to_doc(p, &v), &to_screen, select);
+        crate::select_tool::canvas(&ctx, d, &response, &|p| to_doc(p, &v), &to_screen, select, snapping);
     } else {
         // The tool changed (or Space made it the hand) mid-drag: the drag is given up.
         if matches!(d.drag, Some(Drag::Select(_) | Drag::Shape(_))) {
@@ -635,8 +635,11 @@ pub fn canvas_ui(ui: &mut egui::Ui, st: &mut AppState, id: DocId) {
     {
         crate::outline_tool::draw_symmetry(ui, &s, palette.accent, rect, &to_screen);
     }
-    if let Some(Drag::Move(m)) = &d.drag {
-        draw_guides(ui, &m.guides, rect, &to_screen);
+    match &d.drag {
+        Some(Drag::Move(m)) => draw_guides(ui, &m.guides, rect, &to_screen),
+        Some(Drag::Select(s)) => draw_guides(ui, &s.guides, rect, &to_screen),
+        Some(Drag::Shape(s)) => draw_guides(ui, &s.guides, rect, &to_screen),
+        _ => {}
     }
     if tool == ToolId::Object && !boxed {
         crate::object_tool::draw(ui, d, object_frame, palette.accent, rect, &to_screen);
@@ -881,8 +884,8 @@ fn stepped(a: f32, step: f32) -> f32 {
     k * step
 }
 
-/// The snap lines a drag is using, across the whole view.
-pub fn draw_guides(ui: &egui::Ui, guides: &crate::transform::Guides, rect: Rect, to_screen: &dyn Fn([f64; 2]) -> Pos2) {
+/// The snap lines what a drag moves is stuck to, across the whole view.
+pub fn draw_guides(ui: &egui::Ui, guides: &crate::snap::Guides, rect: Rect, to_screen: &dyn Fn([f64; 2]) -> Pos2) {
     let painter = ui.painter().with_clip_rect(rect);
     let stroke = Stroke::new(1.0, Color32::from_rgb(230, 60, 200));
     for line in guide_lines(guides, rect, to_screen) {
@@ -891,7 +894,7 @@ pub fn draw_guides(ui: &egui::Ui, guides: &crate::transform::Guides, rect: Rect,
 }
 
 /// Where `guides` are drawn: each across the whole view `rect`, however the view turns it.
-fn guide_lines(guides: &crate::transform::Guides, rect: Rect, to_screen: &dyn Fn([f64; 2]) -> Pos2) -> Vec<[Pos2; 2]> {
+fn guide_lines(guides: &crate::snap::Guides, rect: Rect, to_screen: &dyn Fn([f64; 2]) -> Pos2) -> Vec<[Pos2; 2]> {
     // Each through two of its points far apart, whose direction keeps its precision far out.
     const FAR: f64 = 1e4;
     let xs = guides.xs.iter().map(|&x| across(rect, to_screen([x, -FAR]), to_screen([x, FAR])));
@@ -963,7 +966,7 @@ mod tests {
         v.viewport = Vec2::new(400.0, 300.0);
         v.turn_to(90.0);
         let to_screen = |p: [f64; 2]| view.min + v.to_screen(Vec2::new(p[0] as f32, p[1] as f32));
-        let guides = crate::transform::Guides { xs: vec![100.0], ..Default::default() };
+        let guides = crate::snap::Guides { xs: vec![100.0], ..Default::default() };
         let [[a, b]] = guide_lines(&guides, view, &to_screen)[..] else { panic!("one line") };
         assert!((a.y - b.y).abs() < 1e-3 && a.x.min(b.x) <= view.left() && a.x.max(b.x) >= view.right(), "{a:?} {b:?}");
     }

@@ -14,6 +14,7 @@ use crate::clipboard::Pasted;
 use crate::doc::{DocState, Pending};
 use crate::image_ops::Drawing;
 use crate::memory::Allowance;
+use crate::snap::{self, Guides, SnapTargets, Sticky};
 use opal_core::document::{
     BoxNumber, Document, ImageObject, Layer, LayerContent, LayerId, Object, ObjectId, ObjectKind, PixelObject, Placed,
     Placement, Position,
@@ -119,13 +120,20 @@ pub enum Handle {
     Edge(usize),
 }
 
-/// A drag in progress: what is dragged, where it began (document pixels), and the box's
-/// transform then.
+/// A drag in progress: what is dragged, where it began (document pixels), the box's
+/// transform then, and how what it drags sticks to snap lines.
 #[derive(Clone, Copy, Debug)]
 pub struct Drag {
     pub handle: Handle,
     pub from: [f64; 2],
     pub start: Affine,
+    pub sticky: Sticky,
+}
+
+impl Drag {
+    pub fn new(handle: Handle, from: [f64; 2], start: Affine) -> Drag {
+        Drag { handle, from, start, sticky: Sticky::default() }
+    }
 }
 
 /// The pointer and keys during a drag, and the settings that shape it.
@@ -137,24 +145,11 @@ pub struct DragInput {
     pub alt: bool,
     pub aspect_locked: bool,
     pub snapping: bool,
-    /// How close (document pixels) an edge must come to snap.
+    /// How far (document pixels) the pointer must go past a line before what is stuck to it
+    /// lets go.
     pub snap_distance: f64,
     /// Shift rotates in steps of this many radians.
     pub rotate_step: f64,
-}
-
-/// Lines to snap to: x coordinates of vertical lines and y coordinates of horizontal ones.
-#[derive(Clone, Debug, Default)]
-pub struct SnapTargets {
-    pub xs: Vec<f64>,
-    pub ys: Vec<f64>,
-}
-
-/// The snap lines a drag ended on, to show.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Guides {
-    pub xs: Vec<f64>,
-    pub ys: Vec<f64>,
 }
 
 /// The box as numbers: where the frame's top-left corner is (document pixels), its size in
@@ -296,8 +291,10 @@ impl Session {
         m.then(Affine::translate(after.x - x, after.y - y))
     }
 
-    /// Where the box would be with the drag `drag` at `input`, and the snap lines used.
-    pub fn dragged(&self, drag: &Drag, input: &DragInput, targets: &SnapTargets) -> (Affine, Guides) {
+    /// Where the box would be with the drag `drag` at `input`, what it drags sticking to
+    /// `targets`' lines as `drag.sticky` says (which this keeps up to date), and the snap
+    /// lines it is stuck to.
+    pub fn dragged(&self, drag: &mut Drag, input: &DragInput, targets: &SnapTargets) -> (Affine, Guides) {
         let start = drag.start;
         let Some(inv) = start.inverse() else { return (start, Guides::default()) };
         let snapping = input.snapping != input.alt;
@@ -308,20 +305,18 @@ impl Session {
         match drag.handle {
             Handle::Move => {
                 let mut d = [input.pointer[0] - drag.from[0], input.pointer[1] - drag.from[1]];
-                if input.shift {
+                let along = input.shift.then(|| {
                     d = constrain(d);
-                }
-                let moved = start.then(Affine::translate(d[0], d[1]));
-                let b = moved.bounds(&frame);
-                let (sx, gx) = snap(&[b.x0, (b.x0 + b.x1) * 0.5, b.x1], &targets.xs, tol);
-                let (sy, gy) = snap(&[b.y0, (b.y0 + b.y1) * 0.5, b.y1], &targets.ys, tol);
-                let mut m = moved.then(Affine::translate(sx, sy));
+                    line_of(d)
+                });
+                let (d, guides) = snap::moved(&mut drag.sticky, d, along, &start.bounds(&frame), targets, tol);
+                let mut m = start.then(Affine::translate(d[0], d[1]));
                 // A box on the pixel grid stays on it, so a paste at its own size stays crisp.
                 if start.grid_map().is_some() {
                     m.e = m.e.round();
                     m.f = m.f.round();
                 }
-                (m, Guides { xs: gx.into_iter().collect(), ys: gy.into_iter().collect() })
+                (m, guides)
             }
             Handle::Rotate => {
                 let c = start.apply(center);
@@ -354,20 +349,37 @@ impl Session {
                 let d0 = [grabbed[0] - held[0], grabbed[1] - held[1]];
                 let ratio = |num: f64, den: f64| if den.abs() < 1e-12 { 1.0 } else { num / den };
                 let locked = input.aspect_locked != input.shift;
-                let p = inv.apply(to);
-                let d = [p[0] - held[0], p[1] - held[1]];
-                // The scales with the pointer where it is, and with the dragged point snapped.
-                let (unsnapped, snapped) = if corner && !locked {
-                    // The dragged point goes wherever the pointer does: each coordinate snaps.
-                    let (sx, _) = snap(&[to[0]], &targets.xs, tol);
-                    let (sy, _) = snap(&[to[1]], &targets.ys, tol);
-                    let q = inv.apply([to[0] + sx, to[1] + sy]);
-                    let unsnapped = (ratio(d[0], d0[0]), ratio(d[1], d0[1]));
-                    (unsnapped, (ratio(q[0] - held[0], d0[0]), ratio(q[1] - held[1], d0[1])))
+                // No snap is made that would leave the box thinner than the snapping distance
+                // (onto or near a line through the held point): it would squash it flat. How
+                // far the dragged point lies from the held one, along each of the box's sides
+                // that the drag scales, in the document.
+                let side = |k: f64, axis: usize| {
+                    let length = if axis == 0 { start.a.hypot(start.b) } else { start.c.hypot(start.d) };
+                    (k * d0[axis]).abs() * length
+                };
+                let flat =
+                    |(kx, ky): (f64, f64)| (d0[0] != 0.0 && side(kx, 0) < tol) || (d0[1] != 0.0 && side(ky, 1) < tol);
+                let ((kx, ky), guides) = if corner && !locked {
+                    // The dragged point goes wherever the pointer does: each coordinate sticks.
+                    let scales = |q: [f64; 2]| {
+                        let q = inv.apply(q);
+                        (ratio(q[0] - held[0], d0[0]), ratio(q[1] - held[1], d0[1]))
+                    };
+                    let refused = |axis: usize, t: f64| {
+                        let mut q = to;
+                        q[axis] = t;
+                        flat(scales(q))
+                    };
+                    let (q, guides) = snap::free_point(&mut drag.sticky, to, at, targets, tol, refused);
+                    // Each snap alone leaves the box wide enough, but the two together might
+                    // not (on a turned box): then neither is made.
+                    if flat(scales(q)) { (scales(to), Guides::default()) } else { (scales(q), guides) }
                 } else {
                     // One scale moves the dragged point, along the line from the held point
                     // through it (an edge's midpoint and the one opposite share the frame's
                     // middle line, so an edge moves along it however the lock is set).
+                    let p = inv.apply(to);
+                    let d = [p[0] - held[0], p[1] - held[1]];
                     let s = if corner {
                         // The pointer projected onto the diagonal through the held point.
                         (d[0] * d0[0] + d[1] * d0[1]) / (d0[0] * d0[0] + d0[1] * d0[1]).max(1e-12)
@@ -381,29 +393,13 @@ impl Session {
                         (false, 0) => (1.0, s),
                         (false, _) => (s, 1.0),
                     };
-                    (scales(s), scales(snap_along(h, [at[0] - h[0], at[1] - h[1]], s, targets, tol)))
+                    let along = [at[0] - h[0], at[1] - h[1]];
+                    let refused = |s: f64| flat(scales(s));
+                    let (s, guides) = snap::along_line(&mut drag.sticky, h, along, s, 1.0, targets, tol, refused);
+                    (scales(s), guides)
                 };
-                // Not snapped where that would leave the box thinner than the snapping
-                // distance (onto or near a line through the held point): it would squash it
-                // flat. How far the dragged point then lies from the held one, along each of
-                // the box's sides that the drag scales, in the document.
-                let side = |k: f64, axis: usize| {
-                    let length = if axis == 0 { start.a.hypot(start.b) } else { start.c.hypot(start.d) };
-                    (k * d0[axis]).abs() * length
-                };
-                let flat =
-                    |(kx, ky): (f64, f64)| (d0[0] != 0.0 && side(kx, 0) < tol) || (d0[1] != 0.0 && side(ky, 1) < tol);
-                let (kx, ky) = if flat(snapped) { unsnapped } else { snapped };
                 let keep = |k: f64| if k.abs() < MIN_SCALE { MIN_SCALE.copysign(k) } else { k };
-                let m = Affine::scale(keep(kx), keep(ky)).about(held[0], held[1]).then(start);
-                // The lines the dragged point ended on (not those it would have, when the
-                // smallest scale stopped it short of them).
-                let c = m.apply(grabbed);
-                let on = |v: f64, lines: &[f64]| -> Vec<f64> {
-                    let hit = |t: f64| tol >= 0.0 && (t - v).abs() <= 1e-9 * t.abs().max(1.0);
-                    lines.iter().copied().find(|&t| hit(t)).into_iter().collect()
-                };
-                (m, Guides { xs: on(c[0], &targets.xs), ys: on(c[1], &targets.ys) })
+                (Affine::scale(keep(kx), keep(ky)).about(held[0], held[1]).then(start), guides)
             }
         }
     }
@@ -466,70 +462,16 @@ pub(crate) fn constrain([x, y]: [f64; 2]) -> [f64; 2] {
     }
 }
 
-/// The smallest shift that brings one of `values` onto one of `targets`, if one is within
-/// `tol`, with the target it lands on.
-pub(crate) fn snap(values: &[f64], targets: &[f64], tol: f64) -> (f64, Option<f64>) {
-    let mut best: Option<(f64, f64)> = None;
-    for &v in values {
-        for &t in targets {
-            let d = t - v;
-            if d.abs() <= tol && best.is_none_or(|(b, _)| d.abs() < b.abs()) {
-                best = Some((d, t));
-            }
-        }
+/// The direction of the line a move kept horizontal, vertical or diagonal (`d`, as
+/// [`constrain`] keeps it) goes along: the same whichever way along it.
+pub(crate) fn line_of(d: [f64; 2]) -> [f64; 2] {
+    if d[1] == 0.0 {
+        [1.0, 0.0]
+    } else if d[0] == 0.0 {
+        [0.0, 1.0]
+    } else {
+        [1.0, (d[0] * d[1]).signum()]
     }
-    best.map_or((0.0, None), |(d, t)| (d, Some(t)))
-}
-
-/// For a point at `from + s · along` that only moves along that line, as `s` changes: the
-/// `s` that puts it on the nearest of `targets`' lines within `tol` of it, measured by how
-/// far the point moves, or `s` itself when none is.
-fn snap_along(from: [f64; 2], along: [f64; 2], s: f64, targets: &SnapTargets, tol: f64) -> f64 {
-    let length = along[0].hypot(along[1]);
-    let mut best: Option<(f64, f64)> = None;
-    for (axis, lines) in [(0, &targets.xs), (1, &targets.ys)] {
-        // A line parallel to the motion is never reached (and when it is the point's line,
-        // the point is on it wherever it moves).
-        if along[axis] == 0.0 {
-            continue;
-        }
-        for &t in lines {
-            let at = (t - from[axis]) / along[axis];
-            let moved = (at - s).abs() * length;
-            if moved <= tol && best.is_none_or(|(b, _)| moved < b) {
-                best = Some((moved, at));
-            }
-        }
-    }
-    best.map_or(s, |(_, at)| at)
-}
-
-/// The lines things snap to: the canvas's edges and center, and the edges and centers of
-/// the visible layers other than `except`.
-pub fn snap_targets(doc: &Document, except: &[LayerId]) -> SnapTargets {
-    // Layers that show: hidden groups hide everything inside them.
-    fn walk(layers: &[Arc<Layer>], except: &[LayerId], t: &mut SnapTargets) {
-        for l in layers {
-            if !l.visible {
-                continue;
-            }
-            match l.children() {
-                Some(c) => walk(c, except, t),
-                None => {
-                    if !except.contains(&l.id)
-                        && let Some(b) = l.bounds()
-                    {
-                        t.xs.extend([b.x0, b.center()[0], b.x1]);
-                        t.ys.extend([b.y0, b.center()[1], b.y1]);
-                    }
-                }
-            }
-        }
-    }
-    let c = doc.canvas.rect().to_f();
-    let mut t = SnapTargets { xs: vec![c.x0, c.center()[0], c.x1], ys: vec![c.y0, c.center()[1], c.y1] };
-    walk(&doc.layers, except, &mut t);
-    t
 }
 
 /// The object `id` in layer `layer` of `doc`, for changing.
@@ -1669,7 +1611,7 @@ mod tests {
         img.set_pixel(37, 37, opal_core::tile::pixel_from_f32([1.0; 4]));
         doc.insert(Position { parent: Some(g), index: 0 }, Layer::new_raster(ids.layer(), ids.object(), "x", img))
             .unwrap();
-        let t = snap_targets(&doc, &[]);
+        let t = snap::snap_targets(&doc, &[], None);
         assert!(!t.xs.contains(&37.0), "{:?}", t.xs);
     }
 
@@ -1717,20 +1659,25 @@ mod tests {
         assert!((top(wider) - 2.0 * top(m)).abs() < 1e-9);
     }
 
+    /// Where the box goes as `drag` follows the pointer through `inputs`, after each.
+    fn through(s: &Session, drag: &mut Drag, inputs: &[DragInput], targets: &SnapTargets) -> Vec<(Affine, Guides)> {
+        inputs.iter().map(|i| s.dragged(drag, i, targets)).collect()
+    }
+
     #[test]
     fn a_corner_grabbed_off_center_moves_with_the_pointer_without_jumping() {
         let s = session(FRect::new(0.0, 0.0, 100.0, 100.0), Affine::IDENTITY);
         // Grabbed 5 pixels inside the corner, then not moved.
-        let drag = Drag { handle: Handle::Corner(2), from: [95.0, 95.0], start: s.current };
-        let (m, _) = s.dragged(&drag, &input([95.0, 95.0]), &SnapTargets::default());
+        let mut drag = Drag::new(Handle::Corner(2), [95.0, 95.0], s.current);
+        let (m, _) = s.dragged(&mut drag, &input([95.0, 95.0]), &SnapTargets::default());
         assert!(close(m.apply([100.0, 100.0]), [100.0, 100.0]), "the corner jumped to the pointer");
     }
 
     #[test]
     fn a_corner_drag_scales_about_the_opposite_corner_keeping_the_aspect() {
         let s = session(FRect::new(0.0, 0.0, 100.0, 50.0), Affine::translate(10.0, 10.0));
-        let drag = Drag { handle: Handle::Corner(2), from: [110.0, 60.0], start: s.current };
-        let (m, _) = s.dragged(&drag, &input([210.0, 70.0]), &SnapTargets::default());
+        let drag = Drag::new(Handle::Corner(2), [110.0, 60.0], s.current);
+        let (m, _) = s.dragged(&mut drag.clone(), &input([210.0, 70.0]), &SnapTargets::default());
         let mut s2 = session(s.frame, m);
         s2.current = m;
         let c = s2.corners();
@@ -1738,16 +1685,17 @@ mod tests {
         let p = s2.params();
         assert!((p.width / p.height - 2.0).abs() < 1e-9, "aspect kept: {p:?}");
         // Shift frees it: the corner follows the pointer.
-        let (m, _) = s.dragged(&drag, &DragInput { shift: true, ..input([210.0, 70.0]) }, &SnapTargets::default());
+        let shifted = DragInput { shift: true, ..input([210.0, 70.0]) };
+        let (m, _) = s.dragged(&mut drag.clone(), &shifted, &SnapTargets::default());
         assert!(close(m.apply([100.0, 50.0]), [210.0, 70.0]));
     }
 
     #[test]
     fn an_edge_drag_with_the_lock_open_scales_one_side() {
         let s = session(FRect::new(0.0, 0.0, 100.0, 50.0), Affine::IDENTITY);
-        let drag = Drag { handle: Handle::Edge(1), from: [100.0, 25.0], start: s.current };
+        let mut drag = Drag::new(Handle::Edge(1), [100.0, 25.0], s.current);
         let free = DragInput { aspect_locked: false, ..input([150.0, 40.0]) };
-        let (m, _) = s.dragged(&drag, &free, &SnapTargets::default());
+        let (m, _) = s.dragged(&mut drag, &free, &SnapTargets::default());
         assert!(close(m.apply([100.0, 50.0]), [150.0, 50.0]), "only the width changes");
         assert!(close(m.apply([0.0, 0.0]), [0.0, 0.0]), "the left edge stays");
     }
@@ -1755,92 +1703,134 @@ mod tests {
     #[test]
     fn ctrl_scales_about_the_center() {
         let s = session(FRect::new(0.0, 0.0, 100.0, 100.0), Affine::IDENTITY);
-        let drag = Drag { handle: Handle::Corner(2), from: [100.0, 100.0], start: s.current };
-        let (m, _) = s.dragged(&drag, &DragInput { ctrl: true, ..input([150.0, 150.0]) }, &SnapTargets::default());
+        let mut drag = Drag::new(Handle::Corner(2), [100.0, 100.0], s.current);
+        let (m, _) = s.dragged(&mut drag, &DragInput { ctrl: true, ..input([150.0, 150.0]) }, &SnapTargets::default());
         assert!(close(m.apply([50.0, 50.0]), [50.0, 50.0]));
         assert!(close(m.apply([100.0, 100.0]), [150.0, 150.0]));
     }
 
     #[test]
-    fn moves_snap_and_shift_rotation_steps() {
+    fn a_moved_box_sticks_to_a_line_it_crosses_not_one_it_comes_near() {
+        // 0..100 across, moved by its middle; the snapping distance is 5.
         let s = session(FRect::new(0.0, 0.0, 100.0, 100.0), Affine::IDENTITY);
         let targets = SnapTargets { xs: vec![500.0], ys: vec![] };
-        let drag = Drag { handle: Handle::Move, from: [50.0, 50.0], start: s.current };
-        let snapping = DragInput { snapping: true, ..input([447.0, 50.0]) };
-        let (m, g) = s.dragged(&drag, &snapping, &targets);
-        assert_eq!((m.e, m.f), (400.0, 0.0), "the right edge snaps to 500");
-        assert_eq!(g.xs, vec![500.0]);
-        let (m, _) = s.dragged(&drag, &DragInput { alt: true, ..snapping }, &targets);
-        assert_eq!(m.e, 397.0, "Alt turns snapping off for the drag");
+        let on = |x: f64| DragInput { snapping: true, ..input([x, 50.0]) };
+        let mut drag = Drag::new(Handle::Move, [50.0, 50.0], s.current);
+        let moves = through(&s, &mut drag, &[on(447.0), on(452.0), on(455.0), on(456.0)], &targets);
+        let e: Vec<f64> = moves.iter().map(|(m, _)| m.e).collect();
+        // Its right edge 3 short of the line: no jump. Crossed, on it, until the pointer is
+        // more than 5 past; then with the pointer exactly.
+        assert_eq!(e, [397.0, 400.0, 400.0, 406.0]);
+        let guides: Vec<Vec<f64>> = moves.into_iter().map(|(_, g)| g.xs).collect();
+        assert_eq!(guides, [vec![], vec![500.0], vec![500.0], vec![]], "the line is shown while stuck to it");
+        // Alt turns snapping off for the drag.
+        let mut drag = Drag::new(Handle::Move, [50.0, 50.0], s.current);
+        let (m, _) = s.dragged(&mut drag, &DragInput { alt: true, ..on(452.0) }, &targets);
+        assert_eq!(m.e, 402.0);
 
-        let drag = Drag { handle: Handle::Rotate, from: [150.0, 50.0], start: s.current };
-        let (m, _) = s.dragged(&drag, &DragInput { shift: true, ..input([140.0, 90.0]) }, &targets);
+        let mut drag = Drag::new(Handle::Rotate, [150.0, 50.0], s.current);
+        let (m, _) = s.dragged(&mut drag, &DragInput { shift: true, ..input([140.0, 90.0]) }, &targets);
         let angle = m.b.atan2(m.a).to_degrees();
         assert!((angle - 30.0).abs() < 1e-9, "steps of 15°: {angle}");
     }
 
     #[test]
-    fn a_scaled_corner_or_edge_lands_on_the_line_it_snaps_to() {
+    fn a_box_that_begins_on_a_line_stays_until_the_pointer_is_the_snapping_distance_away() {
+        // Its left edge on the canvas's, and its top: each holds on its own.
+        let s = session(FRect::new(0.0, 0.0, 100.0, 100.0), Affine::IDENTITY);
+        let targets = SnapTargets { xs: vec![0.0], ys: vec![0.0] };
+        let on = |p: [f64; 2]| DragInput { snapping: true, ..input(p) };
+        let mut drag = Drag::new(Handle::Move, [50.0, 50.0], s.current);
+        let moves = through(&s, &mut drag, &[on([53.0, 52.0]), on([46.0, 56.0]), on([44.0, 57.0])], &targets);
+        let at: Vec<[f64; 2]> = moves.iter().map(|(m, _)| [m.e, m.f]).collect();
+        assert_eq!(at, [[0.0, 0.0], [0.0, 6.0], [-6.0, 7.0]]);
+    }
+
+    #[test]
+    fn a_scaled_corner_or_edge_sticks_where_its_line_of_motion_crosses_a_line() {
         let s = session(FRect::new(0.0, 0.0, 100.0, 50.0), Affine::IDENTITY);
         let targets = SnapTargets { xs: vec![500.0], ys: vec![27.0, 242.0] };
         let on = |p: [f64; 2]| DragInput { snapping: true, ..input(p) };
-        // The aspect kept: the corner moves along the diagonal, and stops on whichever line
-        // it is nearer along it.
-        let corner = Drag { handle: Handle::Corner(2), from: [100.0, 50.0], start: s.current };
-        let (m, g) = s.dragged(&corner, &on([497.0, 248.5]), &targets);
-        assert!(close(m.apply([100.0, 50.0]), [500.0, 250.0]), "{:?}", m.apply([100.0, 50.0]));
-        assert_eq!((g.xs, g.ys), (vec![500.0], vec![]));
-        let (m, g) = s.dragged(&corner, &on([480.0, 243.0]), &targets);
-        assert!(close(m.apply([100.0, 50.0]), [484.0, 242.0]), "{:?}", m.apply([100.0, 50.0]));
-        assert_eq!((g.xs, g.ys), (vec![], vec![242.0]));
-        assert!(close(m.apply([0.0, 0.0]), [0.0, 0.0]), "the opposite corner moved");
-        // A wide box's corner 3 pixels from a line across it: reaching that would take the
-        // corner 300 pixels along the diagonal, so it does not snap.
+        // The aspect kept: the corner moves along the diagonal. Near a line, it goes where the
+        // pointer puts it; it stops where it crosses one, and stays until the pointer is 5
+        // past along the diagonal; then it stops on the next.
+        let mut corner = Drag::new(Handle::Corner(2), [100.0, 50.0], s.current);
+        let steps = [on([480.0, 240.0]), on([490.0, 245.0]), on([495.0, 247.5]), on([503.0, 251.5])];
+        let moves = through(&s, &mut corner, &steps, &targets);
+        let at: Vec<[f64; 2]> = moves.iter().map(|(m, _)| m.apply([100.0, 50.0])).collect();
+        let wanted = [[480.0, 240.0], [484.0, 242.0], [495.0, 247.5], [500.0, 250.0]];
+        assert!(at.iter().zip(wanted).all(|(&a, b)| close(a, b)), "{at:?}");
+        let guides: Vec<_> = moves.iter().map(|(_, g)| (g.xs.clone(), g.ys.clone())).collect();
+        assert_eq!(guides[1], (vec![], vec![242.0]));
+        assert_eq!(guides[3], (vec![500.0], vec![]));
+        assert!(close(moves[1].0.apply([0.0, 0.0]), [0.0, 0.0]), "the opposite corner moved");
+        // A wide box's corner, crossing a line across it, lets go 5 pixels past along the
+        // diagonal, though the line is a tenth of that away across it.
         let wide = session(FRect::new(0.0, 0.0, 1000.0, 10.0), Affine::IDENTITY);
-        let far = Drag { handle: Handle::Corner(2), from: [1000.0, 10.0], start: wide.current };
-        let (m, g) = wide.dragged(&far, &on([2000.0, 20.0]), &SnapTargets { xs: vec![], ys: vec![23.0] });
-        assert!(close(m.apply([1000.0, 10.0]), [2000.0, 20.0]), "{:?}", m.apply([1000.0, 10.0]));
-        assert!(g.ys.is_empty());
+        let mut far = Drag::new(Handle::Corner(2), [1000.0, 10.0], wide.current);
+        let line = SnapTargets { xs: vec![], ys: vec![23.0] };
+        let steps = [on([2290.0, 22.9]), on([2302.0, 23.02]), on([2304.0, 23.04]), on([2306.0, 23.06])];
+        let at: Vec<[f64; 2]> =
+            through(&wide, &mut far, &steps, &line).iter().map(|(m, _)| m.apply([1000.0, 10.0])).collect();
+        let wanted = [[2290.0, 22.9], [2300.0, 23.0], [2300.0, 23.0], [2306.0, 23.06]];
+        assert!(at.iter().zip(wanted).all(|(&a, b)| close(a, b)), "{at:?}");
 
-        // Shrunk toward the held corner, which lies on lines of its own, or just past one:
-        // not flattened onto them.
+        // Shrunk toward the held corner, which lies on lines of its own, and past it, or past a
+        // line just beside it: not flattened onto them.
         let at_origin = SnapTargets { xs: vec![0.0, 500.0], ys: vec![0.0, 500.0] };
-        let near = Drag { handle: Handle::Corner(2), from: [100.0, 50.0], start: s.current };
-        let off = session(s.frame, Affine::translate(100.6, 0.0));
-        let near_off = Drag { handle: Handle::Corner(2), from: [200.6, 50.0], start: off.current };
-        let past_one = SnapTargets { xs: vec![100.0], ys: vec![] };
         for aspect_locked in [true, false] {
-            let (m, g) = s.dragged(&near, &DragInput { aspect_locked, ..on([4.0, 2.0]) }, &at_origin);
-            assert!(close(m.apply([100.0, 50.0]), [4.0, 2.0]), "locked {aspect_locked}: {:?}", m.apply([100.0, 50.0]));
-            assert_eq!((g.xs, g.ys), (vec![], vec![]));
-            let (m, _) = off.dragged(&near_off, &DragInput { aspect_locked, ..on([103.6, 1.5]) }, &past_one);
-            let width = m.apply([100.0, 0.0])[0] - m.apply([0.0, 0.0])[0];
-            assert!((width - 3.0).abs() < 1e-6, "locked {aspect_locked}: {width} wide");
+            let mut near = Drag::new(Handle::Corner(2), [100.0, 50.0], s.current);
+            let steps =
+                [DragInput { aspect_locked, ..on([4.0, 2.0]) }, DragInput { aspect_locked, ..on([-4.0, -2.0]) }];
+            for ((m, g), wanted) in
+                through(&s, &mut near, &steps, &at_origin).into_iter().zip([[4.0, 2.0], [-4.0, -2.0]])
+            {
+                let c = m.apply([100.0, 50.0]);
+                assert!(close(c, wanted), "locked {aspect_locked}: {c:?}");
+                assert_eq!((g.xs, g.ys), (vec![], vec![]));
+            }
         }
-        // Turned, the dragged corner snaps onto the held corner's line all the same: that does
+        // A free corner dragged past the held one, across a line just beside it, as it crosses a
+        // line the other way that leaves the box wide enough: that one holds it, the other not.
+        let off = session(s.frame, Affine::translate(100.6, 0.0));
+        let mut near_off = Drag::new(Handle::Corner(2), [200.6, 50.0], off.current);
+        let free = |p: [f64; 2]| DragInput { aspect_locked: false, ..on(p) };
+        let moves = through(
+            &off,
+            &mut near_off,
+            &[free([103.6, 45.0]), free([90.0, 38.0])],
+            &SnapTargets { xs: vec![100.0], ys: vec![40.0] },
+        );
+        let corner: Vec<[f64; 2]> = moves.iter().map(|(m, _)| m.apply([100.0, 50.0])).collect();
+        assert!(close(corner[0], [103.6, 45.0]) && close(corner[1], [90.0, 40.0]), "{corner:?}");
+        assert_eq!((moves[1].1.xs.clone(), moves[1].1.ys.clone()), (vec![], vec![40.0]));
+        // Turned, the dragged corner sticks to the held corner's line all the same: that does
         // not flatten it.
         let turned = session(s.frame, Affine::rotate(30f64.to_radians()));
         let start = turned.current;
         let corner = start.apply([100.0, 50.0]);
-        let free = Drag { handle: Handle::Corner(2), from: corner, start };
-        let (m, g) = turned.dragged(&free, &DragInput { aspect_locked: false, ..on([3.0, corner[1]]) }, &at_origin);
+        let mut free_corner = Drag::new(Handle::Corner(2), corner, start);
+        let (m, g) = turned.dragged(&mut free_corner, &free([-3.0, corner[1]]), &at_origin);
         assert!(m.apply([100.0, 50.0])[0].abs() < 1e-6, "{:?}", m.apply([100.0, 50.0]));
         assert_eq!(g.xs, vec![0.0]);
 
-        // An edge moves one way only: it snaps that way, and shows no line it does not touch.
+        // An edge moves one way only: it sticks that way, and shows no line it does not touch.
         for aspect_locked in [false, true] {
-            let edge = Drag { handle: Handle::Edge(1), from: [100.0, 25.0], start: s.current };
-            let (m, g) = s.dragged(&edge, &DragInput { aspect_locked, ..on([497.0, 26.0]) }, &targets);
-            assert!((m.apply([100.0, 25.0])[0] - 500.0).abs() < 1e-6, "locked {aspect_locked}");
-            assert_eq!((g.xs, g.ys), (vec![500.0], vec![]), "locked {aspect_locked}");
+            let mut edge = Drag::new(Handle::Edge(1), [100.0, 25.0], s.current);
+            let steps =
+                [DragInput { aspect_locked, ..on([497.0, 26.0]) }, DragInput { aspect_locked, ..on([503.0, 26.0]) }];
+            let moves = through(&s, &mut edge, &steps, &targets);
+            let x: Vec<f64> = moves.iter().map(|(m, _)| m.apply([100.0, 25.0])[0]).collect();
+            assert!((x[0] - 497.0).abs() < 1e-6 && (x[1] - 500.0).abs() < 1e-6, "locked {aspect_locked}: {x:?}");
+            assert_eq!((moves[1].1.xs.clone(), moves[1].1.ys.clone()), (vec![500.0], vec![]), "locked {aspect_locked}");
         }
 
-        // Turned, the edge moves at a slant, and still stops on the line.
+        // Turned, the edge moves at a slant: crossing the line in one jump, it stops on it.
         let turned = session(s.frame, Affine::rotate(30f64.to_radians()));
         let start = turned.current;
-        let edge = Drag { handle: Handle::Edge(1), from: start.apply([100.0, 25.0]), start };
-        let free = DragInput { aspect_locked: false, ..on(start.apply([590.0, 25.0])) };
-        let (m, g) = turned.dragged(&edge, &free, &targets);
+        let mut edge = Drag::new(Handle::Edge(1), start.apply([100.0, 25.0]), start);
+        let free = DragInput { aspect_locked: false, ..on(start.apply([600.0, 25.0])) };
+        let (m, g) = turned.dragged(&mut edge, &free, &SnapTargets { xs: vec![500.0], ys: vec![] });
         assert!((m.apply([100.0, 25.0])[0] - 500.0).abs() < 1e-6, "{:?}", m.apply([100.0, 25.0]));
         assert_eq!(g.xs, vec![500.0]);
     }

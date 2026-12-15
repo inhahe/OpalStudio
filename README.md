@@ -87,8 +87,14 @@ cargo test --workspace                     # all tests, interface tests included
   (`metadata`, `set_metadata`), and a JPEG's or PNG's without opening it
   (`file_metadata`, `set_file_metadata`: rewritten in place, no quality lost).
 - **Paste and place.** Ctrl+V pastes an image (from Opal Studio, another program, or an
-  image file copied in Explorer) into a box that moves, scales and rotates it, snapping to
-  the canvas and other layers; Enter places it. A pasted image keeps its own pixels, so it
+  image file copied in Explorer) into a box that moves, scales and rotates it; Enter places
+  it. **Snapping**, here and wherever something is dragged (the Move tool, the Select tool's
+  shapes and their box), is sticky: an edge, a center or the corner dragged stops on an edge
+  or the middle of the canvas, another layer or the selection when it reaches or crosses it,
+  however fast you drag, and stays there, a thin line showing it, until you drag the
+  snapping distance (Preferences › Transform) past it; nothing jumps to a line as it comes
+  near. Alt turns it off or on while dragging (Ctrl while drawing a selection), and the
+  box's button until clicked again. A pasted image keeps its own pixels, so it
   can be resized again later without losing quality. The numbers button by the box (and
   the tool settings) gives its exact position, size and angle, in any unit. *Align to*
   moves the box with one click: into a corner of the canvas (or of the selection, or of
@@ -112,8 +118,9 @@ cargo test --workspace                     # all tests, interface tests included
   placed or opened as layers, is read in the background, the window answering meanwhile
   (Esc cancels it): anything started meanwhile (a dialog, a drag, another box) is
   finished first.
-- **Moving and transforming.** The Move tool drags the selected layers (clicking picks the
-  layer under the pointer; right-click lists every layer there); the arrow keys nudge;
+- **Moving and transforming.** The Move tool drags the selected layers, snapping as the box
+  does (clicking picks the layer under the pointer; right-click lists every layer there);
+  the arrow keys nudge;
   Transform (Ctrl+T) scales and rotates layers, losslessly; Transform Again (Ctrl+Shift+T)
   does the same again, to the layers selected now, and Transform Again as a Copy
   (Ctrl+Shift+Alt+T) to copies, a press at a time, a row or a ring of them. Layer › Align (and the Move
@@ -147,8 +154,10 @@ cargo test --workspace                     # all tests, interface tests included
   as it was beside it. They are kept in the image's file.
 - **Selections** (in progress). A selection can be soft: each pixel is selected from not at
   all to fully, and everything acting on it acts on each pixel that much. So far: the Select
-  tool (M), dragging rectangles and ellipses on whole pixels, or clicking for a single row or
-  column of pixels the canvas across, Shift adding to the selection and Alt taking away; the
+  tool (M), dragging rectangles and ellipses on whole pixels (snapping to the edges of the
+  canvas, the layers, a pasted image's included, and the selection), or clicking for a single
+  row or column of pixels the canvas across, Shift adding to the selection and Alt taking
+  away; the
   Outline tool (L), a loop dragged freehand round what to select, or clicked point by point
   (a drag from the last point bending the side into a curve; Enter closes it, Backspace takes a
   point back), and the last outline edited with it: points dragged, added by a click on a side,

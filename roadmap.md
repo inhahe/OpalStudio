@@ -52,7 +52,9 @@ comes first.
 ## 1. Paste and place (done)
 - Pixel objects and image objects; the resampler (methods, anti-ringing, pyramids for
   shrinking); the canvas as a rectangle; native format version 1.
-- Paste opens the transform box: aspect lock, snapping (Alt and an on-box button), rotate,
+- Paste opens the transform box: aspect lock, snapping (Alt and an on-box button; sticky
+  since 0.43, and to the selection's box too, with the Move tool and the Select tool's
+  shapes and box snapping the same way), rotate,
   fit and fill, Enter and Esc; new layer by default, or into the active layer. Paste in
   Place; paste with no document open; Copy and Copy Merged; Transform (Ctrl+T) on the
   selected layers.

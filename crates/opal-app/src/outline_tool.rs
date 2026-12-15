@@ -1260,12 +1260,7 @@ mod tests {
             shown_for: (0, false),
         }));
         let symmetry = Drag::Symmetry(SymmetryDrag { center: true, edited: None, was: (None, 0.0) });
-        let moving = Drag::Move(crate::move_tool::MoveDrag {
-            from: [0.0, 0.0],
-            bounds: None,
-            guides: Default::default(),
-            shown: None,
-        });
+        let moving = Drag::Move(crate::move_tool::MoveDrag::new([0.0, 0.0], None));
         let drags = [
             (point, Some(EDIT)),
             (reshaping, None),
