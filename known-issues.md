@@ -101,3 +101,72 @@ to see its masks are right.
 each time the editor starts. Waits on a non-Windows build. **Fix:** the keyring stores for
 macOS (`apple-native-keyring-store`) and Linux (the Secret Service, through
 `dbus-secret-service-keyring-store`), chosen by target, as the Windows one is.
+
+## Script and MCP calls wait while the window is minimized
+
+`crates/opal-app/src/server.rs` (the connection thread wakes the interface with
+`ctx.request_repaint()` and the call is carried out between frames) and `app.rs`. Found
+2026-12-15 driving the windowed editor through `opal-studio --mcp`: with its main window
+minimized (`GetWindowRect` -21333,-21333, 158 × 26 at 150 %, though `IsIconic` said no), an
+`open` call had no answer for about four minutes. It ran at once, with the rest of the
+script, the moment the window was restored without being activated
+(`ShowWindow(SW_SHOWNOACTIVATE)`). Probable cause, not yet confirmed: eframe does not run
+`update` while the window is minimized, so no frame comes to carry the call out. **Fix:**
+serve calls whatever the window's state (minimized, covered, on another virtual desktop):
+carry them out off the frame loop when no frame comes, as `headless::serve_windowless`
+does, without spinning while idle; a regression test that minimizes the window and makes a
+call.
+
+## Over the API, `select_subject` ignores what is selected
+
+`crates/opal-app/src/api.rs` (`combine` defaults to `replace`, line ~3313), against
+`state.rs` (~804–808), where the window's button looks within the selection when there is
+one. A rectangle round one figure followed by `select_subject` selected that figure and
+everything else the model found across the picture. Its description says it looks within
+the selection, as the button does. `intersect` also runs the model on the selection's
+bounds alone, which gives much finer edges on a large picture; `API.md` does not say so.
+**Fix:** default `combine` as the button chooses (`intersect` with a selection, `replace`
+without), and say in the method's help that within a selection the model sees only its
+bounds.
+
+## `toggle_visible` with `layers` given changes which layers are selected
+
+`crates/opal-app/src/api.rs` (where a command given `layers` acts on them; the exact place
+not yet looked at). Hiding and showing layers by id from a script left a different layer
+selected afterwards (`Fill`, of `Alice`/`Fill`/`Background`). Showing or hiding a layer
+from a script must not move the user's layer selection. **Fix:** act on the layers given
+without selecting them (or put the selection back), with a test that the selection is
+unchanged.
+
+## The `image` query shows no region, and nothing shows the selection
+
+`crates/opal-app/src/api.rs` (`image`, ~line 4037: the whole canvas or a layer, scaled to
+`max_side`). To look closely at part of a large picture an assistant must ask for all of it
+at `max_side` 8192 and crop it itself; to see what is selected, it must `layer_via_copy`,
+fetch that layer, and undo. **Fix:** a canvas rectangle to show (at its own `max_side`), and
+a way to see the selection (its mask as a grey image, or the canvas under the selection
+overlay).
+
+## `select_object` gives coarse masks on a large picture
+
+`crates/opal-app/src/api.rs` (`select_object_by_args`, ~line 3679), and the AI Object
+tool's model call (not yet looked at). On a 2944 × 1648 picture, a box round a figure about
+270 × 470 gave stair-stepped edges, took in bits of the ground and missed thin parts; adding
+points made it worse (holes, stray specks). The model sees the whole canvas at its own
+input size. **Fix:** run SAM on a crop round the box and points (with a margin), as
+`select_subject` with `intersect` runs on the selection's bounds, so a small object in a
+large picture gets the model's full resolution; the window's tool and the API alike.
+
+## Export writes RGBA even when the image is wholly opaque
+
+`crates/opal-io/src/image_files.rs` (`set_color(png::ColorType::Rgba)`, lines ~222 and
+~666). An opaque RGB picture opened, changed and exported came out RGBA, a quarter larger
+than it need be, and different in kind from what went in. **Fix:** write RGB (8 or 16 bits)
+when every pixel exported is opaque; check the other formats the same way.
+
+## The `layers` query gives no bounds
+
+`crates/opal-app/src/api.rs` (`layer_json`, ~line 4497). Only `place` reports where a placed
+layer's box is; nothing reports where any layer's content lies, so a script must keep track
+of it itself or fetch the layer's pixels. **Fix:** each layer's bounds (of what it holds), and
+for placed layers their box, in `layers`.
