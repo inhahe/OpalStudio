@@ -3795,10 +3795,11 @@ question save the images with a file at once, then ask about those without one i
 save run, `AppState::save_all`, `go_on_saving`, `save_run_answered`): each is made the active
 image as its dialog opens, and the window, drawing on behind the dialog, shows it; over it, a
 note, as the dialog's title, names the image and its place among them (`Save "photo.png" As
-(2 of 3)`: two images imported from one file have one name), near the top of the image's
-canvas (`dialogs::save_run_note_top`: as last drawn; until it is, another image shown, in
-the tabs it comes to the front of), the dialog opening over the window's middle, and the
-ribbon left uncovered. A message shown over the run (a
+(2 of 3)`: two images imported from one file have one name), above the image, near the top
+of the highest canvas shown (`dialogs::save_run_note_top`; above the window's middle for
+the frame an image never drawn is brought to the front): never over the ribbon, nor down
+where the dialog opens, over the window's middle (an image's pane, tiled, may be there). A
+message shown over the run (a
 write failing) is answered before the next image is asked about. The run counts as a dialog
 open (keys, the canvas, scripts' calls and close questions wait for it, and a quit asked
 during the close question's run waits as for the question). A Cancel, or a save refused,

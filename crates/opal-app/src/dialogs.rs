@@ -151,9 +151,9 @@ fn confirm(ctx: &egui::Context, st: &mut AppState) {
 }
 
 /// The save run (see `SaveRun`): goes on with it, and, while it goes on, says which image its
-/// Save As dialog asks about, over that image, near its top (the dialog opening over the
-/// window's middle). Like any dialog, it keeps the window from being used meanwhile; the image
-/// is not dimmed, being what the dialog is about.
+/// Save As dialog asks about, over the canvases, near their top, above that image (the dialog
+/// opening over the window's middle). Like any dialog, it keeps the window from being used
+/// meanwhile; the image is not dimmed, being what the dialog is about.
 fn save_run(ctx: &egui::Context, st: &mut AppState) {
     st.go_on_saving();
     let Some(run) = &st.save_run else { return };
@@ -170,18 +170,18 @@ fn save_run(ctx: &egui::Context, st: &mut AppState) {
 }
 
 /// Where the top middle of the save run's note goes, asking about image `id` in a window whose
-/// content is `window`: a little below the top of the image's canvas, as last drawn. An image
-/// never drawn yet (brought to the front this frame) comes to the front of the tabs of an image
-/// shown now (images open as tabs of the active one), whose canvas stands in for it; with none
-/// shown, about where the ribbon ends.
+/// content is `window`: a little below the top of the highest canvas shown (an image's pane
+/// may be in the window's lower half, under the dialog), above the middle of the image's own
+/// canvas, as last drawn (never drawn yet, as it is the frame it is brought to the front, the
+/// window's middle). With no canvas shown, about where the ribbon ends.
 fn save_run_note_top(st: &AppState, id: crate::doc::DocId, window: egui::Rect) -> egui::Pos2 {
     const BELOW_CANVAS_TOP: f32 = 16.0;
     const BELOW_RIBBON: f32 = 120.0;
     let canvas = |id: &crate::doc::DocId| st.doc(*id).map(|d| d.view.screen_rect).filter(|r| r.is_positive());
-    match canvas(&id).or_else(|| st.shown.iter().find_map(canvas)) {
-        Some(r) => r.center_top() + egui::vec2(0.0, BELOW_CANVAS_TOP),
-        None => window.center_top() + egui::vec2(0.0, BELOW_RIBBON),
-    }
+    let own = canvas(&id);
+    let x = own.map_or(window.center().x, |r| r.center().x);
+    let top = own.into_iter().chain(st.shown.iter().filter_map(canvas)).map(|r| r.top()).reduce(f32::min);
+    egui::pos2(x, top.map_or(window.top() + BELOW_RIBBON, |t| t + BELOW_CANVAS_TOP))
 }
 
 /// A size the New Image dialog offers: its name, its width and height in `unit`, and the
@@ -1479,6 +1479,32 @@ fn gallery(ctx: &egui::Context, st: &mut AppState) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_save_run_s_note_keeps_to_the_top_of_the_canvases_above_the_image_asked_about() {
+        use crate::state::{Background, NewImage};
+        let mut st = AppState::new();
+        for _ in 0..4 {
+            st.create_image(&NewImage { width: 8, height: 8, background: Background::White, resolution: 72.0 });
+        }
+        let window = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1400.0, 860.0));
+        // Tiled two by two below the ribbon, the image asked about bottom right: the note goes
+        // above it, at the canvases' top, not at its own (the window's middle, where the
+        // system's dialog opens).
+        let corners = [[0.0, 130.0, 700.0, 495.0], [700.0, 130.0, 1400.0, 495.0], [0.0, 495.0, 700.0, 860.0]];
+        let rects = corners.iter().chain([&[700.0, 495.0, 1400.0, 860.0]]);
+        for (d, &[x0, y0, x1, y1]) in st.docs.iter_mut().zip(rects) {
+            d.view.screen_rect = egui::Rect::from_min_max(egui::pos2(x0, y0), egui::pos2(x1, y1));
+        }
+        let ids: Vec<_> = st.docs.iter().map(|d| d.id).collect();
+        st.shown.clone_from(&ids);
+        assert_eq!(save_run_note_top(&st, ids[3], window), egui::pos2(1050.0, 146.0));
+        // Never drawn yet (a tab behind another, brought to the front this frame): the window's
+        // middle, not another image's column.
+        st.docs[3].view.screen_rect = egui::Rect::NOTHING;
+        st.shown.pop();
+        assert_eq!(save_run_note_top(&st, ids[3], window), egui::pos2(700.0, 146.0));
+    }
 
     #[test]
     fn time_left_is_said_in_words() {
