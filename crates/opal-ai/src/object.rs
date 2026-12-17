@@ -98,19 +98,14 @@ impl Found {
     /// speck.
     pub fn cleaned(mut self, cells: usize, pointed: &Prompt) -> Found {
         if cells > 1 {
-            let side = MASK_SIDE as f32;
-            let cell = |[u, v]: [f32; 2]| {
-                let at = |w: f32| ((w * side).floor().max(0.0) as usize).min(MASK_SIDE - 1);
-                at(v) * MASK_SIDE + at(u)
-            };
             let mut kept_in = vec![false; MASK_SIDE * MASK_SIDE];
             let mut kept_out = vec![false; MASK_SIDE * MASK_SIDE];
             for p in &pointed.points {
                 let kept = if p.inside { &mut kept_in } else { &mut kept_out };
-                kept[cell(p.at)] = true;
+                kept[cell_at(p.at)] = true;
             }
             if let Some([u0, v0, u1, v1]) = pointed.frame {
-                let (a, b) = (cell([u0.min(u1), v0.min(v1)]), cell([u0.max(u1), v0.max(v1)]));
+                let (a, b) = (cell_at([u0.min(u1), v0.min(v1)]), cell_at([u0.max(u1), v0.max(v1)]));
                 let mut boxed = vec![false; MASK_SIDE * MASK_SIDE];
                 for y in a / MASK_SIDE..=b / MASK_SIDE {
                     for x in a % MASK_SIDE..=b % MASK_SIDE {
@@ -118,9 +113,13 @@ impl Found {
                     }
                 }
                 let mut large = false;
-                each_group(&self.logits, true, |group| {
-                    large |= group.len() >= cells && group.iter().any(|&c| boxed[c]);
-                });
+                let logits = &self.logits;
+                each_group(
+                    |c| logits[c] > 0.0,
+                    |group| {
+                        large |= group.len() >= cells && group.iter().any(|&c| boxed[c]);
+                    },
+                );
                 if !large {
                     kept_in.iter_mut().zip(&boxed).for_each(|(k, &b)| *k |= b);
                 }
@@ -130,17 +129,64 @@ impl Found {
         }
         self
     }
+
+    /// What was found for a box and points (`pointed`), `self`, where it agrees with `boxed`,
+    /// what was found for the box alone, and where a point made it differ: each part where the
+    /// two differ (cells joined by a side or a corner) is `boxed`'s, unless a point `self`
+    /// agrees with is in it or a cell from it (a part a point added, or took away). Seen close
+    /// up, an area the model is unsure of (dark bushes between a figure's jeans) can come out
+    /// speckled for the box and points together where the box alone leaves it clean; and the
+    /// specks, joined to the object by their corners, are not cleaned away.
+    fn agreeing(mut self, boxed: &Found, pointed: &Prompt) -> Found {
+        let n = MASK_SIDE * MASK_SIDE;
+        let differs: Vec<bool> = (0..n).map(|c| (self.logits[c] > 0.0) != (boxed.logits[c] > 0.0)).collect();
+        // Each cell's part (`usize::MAX`: none, the two agreeing there).
+        let mut part = vec![usize::MAX; n];
+        let mut parts = Vec::new();
+        each_group(
+            |c| differs[c],
+            |group| {
+                for &c in group {
+                    part[c] = parts.len();
+                }
+                parts.push(group.to_vec());
+            },
+        );
+        let mut kept = vec![false; parts.len()];
+        for p in pointed.points.iter().filter(|p| (self.logits[cell_at(p.at)] > 0.0) == p.inside) {
+            let (x, y) = (cell_at(p.at) % MASK_SIDE, cell_at(p.at) / MASK_SIDE);
+            for cy in y.saturating_sub(1)..=(y + 1).min(MASK_SIDE - 1) {
+                for cx in x.saturating_sub(1)..=(x + 1).min(MASK_SIDE - 1) {
+                    if let Some(k) = kept.get_mut(part[cy * MASK_SIDE + cx]) {
+                        *k = true;
+                    }
+                }
+            }
+        }
+        for (cells, _) in parts.iter().zip(&kept).filter(|(_, kept)| !**kept) {
+            for &c in cells {
+                self.logits[c] = boxed.logits[c];
+            }
+        }
+        self
+    }
 }
 
-/// Calls `f` with each group of cells of `logits` (a mask's, [`MASK_SIDE`] square) joined by a
-/// side or a corner that are in the object (`inside`; else out of it).
-fn each_group(logits: &[f32], inside: bool, mut f: impl FnMut(&[usize])) {
+/// The mask's cell (its index, row after row) at `(u, v)` in the picture.
+fn cell_at([u, v]: [f32; 2]) -> usize {
+    let side = MASK_SIDE as f32;
+    let at = |w: f32| ((w * side).floor().max(0.0) as usize).min(MASK_SIDE - 1);
+    at(v) * MASK_SIDE + at(u)
+}
+
+/// Calls `f` with each group of a mask's cells ([`MASK_SIDE`] square, row after row) that are
+/// `of` it, joined by a side or a corner.
+fn each_group(of: impl Fn(usize) -> bool, mut f: impl FnMut(&[usize])) {
     let side = MASK_SIDE;
-    let of = |l: f32| (l > 0.0) == inside;
     let mut seen = vec![false; side * side];
     let mut group = Vec::new();
     for start in 0..side * side {
-        if seen[start] || !of(logits[start]) {
+        if seen[start] || !of(start) {
             continue;
         }
         group.clear();
@@ -157,7 +203,7 @@ fn each_group(logits: &[f32], inside: bool, mut f: impl FnMut(&[usize])) {
                     continue;
                 }
                 let b = by as usize * side + bx as usize;
-                if !seen[b] && of(logits[b]) {
+                if !seen[b] && of(b) {
                     seen[b] = true;
                     group.push(b);
                 }
@@ -172,11 +218,14 @@ fn each_group(logits: &[f32], inside: bool, mut f: impl FnMut(&[usize])) {
 /// side of the edge, a logit's worth past it.
 fn flip_small(logits: &mut [f32], cells: usize, inside: bool, kept: &[bool]) {
     let mut flipped = Vec::new();
-    each_group(logits, inside, |group| {
-        if group.len() < cells && !group.iter().any(|&c| kept[c]) {
-            flipped.extend_from_slice(group);
-        }
-    });
+    each_group(
+        |c| (logits[c] > 0.0) == inside,
+        |group| {
+            if group.len() < cells && !group.iter().any(|&c| kept[c]) {
+                flipped.extend_from_slice(group);
+            }
+        },
+    );
     for c in flipped {
         let l = logits[c].abs().max(1.0);
         logits[c] = if inside { -l } else { l };
@@ -209,11 +258,23 @@ pub fn encode(
 }
 
 /// Runs SAM's prompt decoder (loaded as `session`) on what [`encode`] made of a picture, with
-/// what `prompt` points at: the best of the masks it gives (by its own score).
+/// what `prompt` points at: the best of the masks it gives (by its own score). Given a box and
+/// points, the box alone is decoded too, and the answer kept only where the two agree or a
+/// point made them differ ([`Found::agreeing`]).
 pub fn decode(session: &mut Session, embedding: &Embedding, prompt: &Prompt) -> Result<Found, RunError> {
     if prompt.points.is_empty() && prompt.frame.is_none() {
         return Err(RunError::Failed("nothing is pointed at".into()));
     }
+    let found = decode_once(session, embedding, prompt)?;
+    if prompt.frame.is_none() || prompt.points.is_empty() {
+        return Ok(found);
+    }
+    let boxed = decode_once(session, embedding, &Prompt { points: Vec::new(), frame: prompt.frame })?;
+    Ok(found.agreeing(&boxed, prompt))
+}
+
+/// The best of the masks the decoder gives for `prompt` (see [`decode`]).
+fn decode_once(session: &mut Session, embedding: &Embedding, prompt: &Prompt) -> Result<Found, RunError> {
     // In the square's pixels, as the model takes them.
     let side = SIDE as f32;
     let n = prompt.points.len();
@@ -305,6 +366,48 @@ mod tests {
         // A pinhole pointed out of: kept.
         let out = Prompt { points: vec![Point { at: on(60, 60), inside: false }], frame: None };
         assert!(at(&Found::of(logits.clone(), 0.9).cleaned(64, &out), 60, 60) <= 0.0, "the hole pointed out of filled");
+    }
+
+    #[test]
+    fn a_box_and_points_keep_what_the_box_alone_does_not_only_where_a_point_made_it() {
+        let side = MASK_SIDE;
+        let on = |x: usize, y: usize| [(x as f32 + 0.5) / side as f32, (y as f32 + 0.5) / side as f32];
+        let mask = |inside: &dyn Fn(usize, usize) -> bool, level: f32| -> Vec<f32> {
+            (0..side * side).map(|i| if inside(i % side, i / side) { level } else { -4.0 }).collect()
+        };
+        let square = |x: usize, y: usize| (50..150).contains(&x) && (50..150).contains(&y);
+        // The box alone: a square, and a bump on its left a point in the object is on.
+        let bump = |x: usize, y: usize| (40..50).contains(&x) && (100..110).contains(&y);
+        let boxed = Found::of(mask(&|x, y| square(x, y) || bump(x, y), 4.0), 0.9);
+        // The box and points: the square without the bump; specks below its corner, joined to
+        // it and each other by corners alone (as an unsure area close up comes out); an arm a
+        // point in the object added; and a notch a point out of it took away.
+        let speck = |x: usize, y: usize| {
+            (x, y) == (150, 150) || (x, y) == (151, 151) || (152..154).contains(&x) && (152..154).contains(&y)
+        };
+        let arm = |x: usize, y: usize| (150..170).contains(&x) && (90..96).contains(&y);
+        let notch = |x: usize, y: usize| (50..60).contains(&x) && (50..60).contains(&y);
+        let both = Found::of(mask(&|x, y| (square(x, y) && !notch(x, y)) || speck(x, y) || arm(x, y), 5.0), 0.95);
+        let pointed = Prompt {
+            points: vec![
+                Point { at: on(100, 100), inside: true },
+                Point { at: on(165, 93), inside: true },
+                Point { at: on(52, 52), inside: false },
+                Point { at: on(45, 105), inside: true },
+            ],
+            frame: Some([0.1, 0.1, 0.7, 0.7]),
+        };
+        let at = |f: &Found, x: usize, y: usize| f.logits[y * side + x];
+        // Cleaning keeps the specks: joined by corners, they are part of the object.
+        assert!(at(&both.clone().cleaned(64, &pointed), 153, 153) > 0.0);
+        let agreed = both.agreeing(&boxed, &pointed);
+        assert!(at(&agreed, 150, 150) <= 0.0 && at(&agreed, 153, 153) <= 0.0, "the specks kept");
+        assert!(at(&agreed, 160, 93) > 0.0, "what a point added taken away");
+        assert!(at(&agreed, 55, 55) <= 0.0, "what a point took away put back");
+        // Where the point's answer disagrees with the point itself, the box's is taken.
+        assert!(at(&agreed, 45, 105) > 0.0, "the box's answer under a point not kept");
+        // Where the two agree, the answer is the box and points' own.
+        assert_eq!((at(&agreed, 100, 100), at(&agreed, 10, 10), agreed.score), (5.0, -4.0, 0.95));
     }
 
     #[test]

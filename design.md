@@ -1103,7 +1103,18 @@ and the box; the brushes, matting and decontamination are to come.
   part under a point in it, a hole under a point out of it, and the parts reaching into its
   box while none of them is as large as *Clean up* (a small object boxed; once the object in
   the box is larger, a speck beside it there is taken away, as seen close up between a
-  figure's legs).
+  figure's legs). Given a box and points (the user's, or with points alone the box round what
+  the canvas showed), the box alone is decoded too, and where the two answers differ the
+  box's is taken, unless a point the answer for both agrees with is in that part or a cell
+  from it: what a point added or took away (`decode`, `Found::agreeing`). Seen close up, an
+  area the model is unsure of could come out speckled for the two together where the box
+  alone left it clean, the specks joined to the object by their corners, which the clean-up
+  keeps (measured on a hiker 160 × 490 in a 4032 × 3024 photograph, dark bushes between his
+  jeans: six specks, of 102, 47 and 12 pixels and less, now none; with points alone, the
+  bushes between the legs no longer taken in; a point on a child's stick still adds it).
+  Joining the object's parts by their sides alone, the other way to have it, was measured and
+  left: it kept a bush joined to a leg by a side, and cut a fishing rod (a thin diagonal) off
+  half way.
 - **Doubt:** below 50% sure (its score: a click on a thing, 99%; a box at odds with points
   clicked, 15%), the status bar says the model is unsure and what confuses it, after what is
   said already (nothing selected); not when a point outside the box is why, which was told
