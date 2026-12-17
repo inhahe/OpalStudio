@@ -86,12 +86,14 @@ struct Client {
 }
 
 impl Client {
-    /// Connects to the editor connection file `file` names, and says hello with its token.
-    fn connect(file: &Path) -> Client {
+    /// Connects to the editor connection file `file` names, into `slot`, and says hello with
+    /// its token. (Put in a slot bound before the editor, it is dropped after the editor if
+    /// the hello fails; see `Editor`.)
+    fn connect<'a>(file: &Path, slot: &'a mut Option<Client>) -> &'a mut Client {
         let info: Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
         let pipe = info["pipe"].as_str().unwrap();
         let conn = std::fs::OpenOptions::new().read(true).write(true).open(pipe).unwrap();
-        let mut client = Client { conn: Some(BufReader::new(conn)) };
+        let client = slot.insert(Client { conn: Some(BufReader::new(conn)) });
         let hello = client.ask("hello", json!({ "token": info["token"] }));
         assert!(hello.get("result").is_some(), "{hello}");
         client
@@ -142,6 +144,8 @@ fn start(settings: &Path, files: &[&Path]) -> Child {
 /// a connection to it, past hello, and its window. (In that order: bound so, the editor is
 /// dropped first, as it must be; see `Editor`.)
 fn minimized_editor(settings: &Path) -> (Client, HWND, Editor) {
+    // Bound before the editor, so as to be dropped after it whatever happens.
+    let mut client = None;
     let mut editor = Editor(start(settings, &[]));
     let file = settings.join("api.json");
     let pid = editor.0.id();
@@ -150,8 +154,8 @@ fn minimized_editor(settings: &Path) -> (Client, HWND, Editor) {
     });
     // Answered while shown, and then left to settle (its first frames fit it to its monitor,
     // which would undo a minimize made meanwhile).
-    let mut client = Client::connect(&file);
-    assert_eq!(client.ask("documents", json!({}))["result"], json!([]));
+    let connected = Client::connect(&file, &mut client);
+    assert_eq!(connected.ask("documents", json!({}))["result"], json!([]));
     std::thread::sleep(Duration::from_secs(1));
     wait_for(&mut editor, Duration::from_secs(10), "the window was minimized", || {
         // SAFETY: a window handle the system gave, of a process this test started.
@@ -163,7 +167,7 @@ fn minimized_editor(settings: &Path) -> (Client, HWND, Editor) {
     });
     // Settled minimized: eframe draws no frames for it.
     std::thread::sleep(Duration::from_millis(500));
-    (client, window, editor)
+    (client.take().expect("connected"), window, editor)
 }
 
 /// Whether `window` is minimized.
