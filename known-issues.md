@@ -101,3 +101,17 @@ to see its masks are right.
 each time the editor starts. Waits on a non-Windows build. **Fix:** the keyring stores for
 macOS (`apple-native-keyring-store`) and Linux (the Secret Service, through
 `dbus-secret-service-keyring-store`), chosen by target, as the Windows one is.
+
+## AI Object: a box and points together speckle an ambiguous area seen close up
+
+`crates/opal-app/src/object_tool.rs` (`look`) and `crates/opal-ai/src/object.rs`
+(`Found::cleaned`). Measured 2026-12-17 (SAM 2.1 base+, a hiker 160 × 490 in a 4032 × 3024
+photograph): a box with two points in the figure gives a fine outline, but the gap between
+the legs, where dark bushes look like jeans, comes out speckled (specks of 102, 47 and 12
+pixels, joined to the legs by corners, so the clean-up keeps them); the box alone, or the
+points alone, leave it clean. The whole-canvas look smoothed it over, being coarser. SAM's
+own advice for a box with points is its single-mask output, which onnx-community's export
+does not give (its three masks are the multimask ones). **Fix, to weigh:** join parts of
+the object by sides only when cleaning (corner-joined specks would go, but so would a thin
+diagonal part a cell wide); or, given a box and points, decode with the box alone too and
+keep the speckled answer only where the two agree.
