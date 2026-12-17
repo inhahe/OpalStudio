@@ -6,7 +6,8 @@
 //!
 //! Every write goes to a temporary file beside the target and replaces the target only
 //! once complete, so a failed, cancelled or interrupted save never damages the file
-//! already there. A long write tells how far it has got, and can be stopped, through a
+//! already there (or, asked not to replace one, takes the target's name only if nothing has
+//! it: [`Replace`]). A long write tells how far it has got, and can be stopped, through a
 //! [`Progress`].
 
 mod density;
@@ -39,6 +40,18 @@ pub enum IoError {
     /// Reading the file would need more memory than may be taken.
     #[error("{path}: opening it {short}")]
     TooLarge { path: PathBuf, short: memory::Short },
+    /// A write that was not to replace a file found one there; it was left as it was.
+    #[error("{path}: a file is there already; it was left as it was")]
+    Exists { path: PathBuf },
+}
+
+/// Whether a write may replace a file already at its path.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Replace {
+    Yes,
+    /// No: the write fails with [`IoError::Exists`] if a file is there by the time it is
+    /// complete (and nothing is at the path until then).
+    No,
 }
 
 impl IoError {
@@ -152,7 +165,17 @@ pub fn write_atomically(
     progress: Option<&Progress>,
     write: impl FnOnce(&mut Out) -> Result<(), IoError>,
 ) -> Result<(), IoError> {
-    written_atomically(path, progress, |out| write(out).map(|()| true)).map(|_| ())
+    write_atomically_unless(path, Replace::Yes, progress, write)
+}
+
+/// [`write_atomically`], replacing a file at `path` only as `replace` says.
+pub fn write_atomically_unless(
+    path: &Path,
+    replace: Replace,
+    progress: Option<&Progress>,
+    write: impl FnOnce(&mut Out) -> Result<(), IoError>,
+) -> Result<(), IoError> {
+    atomically(path, replace, progress, |out| write(out).map(|()| true)).map(|_| ())
 }
 
 /// [`write_atomically`], unless `write` says that what it wrote is not to be kept
@@ -160,6 +183,16 @@ pub fn write_atomically(
 /// removed and `path` left as it was.
 pub fn written_atomically(
     path: &Path,
+    progress: Option<&Progress>,
+    write: impl FnOnce(&mut Out) -> Result<bool, IoError>,
+) -> Result<bool, IoError> {
+    atomically(path, Replace::Yes, progress, write)
+}
+
+/// [`written_atomically`], replacing a file at `path` only as `replace` says.
+fn atomically(
+    path: &Path,
+    replace: Replace,
     progress: Option<&Progress>,
     write: impl FnOnce(&mut Out) -> Result<bool, IoError>,
 ) -> Result<bool, IoError> {
@@ -191,12 +224,53 @@ pub fn written_atomically(
         if let Some(p) = progress {
             p.check(path)?;
         }
-        std::fs::rename(&tmp, path).map(|()| true).map_err(|e| IoError::io(path, e))
+        let renamed = match replace {
+            Replace::Yes => std::fs::rename(&tmp, path),
+            Replace::No => rename_new(&tmp, path),
+        };
+        renamed.map(|()| true).map_err(|e| match e.kind() {
+            std::io::ErrorKind::AlreadyExists if replace == Replace::No => IoError::Exists { path: path.to_owned() },
+            _ => IoError::io(path, e),
+        })
     })();
     // Whatever failed once the write was cancelled failed because it was.
     match result {
         Err(_) if progress.is_some_and(Progress::is_cancelled) => Err(IoError::Cancelled { path: path.to_owned() }),
         r => r,
+    }
+}
+
+/// Renames file `from` to `to`, which must not be there: an error of kind `AlreadyExists` if
+/// it is (one step, so that nothing made meanwhile can be replaced).
+#[cfg(windows)]
+fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::Win32::Storage::FileSystem::{MOVEFILE_WRITE_THROUGH, MoveFileExW};
+    let wide = |p: &Path| p.as_os_str().encode_wide().chain([0]).collect::<Vec<u16>>();
+    let (from, to) = (wide(from), wide(to));
+    // SAFETY: two NUL-terminated wide strings that outlive the call. Without
+    // MOVEFILE_REPLACE_EXISTING, it fails if `to` is there (ERROR_ALREADY_EXISTS).
+    unsafe {
+        MoveFileExW(windows::core::PCWSTR(from.as_ptr()), windows::core::PCWSTR(to.as_ptr()), MOVEFILE_WRITE_THROUGH)
+    }
+    .map_err(|e| {
+        // The system's error code, which the HRESULT wraps (`0x8007_00B7`: ERROR_ALREADY_EXISTS),
+        // for `std` to tell its kind.
+        let hr = e.code().0 as u32;
+        let code = if hr & 0xFFFF_0000 == 0x8007_0000 { hr & 0xFFFF } else { hr };
+        std::io::Error::from_raw_os_error(code as i32)
+    })
+}
+
+/// [`rename_new`] off Windows: a hard link, which fails if `to` is there, then `from` removed;
+/// where links cannot be made (FAT), a rename once `to` is seen not to be there.
+#[cfg(not(windows))]
+fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    match std::fs::hard_link(from, to) {
+        Ok(()) => std::fs::remove_file(from),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(e),
+        Err(_) if to.symlink_metadata().is_ok() => Err(std::io::ErrorKind::AlreadyExists.into()),
+        Err(_) => std::fs::rename(from, to),
     }
 }
 
@@ -278,5 +352,29 @@ mod tests {
         write_atomically(&path, None, |out| write_all(out, b"new", &path)).unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"new");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_write_not_to_replace_takes_a_free_name_and_leaves_a_file_there() {
+        let dir = std::env::temp_dir().join(format!("opal-atomic-new-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("n.txt");
+        // Free: written; nothing is at the path until it is complete.
+        let new = write_atomically_unless(&path, Replace::No, None, |out| {
+            assert!(!path.exists(), "something at the path before the write was complete");
+            write_all(out, b"mine", &path)
+        });
+        // Taken meanwhile (made while this one was written): left as it is.
+        let taken = write_atomically_unless(&path, Replace::No, None, |out| {
+            std::fs::write(&path, b"theirs").unwrap();
+            write_all(out, b"mine again", &path)
+        });
+        let back = std::fs::read(&path).unwrap();
+        let entries = std::fs::read_dir(&dir).unwrap().count();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(new.is_ok(), "{new:?}");
+        assert!(matches!(taken, Err(IoError::Exists { .. })), "{taken:?}");
+        assert_eq!(back, b"theirs");
+        assert_eq!(entries, 1, "the temporary file was left");
     }
 }

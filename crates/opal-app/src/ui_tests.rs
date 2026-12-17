@@ -2580,6 +2580,7 @@ fn saving_then_closing_closes_once_written_and_asks_again_if_edited_meanwhile() 
             before: (None, "Untitled".into()),
             pinned: Vec::new(),
             history: true,
+            claim: None,
         };
         st.writer.write(written, crate::writer::Then::Close, job, &ctx);
         if edit {
@@ -2626,6 +2627,7 @@ fn saving_all_then_quitting(fails: bool) {
             before: (None, "Untitled".into()),
             pinned: Vec::new(),
             history: true,
+            claim: None,
         };
         st.writer.write(written, crate::writer::Then::Nothing, job, &ctx);
     }
@@ -2744,6 +2746,7 @@ fn a_write_under_way_shows_how_far_it_has_got_and_can_be_cancelled() {
                 before: (Some(before.clone()), title.clone()),
                 pinned: Vec::new(),
                 history: true,
+                claim: None,
             };
             st.writer.write(written, crate::writer::Then::Close, job, &ctx);
             st.queue.push(Cmd::Exit);
@@ -2906,6 +2909,7 @@ fn a_failure_reported_with_the_last_save_stops_saving_all_then_quitting() {
             before: (None, "Untitled".into()),
             pinned: Vec::new(),
             history: true,
+            claim: None,
         };
         st.writer.write(written, crate::writer::Then::Nothing, job, &ctx);
         releases.push(release);
@@ -2981,6 +2985,7 @@ fn closing_waits_its_turn_and_takes_its_question_with_it() {
         before: (None, "a".into()),
         pinned: Vec::new(),
         history: true,
+        claim: None,
     };
     st.writer.write(written, crate::writer::Then::Close, job, &ctx);
     st.request_close(a);
@@ -3024,6 +3029,7 @@ fn a_close_after_saving_waits_for_the_button_to_be_let_go() {
         before: (None, "Untitled".into()),
         pinned: Vec::new(),
         history: true,
+        claim: None,
     };
     st.writer.write(written, crate::writer::Then::Close, job, &ctx);
     // Changed while it is written, so closing asks again; meanwhile a drag goes on.
@@ -3847,6 +3853,7 @@ fn a_save_as_failing_while_a_later_one_is_written_passes_its_file_on() {
         before: (Some(b), "b".into()),
         pinned: Vec::new(),
         history: true,
+        claim: None,
     };
     st.writer.write(written, crate::writer::Then::Nothing, job, &ctx);
     for _ in 0..20 {

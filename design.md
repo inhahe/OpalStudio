@@ -3840,14 +3840,21 @@ dropped, at most 200 UTF-16 units, a device name such as `CON` or `com1` given `
 nothing left `Untitled`); if it is taken, by anything in the folder, by an image before it in
 the run, or by another open image's file (which would be refused), names alike but for case
 being one on Windows, it takes the first number after it that is free, as Save As suggests
-(`free_name`: "Untitled 1 2.opal"). Nothing is ever saved over: each such write makes its file
-first, failing if something has made it since the name was chosen (`make_new_file`; the
-error names it), and removes that empty file again if the save fails or is cancelled. Once
-every one of the run's writes is done, a notice says how many were saved, and in which
+(`free_name`: "Untitled 1 2.opal"). Nothing is ever saved over: such a write may not replace
+a file (`opal_io::Replace::No`), so its last step, the temporary file taking the file's name,
+is a rename that fails if something has made a file of that name since it was chosen
+(`MoveFileExW` without `MOVEFILE_REPLACE_EXISTING`; elsewhere a hard link), and nothing is
+at the path until the file is complete; the error names the file. A save of the image asked
+for while such a write is still to be written (Save, the close question's, in the window
+that stays usable while the quit waits) follows it: it replaces the file only if that write
+wrote it, else it may not replace one either (`Written::Save`'s `claim`, `Writer::claim`).
+Once every one of the run's writes is done, a notice says how many were saved, and in which
 folder (`Saved 3 images to "D:\Pictures".`, or `2 of 3`: `FolderSave`, counted by
-`Then::IntoFolder`), which is seen when the quit stops. Cancel in the folder dialog ends the
-run there, and the quit with it, as in Save all; a write that fails or is cancelled stops the
-quit, as any does. There is no File › Save All outside the quit question yet.
+`Then::IntoFolder`), which is seen when the quit stops, and one message says why any were
+not (`Could not save 2 of 3 images`, a line each: a folder that cannot be written fails them
+all, and is said of once). Cancel in the folder dialog ends the run there, and the quit with
+it, as in Save all; a write that fails or is cancelled stops the quit, as any does. There is
+no File › Save All outside the quit question yet.
 The system's file dialogs (Open, Save As, Export and the rest; `file_dialog`) are asked for
 where the need arises, with what their answer is for (`AppState::ask_file`,
 `file_dialog::Purpose`), opened at the end of the frame, owned by the main window (the

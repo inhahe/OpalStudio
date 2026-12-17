@@ -21,6 +21,8 @@ use opal_io::native;
 use serde_json::json;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,6 +89,8 @@ pub struct FolderSave {
     pub of: usize,
     pub done: usize,
     pub saved: usize,
+    /// Why each of those not written was not, to be said together once all are done.
+    pub failed: Vec<String>,
 }
 
 /// The title of the dialog asking for the folder to save `n` images into, and of the save run's
@@ -1439,6 +1443,8 @@ impl AppState {
         // The questions that ask wait for a run under way, which would otherwise lose the
         // images it has still to ask about, and its quit.
         assert!(self.save_run.is_none(), "a save run begun while another is under way");
+        // Its saves are followed by the folder's count (`save_run_into`), nothing else.
+        assert!(!into_folder || then == Then::Nothing, "a save run into a folder to be followed by {then:?}");
         let (filed, unfiled): (Vec<_>, Vec<_>) =
             ids.iter().filter_map(|&id| Some((id, self.doc(id)?.path.is_some()))).partition(|&(_, filed)| filed);
         // (Each has a file, so none asks.)
@@ -1497,43 +1503,32 @@ impl AppState {
         let ids: Vec<DocId> = run.left.iter().copied().collect();
         let id = self.next_folder_save;
         self.next_folder_save += 1;
-        let mut started = 0;
-        let mut all = true;
+        let mut of = 0;
         for (doc, path) in self.files_in_folder(&folder, &ids) {
-            // (Never refused: no other image has the file, which `files_in_folder` sees to.)
-            if self.save_chosen_new(doc, path, Then::IntoFolder(id), ctx) {
-                started += 1;
-            } else {
-                all = false;
-            }
+            debug_assert!(self.save_refused(doc, &path).is_none(), "{} is another image's", path.display());
+            of += usize::from(self.save_to_file(doc, path, Then::IntoFolder(id), true, ctx));
         }
-        if started > 0 {
-            self.folder_saves.push(FolderSave { id, folder, of: started, done: 0, saved: 0 });
+        if of > 0 {
+            self.folder_saves.push(FolderSave { id, folder, of, done: 0, saved: 0, failed: Vec::new() });
         }
-        self.end_save_run(all);
+        self.end_save_run(true);
     }
 
     /// The files images `ids` (in turn) are saved to in `folder` by "Save all to folder…": each
     /// its name, made a file name Windows takes ([`valid_stem`]), and `.opal`; or, that being
     /// taken, its name with the first number after it that is not, as Save As suggests
-    /// ([`free_name`]). A name is taken by anything in the folder, by the file of an image
-    /// before it here, or by another open image's file (which `save_refused` would refuse);
-    /// names alike but for case, on Windows, being one.
+    /// ([`free_name`]). A name is taken by anything in the folder (as the system finds names,
+    /// in any case on Windows), by the file of an image before it here (names alike but for
+    /// case, on Windows, being one), or by another open image's file (which `save_refused`
+    /// would refuse).
     pub(crate) fn files_in_folder(&self, folder: &Path, ids: &[DocId]) -> Vec<(DocId, PathBuf)> {
-        let there: Vec<String> = std::fs::read_dir(folder)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .map(|e| e.file_name().to_string_lossy().into_owned())
-            .collect();
         let mut chosen: Vec<String> = Vec::new();
         let mut files = Vec::new();
         for &id in ids {
             let Some(d) = self.doc(id) else { continue };
             let name = free_name(&valid_stem(&d.stem()), |name| {
                 let path = folder.join(name);
-                there.iter().chain(&chosen).any(|t| names_alike(t, name))
-                    // (What the listing missed, if it could be read at all: a link, say.)
+                chosen.iter().any(|t| names_alike(t, name))
                     || path.symlink_metadata().is_ok()
                     || self.file_open_as(&path, id).is_some()
             });
@@ -1618,23 +1613,14 @@ impl AppState {
         self.save_to_file(id, path, then, false, ctx);
     }
 
-    /// [`save_chosen`](Self::save_chosen) for a file that is not there: should one be there by
-    /// the time it is written (made since its name was chosen), it is left as it is, and the
-    /// save fails.
-    fn save_chosen_new(&mut self, id: DocId, path: PathBuf, then: Then, ctx: &egui::Context) -> bool {
-        if let Some(why) = self.save_refused(id, &path) {
-            self.message(MessageKind::Error, "Could not save", why);
-            return false;
-        }
-        self.save_to_file(id, path, then, true, ctx);
-        true
-    }
-
-    /// [`save_to`](Self::save_to); `new`, to a file that must not be there yet: the write makes
-    /// it first, failing if it is there, so as never to replace one (and removes it again if
-    /// the save fails or is cancelled).
-    fn save_to_file(&mut self, id: DocId, path: PathBuf, then: Then, new: bool, ctx: &egui::Context) {
-        let Some(d) = self.doc_mut(id) else { return };
+    /// [`save_to`](Self::save_to), and whether the write was started (not if the image is not
+    /// open). `new`: to a file that must not be there, so that one made since its name was chosen
+    /// is left as it is and the save fails (nothing is at the path until the file is complete).
+    /// A save of the image to the same file asked for while such a save is still to be written
+    /// replaces the file only if that one has written it (else it must not be there either).
+    fn save_to_file(&mut self, id: DocId, path: PathBuf, then: Then, new: bool, ctx: &egui::Context) -> bool {
+        let after = self.writer.claim(id, &path);
+        let Some(d) = self.doc_mut(id) else { return false };
         // Applied first, so that the file keeps what the image shows: an open box, and an edit
         // in progress that changes what a file keeps (as `to_save` has it). Left in progress:
         // one that changes nothing kept, and what a dialog still open shows (a modifier's
@@ -1649,20 +1635,37 @@ impl AppState {
         let tree = d.keeps_history().then(|| d.history.tree());
         let pinned = d.pinned();
         let history = tree.is_some();
-        let written = Written::Save { doc: id, at, path: path.clone(), before, pinned: pinned.clone(), history };
+        let claim = (new || after.is_some()).then(|| Arc::new(AtomicBool::new(false)));
+        let written = Written::Save {
+            doc: id,
+            at,
+            path: path.clone(),
+            before,
+            pinned: pinned.clone(),
+            history,
+            claim: claim.clone(),
+        };
         let job = Box::new(move |p: &_| {
-            if new {
-                make_new_file(&path)?;
-            }
+            // (Written in the order asked, so the save before this one has set its claim.)
+            let replace = !new && after.is_none_or(|a| a.load(Ordering::Relaxed));
             let keep = tree.as_ref().map_or(native::KeepHistory::No, native::KeepHistory::Yes);
-            let saved = native::save_keeping(&doc, &ids, &pinned, keep, &path, p).map_err(|e| e.to_string());
-            if new && saved.is_err() {
-                // (The empty file made above: the save replaces it only once written.)
-                let _ = std::fs::remove_file(&path);
+            let how = if replace { opal_io::Replace::Yes } else { opal_io::Replace::No };
+            let saved = native::save_keeping(&doc, &ids, &pinned, keep, &path, how, p);
+            if let Some(claim) = claim {
+                // The image's own: replaced, it was already (failing, it is left as it was).
+                claim.store(replace || saved.is_ok(), Ordering::Relaxed);
             }
-            saved
+            saved.map_err(|e| match e {
+                opal_io::IoError::Exists { .. } => format!(
+                    "\"{}\" was made in \"{}\" by something else while it was being saved; it was left as it was.",
+                    file_title(&path),
+                    path.parent().map_or_else(String::new, |p| p.display().to_string())
+                ),
+                e => e.to_string(),
+            })
         });
         self.writer.write(written, then, job, ctx);
+        true
     }
 
     /// Reports the saves and exports done since the last frame, and does what was to follow
@@ -1702,7 +1705,7 @@ impl AppState {
                             self.notify(format!("Saved \"{title}\"."));
                             self.answered.push((n, Ok(serde_json::json!({ "path": path.display().to_string() }))));
                         }
-                        Then::IntoFolder(n) => self.folder_save_done(n, true),
+                        Then::IntoFolder(n) => self.folder_save_done(n, Ok(())),
                     }
                 }
                 (Written::Save { doc, path, before, .. }, Err(failure)) => {
@@ -1733,10 +1736,14 @@ impl AppState {
                             "Saving \"{}\" was cancelled; the file was left as it was.",
                             file_title(&path)
                         )),
+                        (failure, Then::IntoFolder(n)) => {
+                            let why = match failure {
+                                Failure::Cancelled => format!("\"{}\": the save was cancelled.", file_title(&path)),
+                                Failure::Error(e) => e,
+                            };
+                            self.folder_save_done(n, Err(why));
+                        }
                         (Failure::Error(e), _) => self.message(MessageKind::Error, "Could not save", e),
-                    }
-                    if let Then::IntoFolder(n) = f.then {
-                        self.folder_save_done(n, false);
                     }
                 }
                 (Written::Export { path, notes }, Ok(())) => {
@@ -1782,13 +1789,17 @@ impl AppState {
         }
     }
 
-    /// A save into folder save `id` (see [`FolderSave`]) is done, `saved` or not: once all are,
-    /// how many were saved, and where, is said (a failure is told of on its own as it comes).
-    fn folder_save_done(&mut self, id: u64, saved: bool) {
+    /// A save into folder save `id` (see [`FolderSave`]) is done: written, or why not. Once all
+    /// are, how many were saved, and where, is said, and why any were not, in one message (a
+    /// folder that cannot be written fails them all).
+    fn folder_save_done(&mut self, id: u64, saved: Result<(), String>) {
         let Some(at) = self.folder_saves.iter().position(|f| f.id == id) else { return };
         let f = &mut self.folder_saves[at];
         f.done += 1;
-        f.saved += usize::from(saved);
+        match saved {
+            Ok(()) => f.saved += 1,
+            Err(why) => f.failed.push(why),
+        }
         if f.done < f.of {
             return;
         }
@@ -1799,6 +1810,10 @@ impl AppState {
             0 => {}
             n if n == f.of => self.notify(format!("Saved {n} {images} to \"{folder}\".")),
             n => self.notify(format!("Saved {n} of {} {images} to \"{folder}\".", f.of)),
+        }
+        if !f.failed.is_empty() {
+            let title = format!("Could not save {} of {} {images}", f.failed.len(), f.of);
+            self.message(MessageKind::Error, title, f.failed.join("\n"));
         }
     }
 
@@ -2034,9 +2049,17 @@ pub(crate) fn same_file(a: &Path, b: &Path) -> bool {
     }
 }
 
-/// Whether two file names name one file in a folder: on Windows, in any case.
+/// Whether two file names name one file in a folder: on Windows, in any case. (Letter by
+/// letter, in lower or in upper case: Windows' file systems compare names by their own table
+/// of capitals, by which `ς`, `σ` and `Σ` are one, and two names alike in either case are taken
+/// as one, the doubt going to naming a file taken.)
 fn names_alike(a: &str, b: &str) -> bool {
-    if cfg!(windows) { a.to_lowercase() == b.to_lowercase() } else { a == b }
+    if !cfg!(windows) {
+        return a == b;
+    }
+    let lower = |s: &str| s.chars().flat_map(char::to_lowercase).collect::<String>();
+    let upper = |s: &str| s.chars().flat_map(char::to_uppercase).collect::<String>();
+    lower(a) == lower(b) || upper(a) == upper(b)
 }
 
 /// The first file name of `stem` and `.opal` that is not `taken`: `photo.opal`, else
@@ -2085,20 +2108,6 @@ fn valid_stem(stem: &str) -> String {
         format!("{device}_{rest}")
     } else {
         name.to_owned()
-    }
-}
-
-/// Makes `path` an empty file, for a save that must not replace one: why not, if it is there
-/// already (or cannot be made).
-fn make_new_file(path: &Path) -> Result<(), String> {
-    match std::fs::OpenOptions::new().write(true).create_new(true).open(path) {
-        Ok(_) => Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(format!(
-            "\"{}\" was made in \"{}\" by something else while the images were being saved; it was left as it was.",
-            file_title(path),
-            path.parent().map_or_else(String::new, |p| p.display().to_string())
-        )),
-        Err(e) => Err(format!("{}: {e}", path.display())),
     }
 }
 
@@ -2313,7 +2322,8 @@ mod save_tests {
         let d = st.doc_mut(id).unwrap();
         let at = d.history.current();
         let before = (d.path.replace(path.clone()), std::mem::replace(&mut d.title, file_title(&path)));
-        let first = Written::Save { doc: id, at, path: path.clone(), before, pinned: Vec::new(), history: true };
+        let first =
+            Written::Save { doc: id, at, path: path.clone(), before, pinned: Vec::new(), history: true, claim: None };
         let (go, wait) = std::sync::mpsc::channel::<()>();
         let fails: crate::writer::Job = Box::new(move |_| {
             let _ = wait.recv();
@@ -2349,7 +2359,8 @@ mod save_tests {
             let d = st.doc_mut(id).unwrap();
             let at = d.history.current();
             let before = (d.path.replace(to.clone()), std::mem::replace(&mut d.title, file_title(to)));
-            let save = Written::Save { doc: id, at, path: to.clone(), before, pinned: Vec::new(), history: true };
+            let save =
+                Written::Save { doc: id, at, path: to.clone(), before, pinned: Vec::new(), history: true, claim: None };
             let (job, go) = held(fail);
             st.writer.write(save, Then::Nothing, job, &ctx);
             releases.push(go);
@@ -2375,7 +2386,8 @@ mod save_tests {
         let d = st.doc_mut(a).unwrap();
         let at = d.history.current();
         let before = (d.path.replace(y.clone()), std::mem::replace(&mut d.title, file_title(&y)));
-        let save = Written::Save { doc: a, at, path: y.clone(), before, pinned: Vec::new(), history: true };
+        let save =
+            Written::Save { doc: a, at, path: y.clone(), before, pinned: Vec::new(), history: true, claim: None };
         let (go, wait) = std::sync::mpsc::channel::<()>();
         let job: crate::writer::Job = Box::new(move |_| {
             let _ = wait.recv();
@@ -2407,7 +2419,8 @@ mod save_tests {
         let d = st.doc_mut(a).unwrap();
         let at = d.history.current();
         let before = (d.path.replace(photo.clone()), std::mem::replace(&mut d.title, file_title(&photo)));
-        let save = Written::Save { doc: a, at, path: photo.clone(), before, pinned: Vec::new(), history: true };
+        let save =
+            Written::Save { doc: a, at, path: photo.clone(), before, pinned: Vec::new(), history: true, claim: None };
         let (go, wait) = std::sync::mpsc::channel::<()>();
         let job: crate::writer::Job = Box::new(move |_| {
             let _ = wait.recv();
@@ -2518,6 +2531,8 @@ mod folder_save_tests {
             image(&mut st, "con"),
             image(&mut st, "Sketch"),
             image(&mut st, "sketch"),
+            image(&mut st, "ΟΔΟΣ"),
+            image(&mut st, "οδος"),
         ];
         // Another image open, to be saved in the folder, under a name alike but for case (on
         // Windows), its file not written yet.
@@ -2539,6 +2554,8 @@ mod folder_save_tests {
                 "con_.opal",
                 "Sketch.opal",
                 if windows { "sketch 2.opal" } else { "sketch.opal" },
+                "ΟΔΟΣ.opal",
+                if windows { "οδος 2.opal" } else { "οδος.opal" },
             ]
         );
     }
@@ -2576,10 +2593,7 @@ mod folder_save_tests {
         written(&mut st);
         assert!(std::fs::read(&theirs).unwrap() == b"theirs", "saved over");
         let said: Vec<(&str, &str)> = st.messages.iter().map(|m| (m.title.as_str(), m.body.as_str())).collect();
-        assert!(
-            matches!(said[..], [("Could not save", why)] if why.contains("\"Untitled 1.opal\" was made")),
-            "{said:?}"
-        );
+        assert!(matches!(said[..], [("Could not save 1 of 2 images", why)] if why.contains(MADE)), "{said:?}");
         let first = st.doc(ids[0]).unwrap();
         assert_eq!(
             (first.path.as_deref(), first.title.as_str()),
@@ -2596,28 +2610,71 @@ mod folder_save_tests {
         assert_eq!(st.notices.back().map(|(text, _)| text.as_str()), Some(notice.as_str()));
     }
 
-    #[test]
-    fn a_save_into_a_folder_that_fails_leaves_no_empty_file_behind() {
-        let folder = folder();
-        let dir = folder.path();
-        let ctx = egui::Context::default();
-        let mut st = AppState::new();
-        let id = image(&mut st, "Untitled 1");
-        // Cancelled before it is written (held back by a write under way).
+    /// What a failure says of a file made in the folder by something else meanwhile.
+    const MADE: &str = "\"Untitled 1.opal\" was made in";
+
+    /// A write under way in `st`, which holds back those asked for after it until the sender
+    /// returned is dropped.
+    fn hold(st: &mut AppState, dir: &Path, ctx: &egui::Context) -> std::sync::mpsc::Sender<()> {
         let (go, wait) = std::sync::mpsc::channel::<()>();
         let job: crate::writer::Job = Box::new(move |_| {
             let _ = wait.recv();
             Ok(())
         });
-        st.writer.write(Written::Export { path: dir.join("other.png"), notes: Vec::new() }, Then::Nothing, job, &ctx);
-        let path = dir.join("Untitled 1.opal");
-        st.save_to_file(id, path.clone(), Then::Nothing, true, &ctx);
-        let (_, progress) = st.writer.pending().nth(1).unwrap();
-        progress.cancel();
+        st.writer.write(Written::Export { path: dir.join("other.png"), notes: Vec::new() }, Then::Nothing, job, ctx);
+        go
+    }
+
+    #[test]
+    fn a_save_asked_for_while_the_new_file_waits_replaces_it_only_if_that_one_wrote_it() {
+        let folder = folder();
+        let dir = folder.path();
+        let ctx = egui::Context::default();
+        let mut st = AppState::new();
+        let ids = [image(&mut st, "Untitled 1"), image(&mut st, "Untitled 2")];
+        let go = hold(&mut st, dir, &ctx);
+        for id in ids {
+            assert!(st.save_to_file(id, dir.join(format!("Untitled {}.opal", id.0)), Then::Nothing, true, &ctx));
+        }
+        // Each saved again (Save, or the close question's), changed, before it is written.
+        for id in ids {
+            st.show_doc(id);
+            st.run(Cmd::NewLayer, &ctx);
+            assert!(st.save(id, false, Then::Nothing, &ctx));
+        }
+        // The first one's file made by something else meanwhile.
+        let theirs = dir.join(format!("Untitled {}.opal", ids[0].0));
+        std::fs::write(&theirs, b"theirs").unwrap();
         drop(go);
         written(&mut st);
-        assert_eq!(st.doc(id).unwrap().path, None);
-        assert!(!path.exists(), "the empty file made for it was left");
+        assert!(std::fs::read(&theirs).unwrap() == b"theirs", "saved over by the save asked for after");
+        assert_eq!(st.doc(ids[0]).unwrap().path, None, "kept a file it never wrote");
+        let said: Vec<&str> = st.messages.iter().map(|m| m.body.as_str()).collect();
+        assert!(said.len() == 2 && said.iter().all(|why| why.contains("was made in")), "{said:?}");
+        // The second one's new file written, the save after it replaces it.
+        let mine = dir.join(format!("Untitled {}.opal", ids[1].0));
+        assert_eq!(opal_io::native::load(&mine, None).unwrap().doc.layers.len(), 3);
+        assert!(!st.doc(ids[1]).unwrap().is_dirty());
+    }
+
+    #[test]
+    fn a_folder_that_cannot_be_written_is_said_of_once() {
+        let folder = folder();
+        let gone = folder.path().join("gone");
+        let ctx = egui::Context::default();
+        let mut st = AppState::new();
+        let ids = [image(&mut st, "Untitled 1"), image(&mut st, "Untitled 2"), image(&mut st, "Untitled 3")];
+        st.save_all(&ids, Then::Nothing, true, true, &ctx);
+        st.go_on_saving();
+        st.file_answers.push_back(gone);
+        st.open_file_dialog(&crate::file_dialog::testing::NoWindow);
+        st.poll_file_dialog(&ctx);
+        written(&mut st);
+        let said: Vec<(&str, usize)> = st.messages.iter().map(|m| (m.title.as_str(), m.body.lines().count())).collect();
+        assert_eq!(said, [("Could not save 3 of 3 images", 3)]);
+        assert!(ids.iter().all(|&id| st.doc(id).unwrap().path.is_none()));
+        assert!(!st.exit_after_work && !st.exit_requested, "quit past the failures");
+        assert!(!st.notices.iter().any(|(text, _)| text.starts_with("Saved")), "{:?}", st.notices);
     }
 }
 

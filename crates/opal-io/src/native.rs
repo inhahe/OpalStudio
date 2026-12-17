@@ -51,7 +51,7 @@
 //! lets deflate compress photos far better.
 
 use crate::memory::{Free, Need};
-use crate::{IoError, Progress, write_all, write_atomically};
+use crate::{IoError, Progress, Replace, write_all, write_atomically_unless};
 use opal_core::document::{
     Canvas, Document, IdGen, ImageObject, KeptSelection, Layer, LayerContent, LayerId, Metadata, Object, ObjectId,
     ObjectKind, PixelObject, Placement, SavedSelection,
@@ -479,21 +479,23 @@ pub enum KeepHistory<'a> {
 /// `progress` how far it has got in tiles written, and stopping if it is cancelled; without
 /// its history, the file saying nothing of whether it keeps one (see [`save_keeping`]).
 pub fn save(doc: &Document, ids: &IdGen, pinned: &[Pinned], path: &Path, progress: &Progress) -> Result<(), IoError> {
-    write(doc, ids, pinned, None, path, progress)
+    write(doc, ids, pinned, None, path, Replace::Yes, progress)
 }
 
 /// [`save`], keeping the image's history or not (`history`): kept, the file is version 11,
 /// which versions before refuse, and its tiles count those its other states hold beyond the
-/// document's, toward `progress` too.
+/// document's, toward `progress` too. A file already at `path` is replaced only as `replace`
+/// says.
 pub fn save_keeping(
     doc: &Document,
     ids: &IdGen,
     pinned: &[Pinned],
     history: KeepHistory,
     path: &Path,
+    replace: Replace,
     progress: &Progress,
 ) -> Result<(), IoError> {
-    write(doc, ids, pinned, Some(history), path, progress)
+    write(doc, ids, pinned, Some(history), path, replace, progress)
 }
 
 fn write(
@@ -502,6 +504,7 @@ fn write(
     pinned: &[Pinned],
     history: Option<KeepHistory>,
     path: &Path,
+    replace: Replace,
     progress: &Progress,
 ) -> Result<(), IoError> {
     // Number the distinct tiles, keeping their order of first appearance.
@@ -606,7 +609,7 @@ fn write(
     let json = serde_json::to_vec(&file).expect("the document serializes");
     progress.begin(tiles.len() as u64);
 
-    write_atomically(path, Some(progress), |out| {
+    write_atomically_unless(path, replace, Some(progress), |out| {
         let zip_err = |e: zip::result::ZipError| IoError::io(path, std::io::Error::other(e));
         let mut zip = ZipWriter::new(out);
         let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
@@ -2247,7 +2250,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("opal-native-history-{}.opal", std::process::id()));
         let tree = h.tree();
         let p = Progress::default();
-        save_keeping(h.doc(), &ids, &[], KeepHistory::Yes(&tree), &path, &p).unwrap();
+        save_keeping(h.doc(), &ids, &[], KeepHistory::Yes(&tree), &path, Replace::Yes, &p).unwrap();
         assert_eq!(document_json(&path)["version"], HISTORY_VERSION);
         assert!(document_json(&path).get("history").is_none(), "says what it need not");
         // Each tile once, however many states hold it; the progress counting them all.
@@ -2261,7 +2264,7 @@ mod tests {
             let saved = std::fs::read(&path).unwrap();
             let cancelled = Progress::default();
             cancelled.cancel();
-            let r = save_keeping(h.doc(), &ids, &[], KeepHistory::Yes(&tree), &path, &cancelled);
+            let r = save_keeping(h.doc(), &ids, &[], KeepHistory::Yes(&tree), &path, Replace::Yes, &cancelled);
             assert!(matches!(r, Err(IoError::Cancelled { .. })), "{r:?}");
             assert!(std::fs::read(&path).unwrap() == saved, "the file saved before was changed");
         }
@@ -2307,7 +2310,7 @@ mod tests {
         assert!(h.redo(), "to the turn");
         let path = std::env::temp_dir().join(format!("opal-native-turned-{}.opal", std::process::id()));
         let tree = h.tree();
-        save_keeping(h.doc(), &ids, &[], KeepHistory::Yes(&tree), &path, &Progress::default()).unwrap();
+        save_keeping(h.doc(), &ids, &[], KeepHistory::Yes(&tree), &path, Replace::Yes, &Progress::default()).unwrap();
         let back = load(&path, None).unwrap().history.unwrap();
         assert_eq!(back.doc().carried, Affine::IDENTITY);
         let (a_now, b_now) = (h.doc().carried, back.doc().carried);
@@ -2321,7 +2324,7 @@ mod tests {
     fn without_its_history_a_file_is_the_version_before_and_says_so() {
         let (h, ids) = kept_history();
         let path = std::env::temp_dir().join(format!("opal-native-no-history-{}.opal", std::process::id()));
-        save_keeping(h.doc(), &ids, &[], KeepHistory::No, &path, &Progress::default()).unwrap();
+        save_keeping(h.doc(), &ids, &[], KeepHistory::No, &path, Replace::Yes, &Progress::default()).unwrap();
         let json = document_json(&path);
         // What the current state holds needs version 2, no more.
         assert_eq!((json["version"].as_u64(), json["history"].as_bool()), (Some(2), Some(false)));
@@ -2335,7 +2338,7 @@ mod tests {
         assert!(refused.contains("out of range"), "{refused}");
         // Kept, but with no state besides the current one: no history, but said to keep it.
         let single = History::new(h.doc().clone(), "Open").tree();
-        save_keeping(h.doc(), &ids, &[], KeepHistory::Yes(&single), &path, &Progress::default()).unwrap();
+        save_keeping(h.doc(), &ids, &[], KeepHistory::Yes(&single), &path, Replace::Yes, &Progress::default()).unwrap();
         let json = document_json(&path);
         assert_eq!((json["version"].as_u64(), json["history"].as_bool()), (Some(2), Some(true)));
         let loaded = load(&path, None).unwrap();
@@ -2345,7 +2348,7 @@ mod tests {
         assert!(load(&path, None).unwrap().keeps_history.is_none());
         // A version past this one's is refused, as a version before refuses this one's.
         let tree = h.tree();
-        save_keeping(h.doc(), &ids, &[], KeepHistory::Yes(&tree), &path, &Progress::default()).unwrap();
+        save_keeping(h.doc(), &ids, &[], KeepHistory::Yes(&tree), &path, Replace::Yes, &Progress::default()).unwrap();
         let newer = rewritten(&path, &|v| v["version"] = (FORMAT_VERSION + 1).into(), &[]).err().unwrap();
         assert!(newer.to_string().contains("saved by a newer Opal Studio"), "{newer}");
         std::fs::remove_file(&path).unwrap();
@@ -2356,7 +2359,7 @@ mod tests {
         let (h, ids) = kept_history();
         let path = std::env::temp_dir().join(format!("opal-native-bad-history-{}.opal", std::process::id()));
         let tree = h.tree();
-        save_keeping(h.doc(), &ids, &[], KeepHistory::Yes(&tree), &path, &Progress::default()).unwrap();
+        save_keeping(h.doc(), &ids, &[], KeepHistory::Yes(&tree), &path, Replace::Yes, &Progress::default()).unwrap();
         // The history refused, the image opens all the same from document.json, saying why.
         let refused = |change: &dyn Fn(&mut serde_json::Value)| -> String {
             let opened = rewritten_in(&path, HISTORY_ENTRY, change, &[]).expect("the image itself refused");
@@ -2463,7 +2466,7 @@ mod tests {
         let (h, ids) = kept_history();
         let path = std::env::temp_dir().join(format!("opal-native-limited-{}.opal", std::process::id()));
         let tree = h.tree();
-        save_keeping(h.doc(), &ids, &[], KeepHistory::Yes(&tree), &path, &Progress::default()).unwrap();
+        save_keeping(h.doc(), &ids, &[], KeepHistory::Yes(&tree), &path, Replace::Yes, &Progress::default()).unwrap();
         // No history memory at all: the current state, the one before it and the one redo
         // goes to, as trimming leaves them; the rest never read.
         let loaded = load_keeping(&path, None, Some(0)).unwrap();
@@ -2476,7 +2479,8 @@ mod tests {
         // Saved again, it says so still.
         let again = std::env::temp_dir().join(format!("opal-native-limited-again-{}.opal", std::process::id()));
         let tree = back.tree();
-        save_keeping(back.doc(), &ids, &[], KeepHistory::Yes(&tree), &again, &Progress::default()).unwrap();
+        save_keeping(back.doc(), &ids, &[], KeepHistory::Yes(&tree), &again, Replace::Yes, &Progress::default())
+            .unwrap();
         assert_eq!(load(&again, None).unwrap().history.unwrap().dropped(), back.dropped());
         std::fs::remove_file(&again).unwrap();
         assert!(loaded.notes.is_empty(), "the limit is no want of memory");

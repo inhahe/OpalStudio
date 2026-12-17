@@ -6,6 +6,7 @@ use eframe::egui;
 use opal_core::history::NodeId;
 use opal_io::Progress;
 use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, mpsc};
 
 /// What a write puts where.
@@ -14,6 +15,9 @@ pub enum Written {
     /// Document `doc`, as it was at history state `at`, saved to `path`; `before` is the file
     /// it had before, and its title then (put back if the save fails).
     /// `pinned`: the color samplers written with it; `history`: whether its history was kept.
+    /// `claim`, for a save that may not replace a file there (one made meanwhile), or that
+    /// follows such a save of the image to that file: set, as it is written, to whether the file
+    /// there is the image's own once it is (see [`Writer::claim`]).
     Save {
         doc: DocId,
         at: NodeId,
@@ -21,6 +25,7 @@ pub enum Written {
         before: (Option<PathBuf>, String),
         pinned: Vec<opal_io::native::Pinned>,
         history: bool,
+        claim: Option<Arc<AtomicBool>>,
     },
     Export {
         path: PathBuf,
@@ -150,6 +155,17 @@ impl Writer {
 
     pub fn busy(&self) -> bool {
         !self.pending.is_empty()
+    }
+
+    /// The claim of the last save still to be reported of document `doc` to `path`, if that one
+    /// has one (see [`Written::Save`]): a save asked for after it, written after it, may
+    /// replace the file only if the claim says it is the image's own by then. (A save of it with
+    /// none was asked for while the file was the image's already.)
+    pub fn claim(&self, doc: DocId, path: &std::path::Path) -> Option<Arc<AtomicBool>> {
+        self.pending.iter().rev().find_map(|p| match &p.written {
+            Written::Save { doc: d, path: at, claim, .. } if *d == doc && at == path => Some(claim.clone()),
+            _ => None,
+        })?
     }
 
     /// A save of `doc` to `failed` has failed: the next save still to be done that was asked

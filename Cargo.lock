@@ -2686,7 +2686,7 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
 name = "opal-ai"
-version = "0.56.0"
+version = "0.56.1"
 dependencies = [
  "image",
  "ort",
@@ -2698,7 +2698,7 @@ dependencies = [
 
 [[package]]
 name = "opal-app"
-version = "0.56.0"
+version = "0.56.1"
 dependencies = [
  "arboard",
  "bytemuck",
@@ -2732,14 +2732,14 @@ dependencies = [
 
 [[package]]
 name = "opal-color"
-version = "0.56.0"
+version = "0.56.1"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "opal-core"
-version = "0.56.0"
+version = "0.56.1"
 dependencies = [
  "bytemuck",
  "half",
@@ -2753,7 +2753,7 @@ dependencies = [
 
 [[package]]
 name = "opal-io"
-version = "0.56.0"
+version = "0.56.1"
 dependencies = [
  "bytemuck",
  "crc32fast",
@@ -2769,6 +2769,7 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "windows",
  "zip",
 ]
 
