@@ -263,15 +263,18 @@ pub fn is_running(file: &Path) -> bool {
 /// this process opens them itself; one the user asks to quit before it has opened them
 /// keeps them (see `AppState::handed_on`).
 pub fn hand_to_running(file: &Path, files: &[PathBuf]) -> bool {
-    // Named by their absolute paths, the only ones it takes (see `handed_path`).
+    // Named by their absolute paths, the only ones it takes (see `handed_path`), whole: in
+    // JSON, a string, which a name that is not Unicode (Windows allows a lone surrogate in
+    // one) cannot be.
     let Ok(paths) = files.iter().map(std::path::absolute).collect::<std::io::Result<Vec<PathBuf>>>() else {
         return false;
     };
+    let Some(paths) = paths.iter().map(|p| p.to_str()).collect::<Option<Vec<&str>>>() else { return false };
     let Ok(info) = read_connection_file(file) else { return false };
     let Hello::Answered(mut conn) = hello_to(&info, true, CONNECT_TRIES) else { return false };
     allow_to_front(info.pid);
     for path in paths {
-        let open = json!({ "jsonrpc": "2.0", "method": "open", "params": { "path": path.display().to_string() } });
+        let open = json!({ "jsonrpc": "2.0", "method": "open", "params": { "path": path } });
         if conn.get_mut().write_all(format!("{open}\n").as_bytes()).is_err() {
             return false;
         }
@@ -1263,6 +1266,19 @@ mod tests {
             assert!(answer["error"]["message"].as_str().is_some_and(|m| m.contains("absolute")), "{answer}");
         }
         assert!(taken.is_empty(), "taken to hand on: {taken:?}");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_file_whose_name_is_not_unicode_is_opened_by_the_editor_started_with_it() {
+        use std::os::windows::ffi::OsStringExt;
+        let folder = crate::state::testing::folder();
+        let file = folder.path().join("api.json");
+        let _server = Server::start(file.clone(), egui::Context::default()).unwrap();
+        // A lone surrogate, which Windows allows in a name and a JSON string cannot hold.
+        let name = std::ffi::OsString::from_wide(&[0x61, 0xD800, 0x2E, 0x70, 0x6E, 0x67]);
+        let odd = folder.path().join(name);
+        assert!(!hand_to_running(&file, &[odd]), "handed on, under a name that is not its own");
     }
 
     #[test]

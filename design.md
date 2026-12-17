@@ -3522,7 +3522,8 @@ server. Both rest on one language-neutral API.
   `api.json` is, and every 15 asks the first, which may have ended without removing it),
   and one started with files hands them to the first, over a `hello` with `files` (which
   may only open them, each named by its absolute path, and is let in even while scripts
-  are shut out), lets it come to the
+  are shut out; files whose names are not Unicode, which a JSON string cannot hold, it
+  opens itself), lets it come to the
   front, and quits; an editor that is quitting refuses every hello, so the new one opens
   them itself. Files handed on before the user asked to quit, and not opened yet (waiting
   for a dialog, say), are kept rather than refused (`AppState::handed_on`): opened if the
