@@ -3608,7 +3608,9 @@ counts tiles. Once cancelled, the temporary file takes no more writes, so an enc
 archive stops at its next one; compositing the source of a resized export checks between
 tile rows; and the rename is skipped. Any failure after a cancel counts as the cancel. The
 image takes the file chosen at once (so a save asked for before the first is written goes
-there too; a failure or cancel gives it back the file it had), and once written it is
+there too; a failure or cancel gives it back the file it had, unless a save to the same file
+asked for after it is still to come, which may yet write it and, failing too, gives it back
+in its turn), and once written it is
 marked saved at the history state written, so an edit made meanwhile leaves it unsaved.
 An image with a file saves to it without asking (Save, the close question's Save, the quit
 question's Save all); only Save As, and an image without one, ask. A file is never open as

@@ -1397,10 +1397,16 @@ impl AppState {
                     }
                 }
                 (Written::Save { doc, path, before, .. }, Err(failure)) => {
-                    // The image gets back the file it had before; if it has been given
-                    // another since, the save to that one gives this back if it fails too.
+                    // The image gets back the file it had before, unless a save to this file
+                    // asked for after this one is still to be reported (which may yet write
+                    // it); if that one fails too, it gives this back, as the save to another
+                    // file it has been given since does.
+                    let again =
+                        |w: &Written| matches!(w, Written::Save { doc: d, path: p, .. } if *d == doc && *p == path);
+                    let later =
+                        finished.iter().any(|f| again(&f.written)) || self.writer.pending().any(|(w, _)| again(w));
                     match self.doc_mut(doc) {
-                        Some(d) if d.path.as_ref() == Some(&path) => (d.path, d.title) = before,
+                        Some(d) if d.path.as_ref() == Some(&path) && !later => (d.path, d.title) = before,
                         Some(_) => {
                             crate::writer::pass_on(finished.iter_mut().map(|f| &mut f.written), doc, &path, &before);
                             self.writer.pass_on(doc, &path, &before);
@@ -1852,6 +1858,40 @@ mod save_tests {
         st.open_path(&dir.join("sub").join("..").join("photo.opal"));
         assert_eq!(st.docs.len(), 2, "opened twice");
         assert_eq!(st.active_doc, Some(first), "the image it is open as is not shown");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_save_that_fails_leaves_the_image_its_file_if_a_later_save_to_it_is_written() {
+        let dir = folder("later");
+        let path = dir.join("later.opal");
+        let ctx = egui::Context::default();
+        let mut st = AppState::new();
+        st.create_image(&NewImage { width: 4, height: 4, background: Background::White, resolution: 72.0 });
+        let id = st.active_doc.unwrap();
+        edit(&mut st);
+        // Saved as a new file, and saved again before the first save is written: the first
+        // fails (the disk full a moment), the second is written.
+        let d = st.doc_mut(id).unwrap();
+        let at = d.history.current();
+        let before = (d.path.replace(path.clone()), std::mem::replace(&mut d.title, file_title(&path)));
+        let first = Written::Save { doc: id, at, path: path.clone(), before, pinned: Vec::new(), history: true };
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let fails: crate::writer::Job = Box::new(move |_| {
+            let _ = wait.recv();
+            Err("The disk is full.".into())
+        });
+        st.writer.write(first, Then::Nothing, fails, &ctx);
+        assert!(st.save(id, false, Then::Nothing, &ctx), "the second save asked where");
+        drop(go);
+        written(&mut st);
+        let said = st.messages.back().map(|m| m.title.clone());
+        assert_eq!(said.as_deref(), Some("Could not save"));
+        let d = st.doc(id).unwrap();
+        assert_eq!(d.path.as_deref(), Some(path.as_path()), "the file written lost, the image without one");
+        assert_eq!(d.title, "later.opal");
+        assert!(!d.is_dirty(), "not saved, though its file holds it");
+        assert_eq!(names_in(&path), ["Background", "Layer 2"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
