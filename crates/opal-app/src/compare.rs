@@ -199,8 +199,8 @@ impl crate::state::AppState {
     /// Asks for an image file and opens it as a reference (see
     /// [`open_reference`](Self::open_reference)).
     pub(crate) fn open_reference_dialog(&mut self, ctx: &eframe::egui::Context) {
-        let Some(path) = rfd::FileDialog::new()
-            .set_title("Open Reference")
+        let Some(path) = self
+            .file_dialog("Open Reference")
             .add_filter("Images and Opal Studio files", &["png", "jpg", "jpeg", "opal"])
             .pick_file()
         else {

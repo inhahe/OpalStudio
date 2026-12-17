@@ -111,6 +111,7 @@ impl OpalApp {
         cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
         let mut st = AppState::new();
         st.repaint = cc.egui_ctx.clone();
+        st.main_window = crate::file_dialog::MainWindow::of(cc);
         if persist {
             config::load(&mut st);
         }
@@ -716,13 +717,19 @@ impl OpalApp {
         if !wants || self.st.exit_confirmed {
             return;
         }
-        // A question about closing an image is answered first (the quit asks after it); one
-        // about quitting is being asked already.
-        if let Some(c) = &self.st.confirm {
+        // A question about closing an image is answered first (the quit asks after it), and
+        // so are the Save As dialogs its "Save" opens; one about quitting, or its "Save all",
+        // is under way already.
+        let closing_first = match (&self.st.confirm, &self.st.save_run) {
+            (Some(c), _) => Some(matches!(c, Confirm::Close(_))),
+            (None, Some(run)) => Some(!run.quit),
+            (None, None) => None,
+        };
+        if let Some(closing_first) = closing_first {
             if window_close {
                 ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             }
-            if matches!(c, Confirm::Close(_)) {
+            if closing_first {
                 self.st.exit_requested = true;
             }
             return;

@@ -24,6 +24,8 @@ pub fn show_all(ctx: &egui::Context, st: &mut AppState) {
         confirm(ctx, st);
     } else if !st.messages.is_empty() {
         message(ctx, st);
+    } else if st.save_run.is_some() {
+        save_run(ctx, st);
     } else if st.new_image.is_some() {
         new_image(ctx, st);
     } else if st.export.is_some() {
@@ -136,20 +138,34 @@ fn confirm(ctx: &egui::Context, st: &mut AppState) {
     // several documents, at the first one not saved).
     use crate::writer::Then;
     match (c, choice) {
-        (Confirm::Close(id), Answer::Save) => {
-            st.save(id, false, Then::Close, ctx);
-        }
+        (Confirm::Close(id), Answer::Save) => st.save_all(&[id], Then::Close, false, ctx),
         (Confirm::Close(id), Answer::Discard) => st.close_now(id),
-        (Confirm::Exit(ids), Answer::Save) => {
-            // Quits once they are written (see `poll_writes`), unless one is not saved.
-            st.exit_after_work = ids.iter().all(|&id| st.save(id, false, Then::Nothing, ctx));
-        }
+        // Quits once they are written (see `poll_writes`), unless one is not saved.
+        (Confirm::Exit(ids), Answer::Save) => st.save_all(&ids, Then::Nothing, true, ctx),
         (Confirm::Exit(_), Answer::Discard) => {
             st.exit_confirmed = true;
             ctx.send_viewport_cmd(ViewportCommand::Close);
         }
         _ => {}
     }
+}
+
+/// The save run (see `SaveRun`): goes on with it, and, while it goes on, says which image it
+/// asks about next, over the window shown behind the Save As dialog. Like any dialog, it
+/// keeps the window from being used meanwhile; the image is not dimmed, being what the
+/// dialog is about.
+fn save_run(ctx: &egui::Context, st: &mut AppState) {
+    st.go_on_saving(ctx);
+    let Some(run) = &st.save_run else { return };
+    let Some(&id) = run.left.front() else { return };
+    let title = st.save_as_title(id, Some((run.asked + 1, run.asked + run.left.len())));
+    let id = egui::Id::unique("save-run");
+    let area = egui::Modal::default_area(id).anchor(egui::Align2::CENTER_TOP, [0.0, 48.0]);
+    let modal = egui::Modal::new(id).area(area).backdrop_color(egui::Color32::TRANSPARENT);
+    modal.show(ctx, |ui| {
+        ui.heading(title);
+        ui.label("Choose where to save it in the dialog.");
+    });
 }
 
 /// A size the New Image dialog offers: its name, its width and height in `unit`, and the

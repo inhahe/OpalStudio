@@ -26,6 +26,7 @@ mod dialogs;
 mod doc;
 mod edit_box;
 mod edits;
+mod file_dialog;
 mod file_info;
 mod gallery;
 mod gpu;

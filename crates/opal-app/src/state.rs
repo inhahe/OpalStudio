@@ -46,6 +46,27 @@ pub enum Confirm {
     Exit(Vec<DocId>),
 }
 
+/// Images without a file to be asked where to save, one at a time (by "Save all" in the quit
+/// question, or "Save" in the close question; see [`AppState::save_all`]). The window cannot
+/// be drawn while the Save As dialog is open, so each image is made the active one first, and
+/// its dialog opened only once a frame showing it has been drawn.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SaveRun {
+    /// The images still to ask about, the one being asked about first.
+    pub left: VecDeque<DocId>,
+    /// How many have been asked about already.
+    pub asked: usize,
+    /// What follows each save once it is written.
+    pub then: Then,
+    /// Whether to quit once all have been asked about and every write is done. A Cancel in
+    /// a dialog ends the run, and so the quit; a write that fails or is cancelled meanwhile
+    /// ends the quit only.
+    pub quit: bool,
+    /// The first of `left` once it has been made the active image, and the frame it was in
+    /// (`egui::Context::cumulative_frame_nr`).
+    pub shown: Option<(DocId, u64)>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Background {
     White,
@@ -210,6 +231,9 @@ pub struct AppState {
     /// The copies on their way to the clipboard, in the order they were started.
     pub copying: VecDeque<crate::paste::Copying>,
     pub confirm: Option<Confirm>,
+    /// Images being asked where to save, one at a time, after a question about unsaved
+    /// changes was answered "Save" (see [`SaveRun`]).
+    pub save_run: Option<SaveRun>,
     pub new_image: Option<NewImage>,
     pub last_new: NewImage,
     pub export: Option<ExportDialog>,
@@ -244,12 +268,15 @@ pub struct AppState {
     pub exit_requested: bool,
     /// Saves and exports, written off the interface thread.
     pub writer: crate::writer::Writer,
-    /// For tests, in place of the Save As dialog: the names it was asked with, and the file
-    /// it answers with next (none: the dialog cancelled).
+    /// The main window, the file dialogs' owner (none in tests).
+    pub main_window: Option<crate::file_dialog::MainWindow>,
+    /// For tests, in place of the Save As dialog: each image it was asked about, with the
+    /// file name it suggested; and the files it answers with, in turn (none left: the dialog
+    /// cancelled).
     #[cfg(test)]
-    pub(crate) save_as_asked: Vec<String>,
+    pub(crate) save_as_asked: Vec<(DocId, String)>,
     #[cfg(test)]
-    pub(crate) save_as_answer: Option<PathBuf>,
+    pub(crate) save_as_answers: VecDeque<PathBuf>,
     /// Quitting waits for files being written ("Save all" in the quit question, or quitting
     /// while they were) and for an edit under way: it goes ahead when they are done, unless a
     /// write fails.
@@ -471,6 +498,7 @@ impl AppState {
             retry_mcp_http: false,
             copying: VecDeque::new(),
             confirm: None,
+            save_run: None,
             box_numbers: false,
             windowless: false,
             new_image: None,
@@ -500,10 +528,11 @@ impl AppState {
             exit_confirmed: false,
             exit_requested: false,
             writer: crate::writer::Writer::default(),
+            main_window: None,
             #[cfg(test)]
             save_as_asked: Vec::new(),
             #[cfg(test)]
-            save_as_answer: None,
+            save_as_answers: VecDeque::new(),
             exit_after_work: false,
             close_queue: VecDeque::new(),
             settings_changed: None,
@@ -604,7 +633,8 @@ impl AppState {
                 || self.load_selection.is_some()
                 || self.modifying.is_some()
                 || self.file_info.is_some()
-                || self.ai.offer.is_some())
+                || self.ai.offer.is_some()
+                || self.save_run.is_some())
     }
 
     /// The color scheme in use: the chosen one, or the system's when following it.
@@ -1118,8 +1148,8 @@ impl AppState {
     }
 
     fn open_dialog(&mut self, ctx: &egui::Context) {
-        let files = rfd::FileDialog::new()
-            .set_title("Open")
+        let files = self
+            .file_dialog("Open")
             .add_filter("Images and Opal Studio files", &["opal", "png", "jpg", "jpeg"])
             .add_filter("Opal Studio files", &["opal"])
             .add_filter("PNG and JPEG images", &["png", "jpg", "jpeg"])
@@ -1306,20 +1336,101 @@ impl AppState {
     /// was started (not if no file was chosen).
     pub fn save(&mut self, id: DocId, choose: bool, then: Then, ctx: &egui::Context) -> bool {
         let Some(d) = self.doc(id) else { return false };
-        let image = d.title.clone();
         let path = match (&d.path, choose) {
             (Some(p), false) => p.clone(),
-            _ => match self.ask_where_to_save(self.suggested_name(id), &image) {
-                Some(p) => with_extension(p, "opal"),
+            _ => match self.ask_where_to_save(id, None) {
+                Some(p) => p,
                 None => return false,
             },
         };
+        self.save_chosen(id, path, then, ctx)
+    }
+
+    /// Saves document `id` to `path`, then does `then`, unless another open image has that
+    /// file (which is said). Whether the write was started.
+    fn save_chosen(&mut self, id: DocId, path: PathBuf, then: Then, ctx: &egui::Context) -> bool {
         if let Some(why) = self.save_refused(id, &path) {
             self.message(MessageKind::Error, "Could not save", why);
             return false;
         }
         self.save_to(id, path, then, ctx);
         true
+    }
+
+    /// "Save" in a question about unsaved changes, for images `ids`: those with a file are
+    /// saved to it at once, then those without are asked where to save, one at a time, each
+    /// shown first (a [`SaveRun`]); each save once written does `then`. With `quit`, quits
+    /// once all are saved. A save refused stops it there, and so does a Cancel in a dialog
+    /// later.
+    pub(crate) fn save_all(&mut self, ids: &[DocId], then: Then, quit: bool, ctx: &egui::Context) {
+        let (filed, unfiled): (Vec<DocId>, Vec<DocId>) = ids
+            .iter()
+            .filter(|&&id| self.doc(id).is_some())
+            .partition(|&&id| self.doc(id).is_some_and(|d| d.path.is_some()));
+        if !filed.into_iter().all(|id| self.save(id, false, then, ctx)) {
+            return;
+        }
+        if unfiled.is_empty() {
+            self.exit_after_work |= quit;
+        } else {
+            self.save_run = Some(SaveRun { left: unfiled.into(), asked: 0, then, quit, shown: None });
+        }
+    }
+
+    /// Goes on with the save run, if there is one, in the frame being drawn: once a frame
+    /// showing the image to ask about has been drawn (the frame the window shows while the
+    /// dialog is open), asks where to save it; then makes the next one the active image, or
+    /// ends the run. A Cancel, or a save refused, ends it there.
+    pub(crate) fn go_on_saving(&mut self, ctx: &egui::Context) {
+        let frame = ctx.cumulative_frame_nr();
+        let Some(run) = &mut self.save_run else { return };
+        ctx.request_repaint();
+        if let Some(&id) = run.left.front()
+            && let Some((shown, at)) = run.shown
+            && shown == id
+            && self.active_doc == Some(id)
+        {
+            // Made active in frame `at`, it is drawn in the next (its tab brought to the front
+            // at the end of this one): the dialog opens in the frame after that.
+            if frame < at + 2 {
+                return;
+            }
+            let place = (run.asked + 1, run.asked + run.left.len());
+            let then = run.then;
+            let saved = match self.ask_where_to_save(id, Some(place)) {
+                Some(path) => self.save_chosen(id, path, then, ctx),
+                None => false,
+            };
+            let Some(run) = self.save_run.as_mut().filter(|_| saved) else {
+                self.save_run = None;
+                return;
+            };
+            run.left.pop_front();
+            run.asked += 1;
+        }
+        let Some(run) = &mut self.save_run else { return };
+        match run.left.front() {
+            Some(&next) => {
+                run.shown = Some((next, frame));
+                self.show_doc(next);
+            }
+            None => {
+                let quit = run.quit;
+                self.save_run = None;
+                self.exit_after_work |= quit;
+            }
+        }
+    }
+
+    /// The Save As dialog's title for image `id`: `Save "Untitled 2" As`, and, `place` being
+    /// its place among the images a save run asks about and how many there are (more than
+    /// one), `(2 of 3)` after it.
+    pub(crate) fn save_as_title(&self, id: DocId, place: Option<(usize, usize)>) -> String {
+        let image = self.doc(id).map_or("", |d| d.title.as_str());
+        match place {
+            Some((n, of)) if of > 1 => format!("Save \"{image}\" As ({n} of {of})"),
+            _ => format!("Save \"{image}\" As"),
+        }
     }
 
     /// The file name Save As suggests for image `id`: its name and `.opal`; that being the name
@@ -1342,23 +1453,25 @@ impl AppState {
         name
     }
 
-    /// The Save As dialog for the image titled `image`, suggesting the file name `name`: the
-    /// file chosen, or `None` if it was cancelled. The dialog's title names the image, since
-    /// the quit question's Save all may ask about several in turn and the window behind it is
-    /// not redrawn while it is open. (Tests answer it themselves: `save_as_answer`.)
-    fn ask_where_to_save(&mut self, name: String, image: &str) -> Option<PathBuf> {
+    /// The Save As dialog for image `id` (titled as [`save_as_title`](Self::save_as_title)
+    /// has it, `place` being its place in a save run), suggesting the image's name: the file
+    /// chosen, given `.opal` if it lacks it, or `None` if it was cancelled. (Tests answer it
+    /// themselves: `save_as_answers`.)
+    fn ask_where_to_save(&mut self, id: DocId, place: Option<(usize, usize)>) -> Option<PathBuf> {
+        let name = self.suggested_name(id);
         #[cfg(test)]
-        {
-            let _ = image;
-            self.save_as_asked.push(name);
-            self.save_as_answer.take()
-        }
+        let chosen = {
+            let _ = place;
+            self.save_as_asked.push((id, name));
+            self.save_as_answers.pop_front()
+        };
         #[cfg(not(test))]
-        rfd::FileDialog::new()
-            .set_title(format!("Save \"{image}\" As"))
+        let chosen = self
+            .file_dialog(&self.save_as_title(id, place))
             .add_filter("Opal Studio file", &["opal"])
             .set_file_name(name)
-            .save_file()
+            .save_file();
+        chosen.map(|p| with_extension(p, "opal"))
     }
 
     /// Saves document `id` to `path` (off the interface thread), then does `then`. The image
@@ -1392,10 +1505,14 @@ impl AppState {
     /// button not held (`pointer_held`), so its question never lands in the middle of a drag.
     pub fn poll_writes(&mut self, pointer_held: bool) {
         let finished = self.writer.finished();
-        // A failure stops a quit waiting for the writes, so that it is seen (but not one a
-        // script asked for, which only the script is told of).
+        // A failure stops a quit waiting for the writes, or for the images still to be asked
+        // where to save, so that it is seen (but not one a script asked for, which only the
+        // script is told of).
         if finished.iter().any(|f| f.result.is_err() && !matches!(f.then, Then::Answer(_))) {
             self.exit_after_work = false;
+            if let Some(run) = &mut self.save_run {
+                run.quit = false;
+            }
         }
         let mut finished = VecDeque::from(finished);
         while let Some(f) = finished.pop_front() {
@@ -1504,11 +1621,8 @@ impl AppState {
             ExportKind::Jpeg => ("jpg", "JPEG image"),
         };
         let exts: &[&str] = if spec.kind == ExportKind::Jpeg { &["jpg", "jpeg"] } else { &["png"] };
-        let Some(path) = rfd::FileDialog::new()
-            .set_title("Export")
-            .add_filter(filter, exts)
-            .set_file_name(format!("{stem}.{ext}"))
-            .save_file()
+        let Some(path) =
+            self.file_dialog("Export").add_filter(filter, exts).set_file_name(format!("{stem}.{ext}")).save_file()
         else {
             return;
         };
@@ -1612,7 +1726,8 @@ impl AppState {
     }
 
     /// Closes a document, first asking about unsaved changes (after the question on screen,
-    /// if one is). One already to close once its save is written just waits.
+    /// or the save run, if there is one). One already to close once its save is written just
+    /// waits.
     pub fn request_close(&mut self, id: DocId) {
         if self.writer.closing(id) {
             let title = self.doc(id).map(|d| d.title.clone()).unwrap_or_default();
@@ -1620,7 +1735,7 @@ impl AppState {
         }
         match self.doc(id) {
             Some(d) if d.is_dirty() => {
-                if self.confirm.is_some() {
+                if self.confirm.is_some() || self.save_run.is_some() {
                     self.close_queue.push_back(id);
                 } else {
                     self.confirm = Some(Confirm::Close(id));
@@ -1644,6 +1759,9 @@ impl AppState {
                 }
             }
             _ => {}
+        }
+        if let Some(run) = &mut self.save_run {
+            run.left.retain(|d| *d != id);
         }
         self.docs.retain(|d| d.id != id);
         if self.renaming.as_ref().is_some_and(|r| r.0 == id) {
@@ -1847,7 +1965,7 @@ mod save_tests {
         let b = st.active_doc.unwrap();
         // The Save As dialog answered with the other image's file (Windows asked whether to
         // replace it, and was told yes).
-        st.save_as_answer = Some(taken.clone());
+        st.save_as_answers.push_back(taken.clone());
         assert!(!st.save(b, false, Then::Nothing, &ctx), "saved over the other image's file");
         written(&mut st);
         let said = st.messages.back().map(|m| (m.title.clone(), m.body.clone()));
@@ -1861,14 +1979,14 @@ mod save_tests {
         // Named otherwise (a relative way to it), it is the same file.
         let sub = dir.join("sub");
         std::fs::create_dir_all(&sub).unwrap();
-        st.save_as_answer = Some(sub.join("..").join("photo.opal"));
+        st.save_as_answers.push_back(sub.join("..").join("photo.opal"));
         assert!(!st.save(b, true, Then::Nothing, &ctx), "saved over it named another way");
         // The image that has it saves to it still; and once it is closed, the file is free.
         assert!(st.save(a, false, Then::Nothing, &ctx));
         written(&mut st);
         assert_eq!(names_in(&taken), ["Background", "Layer 2"]);
         st.close_now(a);
-        st.save_as_answer = Some(taken.clone());
+        st.save_as_answers.push_back(taken.clone());
         assert!(st.save(b, false, Then::Nothing, &ctx));
         written(&mut st);
         assert_eq!(st.doc(b).unwrap().path.as_deref(), Some(taken.as_path()));
@@ -2009,7 +2127,7 @@ mod save_tests {
         });
         st.writer.write(save, Then::Nothing, job, &ctx);
         let other = if cfg!(windows) { dir.join("photo.opal") } else { photo.clone() };
-        st.save_as_answer = Some(other);
+        st.save_as_answers.push_back(other);
         assert!(!st.save(b, false, Then::Nothing, &ctx), "saved over a file still to be written");
         drop(go);
         written(&mut st);
@@ -2031,9 +2149,8 @@ mod save_tests {
         assert_eq!(st.doc(new).unwrap().title, "Untitled 2");
         // Saving it suggests its own name, not the opened image's file.
         edit(&mut st);
-        st.save_as_answer = None;
         assert!(!st.save(new, false, Then::Nothing, &ctx), "saved with the dialog cancelled");
-        assert_eq!(st.save_as_asked, ["Untitled 2.opal"]);
+        assert_eq!(st.save_as_asked, [(new, "Untitled 2.opal".to_owned())]);
         // Closed, the name is free again; numbers still count up.
         st.close_now(opened);
         st.create_image(&NewImage { width: 4, height: 4, background: Background::White, resolution: 72.0 });
@@ -2044,9 +2161,8 @@ mod save_tests {
         st.create_image(&NewImage { width: 4, height: 4, background: Background::White, resolution: 72.0 });
         let new = st.active_doc.unwrap();
         st.open_path(&path);
-        st.save_as_answer = None;
         assert!(!st.save(new, false, Then::Nothing, &ctx));
-        assert_eq!(st.save_as_asked, ["Untitled 1 2.opal"]);
+        assert_eq!(st.save_as_asked, [(new, "Untitled 1 2.opal".to_owned())]);
     }
 }
 
@@ -2090,7 +2206,7 @@ mod history_file_tests {
         st.run(Cmd::NewGroup, &ctx);
         st.run(Cmd::SelectAll, &ctx);
         let (before, saved_shape) = (names(&st), shape(&st));
-        st.save_as_answer = Some(path.clone());
+        st.save_as_answers.push_back(path.clone());
         assert!(st.save(id, false, Then::Nothing, &ctx));
         written(&mut st);
         st.close_now(id);
@@ -2121,7 +2237,7 @@ mod history_file_tests {
         let mut st = AppState::new();
         let id = new_image(&mut st);
         st.run(Cmd::NewLayer, &ctx);
-        st.save_as_answer = Some(path.clone());
+        st.save_as_answers.push_back(path.clone());
         assert!(st.save(id, false, Then::Nothing, &ctx));
         written(&mut st);
         assert!(opal_io::native::load(&path, None).unwrap().history.is_some());

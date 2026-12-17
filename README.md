@@ -57,7 +57,9 @@ cargo test --workspace                     # all tests, interface tests included
   existing file. Drop files on the window to open them; several images open as tabs. An
   image opened from a file saves back to it without asking; a file is never open as two
   images (opening it again shows it), and no image can be saved over a file another open
-  image has, so neither loses the other's changes.
+  image has, so neither loses the other's changes. Quitting with unsaved images asks about
+  them all at once; Save all saves each to its file, then shows each image without one in
+  turn as it asks where to save it (`Save "Untitled 2" As (2 of 3)`).
 - **Units and resolution.** Sizes and positions can be shown and typed in pixels,
   points, picas, inches, feet, yards, millimeters, centimeters or meters (Preferences ›
   Interface, or the menu beside any size): every image has a resolution (pixels per inch,

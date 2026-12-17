@@ -406,8 +406,7 @@ impl AppState {
 
     /// Run Script: asks for the script, then runs it.
     pub(crate) fn run_script_dialog(&mut self, ctx: &egui::Context) {
-        let picked =
-            rfd::FileDialog::new().set_title("Run Script").add_filter("Python scripts", &["py", "pyw"]).pick_file();
+        let picked = self.file_dialog("Run Script").add_filter("Python scripts", &["py", "pyw"]).pick_file();
         if let Some(script) = picked {
             self.run_script(&script, ctx);
         }

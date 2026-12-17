@@ -32,6 +32,8 @@ zeroize = "1"
 eframe = "0.37"
 egui_tiles = "0.18"
 rfd = "0.17"
+# The version eframe and rfd use: the main window, handed to the file dialogs as their owner.
+raw-window-handle = "0.6"
 directories = "6"
 mimalloc = { workspace = true }
 rayon = { workspace = true }

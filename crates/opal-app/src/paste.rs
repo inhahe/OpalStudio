@@ -521,10 +521,8 @@ impl AppState {
     /// Asks for image files and opens them as layers (see
     /// [`open_as_layers_later`](Self::open_as_layers_later)).
     pub(crate) fn open_as_layers_dialog(&mut self, ctx: &egui::Context) {
-        let Some(paths) = rfd::FileDialog::new()
-            .set_title("Open as Layers")
-            .add_filter("PNG and JPEG images", &["png", "jpg", "jpeg"])
-            .pick_files()
+        let Some(paths) =
+            self.file_dialog("Open as Layers").add_filter("PNG and JPEG images", &["png", "jpg", "jpeg"]).pick_files()
         else {
             return;
         };
@@ -578,10 +576,8 @@ impl AppState {
 
     /// Asks for an image file and places it (see [`place_later`](Self::place_later)).
     pub(crate) fn place_dialog(&mut self, ctx: &egui::Context) {
-        let Some(path) = rfd::FileDialog::new()
-            .set_title("Place")
-            .add_filter("PNG and JPEG images", &["png", "jpg", "jpeg"])
-            .pick_file()
+        let Some(path) =
+            self.file_dialog("Place").add_filter("PNG and JPEG images", &["png", "jpg", "jpeg"]).pick_file()
         else {
             return;
         };
