@@ -2100,8 +2100,15 @@ the selection itself (see *Transform Selection*).
   opens once. A reader that fails unexpectedly (a decoder's panic) says so of its file; the
   others are read still. Files named on the command line are read before the window opens,
   there being nothing to keep answering yet. Only the first argument can choose a mode
-  other than the window (`--mcp`, `--headless`, `--serve`: `main`'s `launch`); the rest are
-  files, and after a `--` first every argument is one, whatever it begins with.
+  other than the window (`--mcp`, `--headless`, `--serve`: `command_line::launch`, which the
+  console launcher shares, see *Scripting*); the window's arguments are files, but for an
+  option (an argument beginning with `-`, or `/?` on Windows): `--help` (`-h`, `/?`) prints
+  the usage, every mode and option a line each (`command_line::help`), and `--version`
+  `Opal Studio <version>`, wherever they are (and a help option right after a mode), and the
+  program ends with exit code 0; any other (a mode's anywhere but first, `--python` without
+  `--headless`, `--mcp` with more, or one it does not know) is refused, naming it, saying
+  how to open a file of that name, and pointing to `--help`, with exit code 2, rather than
+  opened as a file. After a `--` every argument is a file, whatever it begins with.
 - **One history state:** the whole session in the box, from paste to commit, is one entry
   ("Paste" or "Transform"). Cancel leaves the document as it was.
 - **The clipboard:** PNG first (keeping 16-bit color and transparency), then the other
@@ -3575,8 +3582,15 @@ server. Both rest on one language-neutral API.
   editor `--mcp` starts runs too). The editor being a windowed
   program, which a command prompt does not wait for, `opal-studio.com` beside it (the
   `opal-studio-console` binary, which a prompt finds first) runs it with the same
-  arguments on the same console, waiting for `--headless` and `--mcp` and ending with
-  their exit code.
+  arguments on the same console, waiting for `--headless`, `--mcp` and `--serve` and ending
+  with their exit code. It reads the command line with the editor's own code
+  (`command_line.rs`, a module of both binaries), so `--help`, `--version` and arguments the
+  editor would refuse it answers itself, as the editor would, without starting it. The
+  editor run as `opal-studio.exe` says them where its output (or its errors) go, if they
+  go to a file or a pipe; else on the console of the program that started it
+  (`AttachConsole`; a command prompt does not wait for a windowed program, so its prompt
+  is back before the text); else, started with no console at all (Explorer, a shortcut,
+  Run), in a message box (`main`'s `say`).
 - **In the editor:** a Run Script command, a console panel showing output and errors, and a
   preference for which Python interpreter to use. A script's changes are grouped into one
   history state, so one undo takes back a whole script run. *Built:* all of it. Run Script

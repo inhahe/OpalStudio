@@ -9,6 +9,7 @@
 #![cfg(windows)]
 
 use serde_json::{Value, json};
+use std::ffi::OsStr;
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::{Child, Command};
@@ -127,13 +128,15 @@ impl Client {
     }
 }
 
-/// Starts this build's editor with its window, in settings folder `settings`, handed `files`.
-fn start(settings: &Path, files: &[&Path]) -> Child {
+/// Starts this build's editor with its window, in settings folder `settings` (its current
+/// folder too), with arguments `args`.
+fn start(settings: &Path, args: &[&OsStr]) -> Child {
     use std::os::windows::process::CommandExt;
     // (No console window of its own, which a debug build, a console program, would get.)
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     Command::new(env!("CARGO_BIN_EXE_opal-studio"))
-        .args(files)
+        .args(args)
+        .current_dir(settings)
         .env("OPAL_STUDIO_SETTINGS", settings)
         .creation_flags(CREATE_NO_WINDOW)
         .spawn()
@@ -193,7 +196,7 @@ fn a_minimized_editor_answers_calls_and_opens_files_handed_to_it() {
     assert_eq!(docs["result"].as_array().map(Vec::len), Some(2), "{docs}");
     assert!(minimized(window), "the window had to be shown for the calls to be answered");
     // Another editor started with a file hands it to this one, which opens it and comes back.
-    let mut second = Editor(start(settings.path(), &[&handed]));
+    let mut second = Editor(start(settings.path(), &[handed.as_os_str()]));
     let until = Instant::now() + Duration::from_secs(30);
     let ended = loop {
         if let Some(status) = second.0.try_wait().unwrap() {
@@ -241,5 +244,25 @@ fn a_dialog_opened_while_minimized_brings_the_window_up() {
     client.notify("crop_to_content", json!({}));
     wait_for(&mut editor, Duration::from_secs(5), "the window came up for the dialog", || {
         (!minimized(window)).then_some(())
+    });
+}
+
+#[test]
+fn a_file_whose_name_begins_with_a_dash_opens_after_a_double_dash() {
+    let settings = tempfile::Builder::new().prefix("opal-window-test-").tempdir().unwrap();
+    let picture = settings.path().join("-dash.png");
+    image::RgbaImage::from_pixel(12, 8, image::Rgba([40, 120, 200, 255])).save(&picture).unwrap();
+    // Bound before the editor, so as to be dropped after it whatever happens.
+    let mut client = None;
+    // Named as it would be typed in a command prompt in its folder (without the --, refused as
+    // an option: command_line.rs).
+    let mut editor = Editor(start(settings.path(), &[OsStr::new("--"), OsStr::new("-dash.png")]));
+    let file = settings.path().join("api.json");
+    wait_for(&mut editor, Duration::from_secs(60), "it served scripts", || file.is_file().then_some(()));
+    let client = Client::connect(&file, &mut client);
+    wait_for(&mut editor, Duration::from_secs(30), "the file was opened", || {
+        let docs = client.ask("documents", json!({}));
+        let titles: Vec<&str> = docs["result"].as_array()?.iter().filter_map(|d| d["title"].as_str()).collect();
+        (titles == ["-dash.png"]).then_some(())
     });
 }

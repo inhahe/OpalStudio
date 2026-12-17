@@ -369,6 +369,12 @@ cargo test --workspace                     # all tests, interface tests included
   a script read from standard input. Nothing needs the window: everything a script needs
   (placing files, exact boxes, cropping, the preferences) has a method. From a command prompt, run it as `opal-studio` (not `opal-studio.exe`), so that
   the prompt waits for it: that finds `opal-studio.com`, which waits.
+- **The command line.** `opal-studio --help` (or `-h`, or `/?`) lists every way to start it
+  and each option, and `opal-studio --version` says which version it is. An option it does
+  not take is refused, naming it (exit code 2), rather than opened as a file: a file whose
+  name begins with `-` goes after `--` (`opal-studio -- -draft.png`). Run from a command
+  prompt as `opal-studio`, they print there; started with no console at all (from Run, or
+  a shortcut), it shows them in a message box.
 - **AI assistants.** `opal-studio --mcp` is an MCP server for assistants whose clients
   launch their servers, its tools the same commands and queries, the image coming back as
   an image so the assistant sees what it is doing. For Claude Code, for example:

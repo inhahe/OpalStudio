@@ -53,7 +53,7 @@ fn parse(mut given: Vec<OsString>) -> Result<Run, String> {
 
 /// Lets this process write to the terminal it was started from (a release build has no
 /// console of its own), and so the script, which shares it.
-fn use_parent_console() {
+pub(crate) fn use_parent_console() {
     #[cfg(windows)]
     // SAFETY: AttachConsole has no preconditions; it fails harmlessly when there is no
     // parent console, or one is attached already.
