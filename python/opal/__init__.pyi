@@ -841,6 +841,25 @@ class Editor:
         key: The preference, by its key (the preferences query lists them).
         value: Its new value: true or false, a number in its range, one of its choices, a color as [red, green, blue] or [red, green, blue, alpha] (0 to 255, sRGB), or text. Default: its default.
         """
+    def set_layers(self, *, document: int | None = None, layers: list[int] | None = None, name: str | None = None, opacity: float | str | Expr | None = None, visible: bool | None = None, locked: bool | None = None) -> Any:
+        """Changes layers' settings, as the Layers panel does: their name, opacity, whether they are shown, and whether they are locked; what is not given stays as it is. One step of history for all of it (none if nothing changes); which layers are selected stays as it is. The opacity of a locked layer, or of one in a locked group, is refused, as the panel's slider is, unless the same call unlocks what locks it. Answers with the layers, as the layers query tells them.
+
+        document: The image, by id. Default: the active image.
+        layers: The layers, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers.
+        name: Its new name (one layer's at a time). Default: as it is.
+        opacity: How opaque each is, from 0 (not at all) to 1 (wholly), as the layers query tells it (the Layers panel shows it in percent). From 0.0 to 1.0. Default: as it is.
+        visible: Shown, or hidden. Default: as it is.
+        locked: Locked against changes, or not. Default: as it is.
+        """
+    def move_layer(self, *, document: int | None = None, layer: int | None = None, above: int | None = None, below: int | None = None, into: int | None = None) -> Any:
+        """Moves a layer in the stack, as dragging it in the Layers panel does: just above or just below another layer (into that one's group, if it is in one), or into a group, on top of what it holds. Give one of above, below and into. One step of history; refused when it would take the layer out of a locked group, put it into one, or put it inside itself. Which layers are selected stays as it is. Answers with the layer, the group it is in then (group: null at the top level) and where it is there (index, from 0 at the bottom).
+
+        document: The image, by id. Default: the active image.
+        layer: The layer to move, by id (a group moves with what it holds). Default: the active layer.
+        above: The layer it goes just above, by id. Default: none: below or into says.
+        below: The layer it goes just below, by id. Default: none: above or into says.
+        into: The group it goes into, on top of what it holds, by id. Default: none: above or below says.
+        """
     def set_colors(self, *, primary: Any | None = None, secondary: Any | None = None) -> Any:
         """Sets the colors the painting tools paint with, and answers with them as the colors query does.
 

@@ -1112,6 +1112,31 @@ Puts pixels into an image, at a place on its canvas: as a new layer above the ac
 | `data` | text | The pixels in base64, if not in shared memory (a request is at most 1 MB). Default: none: they are in shm. |
 | `name` | text | The new layer's name. Default: a numbered one. |
 
+### `set_layers`
+
+Changes layers' settings, as the Layers panel does: their name, opacity, whether they are shown, and whether they are locked; what is not given stays as it is. One step of history for all of it (none if nothing changes); which layers are selected stays as it is. The opacity of a locked layer, or of one in a locked group, is refused, as the panel's slider is, unless the same call unlocks what locks it. Answers with the layers, as the layers query tells them.
+
+| Parameter | Kind | |
+|---|---|---|
+| `document` | document | The image, by id. Default: the active image. |
+| `layers` | layers | The layers, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers. |
+| `name` | text | Its new name (one layer's at a time). Default: as it is. |
+| `opacity` | number | How opaque each is, from 0 (not at all) to 1 (wholly), as the layers query tells it (the Layers panel shows it in percent). From 0.0 to 1.0. Default: as it is. |
+| `visible` | bool | Shown, or hidden. Default: as it is. |
+| `locked` | bool | Locked against changes, or not. Default: as it is. |
+
+### `move_layer`
+
+Moves a layer in the stack, as dragging it in the Layers panel does: just above or just below another layer (into that one's group, if it is in one), or into a group, on top of what it holds. Give one of above, below and into. One step of history; refused when it would take the layer out of a locked group, put it into one, or put it inside itself. Which layers are selected stays as it is. Answers with the layer, the group it is in then (group: null at the top level) and where it is there (index, from 0 at the bottom).
+
+| Parameter | Kind | |
+|---|---|---|
+| `document` | document | The image, by id. Default: the active image. |
+| `layer` | layer | The layer to move, by id (a group moves with what it holds). Default: the active layer. |
+| `above` | layer | The layer it goes just above, by id. Default: none: below or into says. |
+| `below` | layer | The layer it goes just below, by id. Default: none: above or into says. |
+| `into` | layer | The group it goes into, on top of what it holds, by id. Default: none: above or below says. |
+
 ### `set_colors`
 
 Sets the colors the painting tools paint with, and answers with them as the colors query does.

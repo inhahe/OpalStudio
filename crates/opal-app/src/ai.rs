@@ -841,7 +841,7 @@ pub(crate) mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut st = editor(dir.path(), true);
         let ctx = eframe::egui::Context::default();
-        let mut call = |st: &mut AppState, name: &str, given: serde_json::Value| {
+        let call = |st: &mut AppState, name: &str, given: serde_json::Value| {
             let given = serde_json::from_value(given).unwrap();
             let reply = st.call(name, &given, &ctx);
             st.finish_edits();

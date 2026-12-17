@@ -1608,6 +1608,79 @@ const CHANGES: &[(&str, &str, &[Param])] = &[
         ],
     ),
     (
+        "set_layers",
+        "Changes layers' settings, as the Layers panel does: their name, opacity, whether they are shown, and \
+         whether they are locked; what is not given stays as it is. One step of history for all of it (none if \
+         nothing changes); which layers are selected stays as it is. The opacity of a locked layer, or of one in \
+         a locked group, is refused, as the panel's slider is, unless the same call unlocks what locks it. \
+         Answers with the layers, as the layers query tells them.",
+        &[
+            DOCUMENT,
+            LAYERS,
+            Param {
+                name: "name",
+                kind: Kind::Text,
+                help: "Its new name (one layer's at a time).",
+                otherwise: Otherwise::Now("as it is"),
+            },
+            Param {
+                name: "opacity",
+                kind: Kind::Number { min: 0.0, max: 1.0 },
+                help: "How opaque each is, from 0 (not at all) to 1 (wholly), as the layers query tells it (the \
+                       Layers panel shows it in percent).",
+                otherwise: Otherwise::Now("as it is"),
+            },
+            Param {
+                name: "visible",
+                kind: Kind::Bool,
+                help: "Shown, or hidden.",
+                otherwise: Otherwise::Now("as it is"),
+            },
+            Param {
+                name: "locked",
+                kind: Kind::Bool,
+                help: "Locked against changes, or not.",
+                otherwise: Otherwise::Now("as it is"),
+            },
+        ],
+    ),
+    (
+        "move_layer",
+        "Moves a layer in the stack, as dragging it in the Layers panel does: just above or just below another \
+         layer (into that one's group, if it is in one), or into a group, on top of what it holds. Give one of \
+         above, below and into. One step of history; refused when it would take the layer out of a locked group, \
+         put it into one, or put it inside itself. Which layers are selected stays as it is. Answers with the \
+         layer, the group it is in then (group: null at the top level) and where it is there (index, from 0 at \
+         the bottom).",
+        &[
+            DOCUMENT,
+            Param {
+                name: "layer",
+                kind: Kind::Layer,
+                help: "The layer to move, by id (a group moves with what it holds).",
+                otherwise: Otherwise::Now("the active layer"),
+            },
+            Param {
+                name: "above",
+                kind: Kind::Layer,
+                help: "The layer it goes just above, by id.",
+                otherwise: Otherwise::Now("none: below or into says"),
+            },
+            Param {
+                name: "below",
+                kind: Kind::Layer,
+                help: "The layer it goes just below, by id.",
+                otherwise: Otherwise::Now("none: above or into says"),
+            },
+            Param {
+                name: "into",
+                kind: Kind::Layer,
+                help: "The group it goes into, on top of what it holds, by id.",
+                otherwise: Otherwise::Now("none: above or below says"),
+            },
+        ],
+    ),
+    (
         "set_colors",
         "Sets the colors the painting tools paint with, and answers with them as the colors query does.",
         &[
@@ -2902,6 +2975,8 @@ impl AppState {
             None if method.name == "download_model" => self.download_by_args(&args),
             None if method.name == "select_object" => self.select_object_by_args(&args),
             None if method.name == "set_colors" => Reply::Now(self.set_colors_by_args(&args)),
+            None if method.name == "set_layers" => Reply::Now(self.set_layers_by_args(&args)),
+            None if method.name == "move_layer" => Reply::Now(self.move_layer_by_args(&args)),
             None if method.name == "paint" => Reply::Now(self.paint_by_args(&args)),
             None if method.name == "bucket_fill" => self.bucket_fill_by_args(&args),
             None if method.name == "magic_wand" => self.magic_wand_by_args(&args),
@@ -3780,6 +3855,122 @@ impl AppState {
         } else {
             Reply::Now(Ok(json!({})))
         }
+    }
+
+    /// Changes the settings of the layers `args` name, or the selected ones (`set_layers`), as
+    /// they say, as one history state (none if nothing changes); answers with the layers as
+    /// the `layers` query tells them.
+    fn set_layers_by_args(&mut self, args: &Args) -> Result<Value, String> {
+        use opal_core::document::TreeError;
+        let id = self.which(args)?;
+        self.show_doc(id);
+        let d = self.doc_mut(id).expect("found");
+        let mut ids = args.layers().unwrap_or_else(|| d.selected_layers());
+        let mut seen = std::collections::HashSet::new();
+        ids.retain(|l| seen.insert(*l));
+        if ids.is_empty() {
+            return Err("set_layers: No layer is selected: name the layers.".to_owned());
+        }
+        if let Some(missing) = ids.iter().find(|l| d.doc().layer(**l).is_none()) {
+            return Err(format!("set_layers: There is no layer {} in the image.", missing.0));
+        }
+        let name = args.text("name").map(str::to_owned);
+        if name.is_some() && ids.len() > 1 {
+            return Err("set_layers: Name one layer at a time.".to_owned());
+        }
+        let opacity = args.opt_number("opacity").map(|o| o as f32);
+        let (visible, locked) = (args.flag("visible"), args.flag("locked"));
+        // A locked layer's opacity stays, as the panel's slider has it, unless the call
+        // unlocks what locks it (locking comes after, so a layer may be set and locked).
+        if opacity.is_some() {
+            let mut unlocked = d.doc().clone();
+            for l in ids.iter().filter(|_| locked == Some(false)) {
+                unlocked.layer_mut(*l).expect("checked above").locked = false;
+            }
+            for l in &ids {
+                let layer = unlocked.layer(*l).expect("checked above");
+                if let Some(lock) = crate::commands::locked_for(&unlocked, layer) {
+                    return Err(format!("set_layers: \"{}\" is locked, so its opacity stays: unlock it.", lock.name));
+                }
+            }
+        }
+        let changes = |l: &Layer| {
+            name.as_ref().is_some_and(|n| *n != l.name)
+                || opacity.is_some_and(|o| o.to_bits() != l.opacity.to_bits())
+                || visible.is_some_and(|v| v != l.visible)
+                || locked.is_some_and(|k| k != l.locked)
+        };
+        if ids.iter().any(|l| changes(d.doc().layer(*l).expect("checked above"))) {
+            let s = if ids.len() == 1 { "" } else { "s" };
+            let label = match (name.is_some(), opacity.is_some(), visible, locked) {
+                (true, false, None, None) => "Rename layer".to_owned(),
+                (false, true, None, None) => "Change opacity".to_owned(),
+                (false, false, Some(v), None) => format!("{} layer{s}", if v { "Show" } else { "Hide" }),
+                (false, false, None, Some(k)) => format!("{} layer{s}", if k { "Lock" } else { "Unlock" }),
+                _ => format!("Change layer{s}"),
+            };
+            d.apply(&label, |doc, _| {
+                for &l in &ids {
+                    let layer = doc.layer_mut(l).ok_or(TreeError::NoSuchLayer(l))?;
+                    if let Some(n) = &name {
+                        layer.name = n.clone();
+                    }
+                    layer.opacity = opacity.unwrap_or(layer.opacity);
+                    layer.visible = visible.unwrap_or(layer.visible);
+                    layer.locked = locked.unwrap_or(layer.locked);
+                }
+                Ok::<(), TreeError>(())
+            })
+            .map_err(|e| format!("set_layers: {e}"))?;
+        }
+        let d = self.doc(id).expect("found");
+        Ok(json!(ids.iter().map(|l| layer_json(d.doc().layer(*l).expect("checked above"), d)).collect::<Vec<_>>()))
+    }
+
+    /// Moves the layer `args` name, or the active one, where they say (`move_layer`), as a
+    /// drag in the Layers panel does; answers with where it is then.
+    fn move_layer_by_args(&mut self, args: &Args) -> Result<Value, String> {
+        use opal_core::document::Position;
+        let id = self.which(args)?;
+        self.show_doc(id);
+        let d = self.doc(id).expect("found");
+        let doc = d.doc();
+        let layer = args.layer().or(d.active_layer()).ok_or("move_layer: No layer is active: name the layer.")?;
+        let at =
+            |l: LayerId| doc.position(l).ok_or_else(|| format!("move_layer: There is no layer {} in the image.", l.0));
+        let from = at(layer)?;
+        let given: Vec<(&str, LayerId)> = ["above", "below", "into"]
+            .into_iter()
+            .filter_map(|n| Some((n, LayerId(args.opt_int(n)? as u64))))
+            .collect();
+        let [(how, other)] = given[..] else {
+            return Err("move_layer: Give one of above, below and into.".to_owned());
+        };
+        if other == layer || doc.is_descendant(other, layer) {
+            return Err("move_layer: A layer cannot go into, above or below itself, or what is inside it.".to_owned());
+        }
+        let mut to = match how {
+            "into" => {
+                let group = doc
+                    .layer(other)
+                    .ok_or_else(|| format!("move_layer: There is no layer {} in the image.", other.0))?;
+                let inside =
+                    group.children().ok_or_else(|| format!("move_layer: \"{}\" is not a group.", group.name))?;
+                Position { parent: Some(other), index: inside.len() }
+            }
+            _ => {
+                let p = at(other)?;
+                Position { parent: p.parent, index: p.index + usize::from(how == "above") }
+            }
+        };
+        // Counted as it will be once the layer is taken out of where it is.
+        if from.parent == to.parent && from.index < to.index {
+            to.index -= 1;
+        }
+        // Refused (a locked group) as the panel refuses it, said as the call's refusal.
+        self.move_layer_to(layer, to);
+        let p = self.doc(id).and_then(|d| d.doc().position(layer)).expect("moved, not removed");
+        Ok(json!({ "layer": layer.0, "group": p.parent.map(|g| g.0), "index": p.index }))
     }
 
     /// `set_colors`.
@@ -6199,6 +6390,80 @@ mod tests {
         st.active_mut().unwrap().select_only(LayerId(a));
         assert!(now(&mut st, "merge_down", json!({ "layer": bg })).is_err());
         assert_eq!(chosen(&st), (vec![a], Some(a)));
+    }
+
+    #[test]
+    fn scripts_set_layers_settings_as_the_layers_panel_does_and_move_them_anywhere() {
+        let mut st = AppState::new();
+        now(&mut st, "new", json!({ "width": 30, "height": 30 })).unwrap();
+        let bg = now(&mut st, "layers", json!({})).unwrap()[0]["layer"].as_u64().unwrap();
+        let new = |st: &mut AppState, name: &str| {
+            now(st, "new_layer", json!({ "name": name })).unwrap()["layer"].as_u64().unwrap()
+        };
+        let (a, b) = (new(&mut st, "a"), new(&mut st, "b"));
+        let g = now(&mut st, "new_group", json!({ "name": "g" })).unwrap()["layer"].as_u64().unwrap();
+        st.active_mut().unwrap().select_only(LayerId(bg));
+        let states = |st: &AppState| st.active().unwrap().history.nodes().count();
+        let n = states(&st);
+        // The opacity of two, as one step, answered as the layers query tells them.
+        let set = now(&mut st, "set_layers", json!({ "layers": [a, b], "opacity": 0.25 })).unwrap();
+        assert_eq!((set[0]["layer"].as_u64(), set[0]["opacity"].clone()), (Some(a), json!(0.25)));
+        assert_eq!(set[1]["opacity"], json!(0.25));
+        assert_eq!((states(&st), st.active().unwrap().history.undo_label()), (n + 1, Some("Change opacity")));
+        // As they are already: no step.
+        now(&mut st, "set_layers", json!({ "layers": [a, b], "opacity": 0.25 })).unwrap();
+        assert_eq!(states(&st), n + 1, "a change to nothing made a step");
+        // Several settings, one step; the user's selection as it was.
+        let set = now(&mut st, "set_layers", json!({ "layers": [a], "name": "A", "visible": false, "locked": true }))
+            .unwrap();
+        assert_eq!(
+            (set[0]["name"].clone(), set[0]["visible"].clone(), set[0]["locked"].clone()),
+            (json!("A"), json!(false), json!(true))
+        );
+        assert_eq!(st.active().unwrap().history.undo_label(), Some("Change layer"));
+        assert_eq!(st.active().unwrap().selected_layers(), [LayerId(bg)], "setting layers selected them");
+        now(&mut st, "undo", json!({})).unwrap();
+        let layers = now(&mut st, "layers", json!({})).unwrap();
+        assert_eq!((layers[2]["name"].clone(), layers[2]["visible"].clone()), (json!("a"), json!(true)), "{layers}");
+        // Given no layers, the selected ones.
+        now(&mut st, "set_layers", json!({ "opacity": 0.5 })).unwrap();
+        assert_eq!(now(&mut st, "layers", json!({})).unwrap()[3]["opacity"], json!(0.5));
+        // One name for several, and a locked layer's opacity, are refused; unlocked in the
+        // same call, it is set.
+        let refused = now(&mut st, "set_layers", json!({ "layers": [a, b], "name": "x" })).unwrap_err();
+        assert!(refused.contains("one layer at a time"), "{refused}");
+        now(&mut st, "set_layers", json!({ "layers": [g], "locked": true })).unwrap();
+        now(&mut st, "move_layer", json!({ "layer": b, "into": g })).unwrap_err();
+        now(&mut st, "set_layers", json!({ "layers": [g], "locked": false })).unwrap();
+        // Moved into the group, on top of what it holds; then out above the background.
+        let moved = now(&mut st, "move_layer", json!({ "layer": b, "into": g })).unwrap();
+        assert_eq!(moved, json!({ "layer": b, "group": g, "index": 0 }));
+        now(&mut st, "set_layers", json!({ "layers": [g], "locked": true })).unwrap();
+        let refused = now(&mut st, "set_layers", json!({ "layers": [b], "opacity": 1 })).unwrap_err();
+        assert!(refused.contains("\"g\" is locked"), "{refused}");
+        now(&mut st, "set_layers", json!({ "layers": [g, b], "opacity": 1, "locked": false })).unwrap();
+        let moved = now(&mut st, "move_layer", json!({ "layer": b, "above": bg })).unwrap();
+        assert_eq!(moved, json!({ "layer": b, "group": null, "index": 1 }));
+        // Just below a layer under it; then above one over it, counted once it is taken out.
+        let order = |st: &mut AppState| -> Vec<u64> {
+            let layers = now(st, "layers", json!({})).unwrap();
+            layers.as_array().unwrap().iter().map(|l| l["layer"].as_u64().unwrap()).collect()
+        };
+        assert_eq!(order(&mut st), [g, a, b, bg]);
+        assert_eq!(now(&mut st, "move_layer", json!({ "layer": a, "below": b })).unwrap()["index"], json!(1));
+        assert_eq!(order(&mut st), [g, b, a, bg]);
+        assert_eq!(now(&mut st, "move_layer", json!({ "layer": a, "above": g })).unwrap()["index"], json!(3));
+        assert_eq!(order(&mut st), [a, g, b, bg]);
+        // The active layer, given none; and what cannot be is refused.
+        st.active_mut().unwrap().select_only(LayerId(bg));
+        assert_eq!(now(&mut st, "move_layer", json!({ "above": g })).unwrap()["index"], json!(2));
+        assert_eq!(order(&mut st), [a, bg, g, b]);
+        assert!(now(&mut st, "move_layer", json!({ "layer": g, "into": g })).unwrap_err().contains("itself"));
+        assert!(now(&mut st, "move_layer", json!({ "layer": a, "into": b })).unwrap_err().contains("not a group"));
+        assert!(
+            now(&mut st, "move_layer", json!({ "layer": a, "above": b, "below": g })).unwrap_err().contains("one of")
+        );
+        assert_eq!(st.active().unwrap().selected_layers(), [LayerId(bg)], "moving a layer selected it");
     }
 
     #[test]

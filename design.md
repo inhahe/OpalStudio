@@ -1637,6 +1637,9 @@ they go: refused then, saying so, the image as it was.
 - **Select All Layers** (Ctrl+Alt+A) selects every layer at the top level (a group as a
   whole), the topmost made active. **Deselect Layers** selects none. Neither is a history
   state, as no layer selection is.
+- **What the panel sets, scripts set too:** a layer's name, opacity, visibility and lock
+  (`set_layers`, any of them for several layers at once, one state) and its place in the
+  stack (`move_layer`, as a drag), neither changing which layers are selected.
 - **Sample from** (which layers a tool reads): current layer, layers below, all visible, or a
   chosen set (checkboxes in the layers panel; sets can be named and reused). Present on every
   tool that reads pixels: Clone, Heal, Mix, Detail, the eyedropper, the magic wand, color
@@ -3320,10 +3323,15 @@ server. Both rest on one language-neutral API.
   angle), which their help says (`api::api_help`, added to a command's description where
   a call differs from the window's command or answers something worth saying). What a box applies is made in the call's groups, as any change is (a script run, a
   step), the asynchronous paste's too. Changes the API alone makes: `put_pixels`, `crop` (a
-  rectangle of the canvas, which may be turned), and `set_preference` (any but those of
+  rectangle of the canvas, which may be turned), `set_preference` (any but those of
   scripting, which would let a script or assistant choose what runs scripts or open the
   editor to HTTP clients; given no value, the default; applied at once, as the Preferences
-  window applies it). Queries so far: `documents`,
+  window applies it), `set_layers` (what the Layers panel sets of layers: their name, one
+  layer's at a time, opacity, from 0 to 1 as `layers` tells it, visibility and lock, any of
+  them, as one state; a locked layer's opacity refused as the panel's slider is, unless the
+  call unlocks what locks it) and `move_layer` (what a drag in the panel does: just above or
+  below a layer, into its group, or into a group on top, `AppState::move_layer_to`'s refusals
+  its own). Queries so far: `documents`,
   `preferences`, `layers` (each layer's settings, the bounds of what it holds as
   expressions and aligning measure them, `Layer::bounds`, and for one holding a single image
   object its box as a box's calls answer it, `transform::box_params`), `image` (of
