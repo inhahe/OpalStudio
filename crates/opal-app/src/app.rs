@@ -90,6 +90,8 @@ pub struct OpalApp {
     /// Whether the window has been brought up, minimized, for the dialog open now (once for
     /// each: minimized again, it is left so).
     brought_up: bool,
+    /// Whether the window's input was dropped in the last frame, a file dialog being open.
+    input_dropped: bool,
 }
 
 impl OpalApp {
@@ -146,6 +148,7 @@ impl OpalApp {
             full_screen: false,
             full_screen_seen: false,
             brought_up: false,
+            input_dropped: false,
             #[cfg(test)]
             status_given: None,
             work_area,
@@ -175,7 +178,7 @@ impl OpalApp {
     /// The documents whose tabs are showing, for tests.
     #[cfg(test)]
     pub fn shown_docs(&self) -> Vec<DocId> {
-        shown_docs(&self.tree.tiles)
+        shown_docs(&self.tree)
     }
 
     /// Sets the share of the root container's first child (the documents), for tests;
@@ -218,7 +221,7 @@ impl OpalApp {
     /// Brings `pane`'s tab to the front, for tests.
     #[cfg(test)]
     pub fn show(&mut self, pane: Pane) {
-        show_pane(&mut self.tree.tiles, pane);
+        show_pane(&mut self.tree, pane);
     }
 
     /// Where `pane`'s contents showed in the last frame (below its tab, within its inset), for
@@ -839,19 +842,19 @@ impl OpalApp {
         // The panel tree is drawn already this frame: a tab brought to the front shows in
         // the next, which is asked for.
         if std::mem::take(&mut self.st.show_console) {
-            show_pane(&mut self.tree.tiles, Pane::Console);
+            show_pane(&mut self.tree, Pane::Console);
             ctx.request_repaint();
         }
         if std::mem::take(&mut self.st.show_info) {
-            show_pane(&mut self.tree.tiles, Pane::Info);
+            show_pane(&mut self.tree, Pane::Info);
             ctx.request_repaint();
         }
         let reveal: Vec<DocId> =
             std::mem::take(&mut self.st.reveal).into_iter().filter(|&id| self.st.doc(id).is_some()).collect();
-        let shown = shown_docs(&self.tree.tiles);
+        let shown = shown_docs(&self.tree);
         if !reveal.is_empty() {
             for id in reveal {
-                show_pane(&mut self.tree.tiles, Pane::Document(id));
+                show_pane(&mut self.tree, Pane::Document(id));
             }
             ctx.request_repaint();
         } else if self.st.active_doc.is_none_or(|a| !shown.contains(&a))
@@ -859,6 +862,8 @@ impl OpalApp {
         {
             self.st.active_doc = Some(first);
         }
+        // Whatever the screen mode (the image alone draws no panels: see `sync_views`).
+        self.st.shown = shown_docs(&self.tree);
     }
 
     /// A digest of everything the window shows that can change without input: the
@@ -1104,7 +1109,7 @@ impl OpalApp {
     /// when asked (Match Zoom and Location), or, while Lock Views is on, whenever the active
     /// image or its view has changed since (see `compare::matched`).
     fn sync_views(&mut self) {
-        let shown = shown_docs(&self.tree.tiles);
+        let shown = shown_docs(&self.tree);
         self.st.shown.clone_from(&shown);
         // (Asked for before the active image is shown, it waits until it is.)
         let shown_active = self.st.active_doc.is_some_and(|a| shown.contains(&a));
@@ -1480,16 +1485,34 @@ const STATUS_PART_MAX: f32 = 260.0;
 const NOTICES_BUTTON: f32 = 28.0;
 
 impl eframe::App for OpalApp {
-    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
         // While a file dialog is open, the window takes no input, on any system, as on Windows,
         // where the system disables the window the dialog belongs to. (What tells the window
         // lost the keyboard, or the keys held, is kept: those let go meanwhile are not seen.)
-        if self.st.file_dialog.is_some() {
+        let dropping = self.st.file_dialog.is_some();
+        if dropping {
             let kept =
                 |e: &Event| matches!(e, Event::WindowFocused(_) | Event::ModifiersChanged(_) | Event::PointerGone);
             raw_input.events.retain(kept);
             raw_input.hovered_files.clear();
+        } else if self.input_dropped {
+            // A button held as the dialog opened was let go unseen (Windows gives a disabled
+            // window none of its input): let go of now, so that nothing waits for it.
+            let pos = ctx.input(|i| i.pointer.latest_pos()).unwrap_or_default();
+            for button in [
+                egui::PointerButton::Primary,
+                egui::PointerButton::Secondary,
+                egui::PointerButton::Middle,
+                egui::PointerButton::Extra1,
+                egui::PointerButton::Extra2,
+            ] {
+                if ctx.input(|i| i.pointer.button_down(button)) {
+                    let modifiers = ctx.input(|i| i.modifiers);
+                    raw_input.events.insert(0, Event::PointerButton { pos, button, pressed: false, modifiers });
+                }
+            }
         }
+        self.input_dropped = dropping;
         crate::outline_tool::take_reshape_keys(&mut self.st.docs, raw_input);
     }
 
@@ -1593,9 +1616,16 @@ impl eframe::App for OpalApp {
         dialogs::show_all(&ctx, &mut self.st);
         help::help_window(&ctx, &mut self.st);
 
-        for cmd in std::mem::take(&mut self.st.queue) {
+        // Commands queued after one that asked for a file dialog wait for its answer, as they
+        // waited for the dialog itself when it held up the interface: what they do could change
+        // what it acts on, or ask for a second.
+        let mut queued = std::mem::take(&mut self.st.queue).into_iter();
+        while self.st.file_dialog.is_none()
+            && let Some(cmd) = queued.next()
+        {
             self.st.run(cmd, &ctx);
         }
+        self.st.queue.splice(0..0, queued);
         // Panels rearranged now were drawn as they were: another frame shows them.
         let mut rearranged = false;
         if std::mem::take(&mut self.st.reset_panels) {
@@ -1629,7 +1659,7 @@ impl eframe::App for OpalApp {
             }
             rearranged = true;
             if let Some(e) = editing.filter(|&e| self.st.doc(e).is_some()) {
-                show_pane(&mut self.tree.tiles, Pane::Document(e));
+                show_pane(&mut self.tree, Pane::Document(e));
                 self.st.active_doc = Some(e);
             }
         }
@@ -1851,45 +1881,22 @@ fn shortcuts_most_specific_first() -> &'static [(egui::KeyboardShortcut, Cmd)] {
     })
 }
 
-/// The documents whose tabs are in front, in their containers, and so on up: those on screen
-/// (tabs dragged apart may be tabs within tabs).
-fn shown_docs(tiles: &Tiles<Pane>) -> Vec<DocId> {
+/// The documents whose tabs are in front of their tabs, and those of theirs, and so on up:
+/// those on screen (tabs dragged apart may be tabs within tabs).
+fn shown_docs(tree: &egui_tiles::Tree<Pane>) -> Vec<DocId> {
+    let tiles = tree.active_tiles().into_iter().filter_map(|id| tree.tiles.get(id));
     tiles
-        .iter()
-        .filter_map(|(&id, t)| match t {
-            egui_tiles::Tile::Pane(Pane::Document(d)) if in_front(tiles, id) => Some(*d),
+        .filter_map(|t| match t {
+            egui_tiles::Tile::Pane(Pane::Document(d)) => Some(*d),
             _ => None,
         })
         .collect()
 }
 
-/// Whether `tile` is a tab in front of its tabs, and they in front of theirs (if they are in
-/// tabs), and so on up.
-fn in_front(tiles: &Tiles<Pane>, tile: TileId) -> bool {
-    let mut child = tile;
-    let mut in_tabs = false;
-    while let Some(parent) = tiles.parent_of(child) {
-        if let Some(egui_tiles::Tile::Container(egui_tiles::Container::Tabs(tabs))) = tiles.get(parent) {
-            if tabs.active != Some(child) {
-                return false;
-            }
-            in_tabs |= child == tile;
-        }
-        child = parent;
-    }
-    in_tabs
-}
-
 /// Brings `pane`'s tab to the front of its tabs, and those to the front of theirs, and so on
 /// up, so that it is on screen.
-fn show_pane(tiles: &mut Tiles<Pane>, pane: Pane) {
-    let Some(mut child) = tiles.find_pane(&pane) else { return };
-    while let Some(parent) = tiles.parent_of(child) {
-        if let Some(egui_tiles::Tile::Container(egui_tiles::Container::Tabs(tabs))) = tiles.get_mut(parent) {
-            tabs.set_active(child);
-        }
-        child = parent;
-    }
+fn show_pane(tree: &mut egui_tiles::Tree<Pane>, pane: Pane) {
+    tree.make_active(|_, tile| matches!(tile, egui_tiles::Tile::Pane(p) if *p == pane));
 }
 
 /// The panel tree's tile for the documents: the tabs holding the first of `near` that has a
@@ -2353,10 +2360,11 @@ mod tests {
             unreachable!()
         };
         tabs.set_active(pc);
-        assert_eq!(shown_docs(&tiles), [c], "images behind C's tab counted as shown");
+        let mut tree = egui_tiles::Tree::new(egui::Id::unique("tabs within tabs"), outer, tiles);
+        assert_eq!(shown_docs(&tree), [c], "images behind C's tab counted as shown");
         // Shown, A's tabs come to the front of the outer tabs, and so B's with them.
-        show_pane(&mut tiles, Pane::Document(a));
-        let mut shown = shown_docs(&tiles);
+        show_pane(&mut tree, Pane::Document(a));
+        let mut shown = shown_docs(&tree);
         shown.sort();
         assert_eq!(shown, [a, b], "A not brought on screen");
     }

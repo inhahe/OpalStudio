@@ -30,10 +30,11 @@ pub enum Purpose {
     Open,
     /// An image to open as a reference.
     OpenReference,
-    /// Images to open as layers of the active image.
-    OpenAsLayers,
-    /// An image to place in the active image.
-    Place,
+    /// Images to open as layers of image `into`, the active one when asked (none: of a new
+    /// image).
+    OpenAsLayers { into: Option<DocId> },
+    /// An image to place in image `into`, the active one when asked.
+    Place { into: DocId },
     /// A script to run.
     RunScript,
     /// Where to save image `doc`, `then` done once it is written; `in_run`, for the save run
@@ -78,44 +79,29 @@ pub struct FileDialog {
 impl AppState {
     /// Asks for file dialog `ask`, opened at the end of the frame; what its answer is for is
     /// done once it is given (see the module's doc). One at a time: nothing asks for one while
-    /// one is open, everything that could waiting for dialogs. (Tests answer it themselves:
-    /// [`testing`].)
+    /// one is open, everything that could waiting for dialogs (commands queued after the one
+    /// that asked too: `OpalApp::ui`).
     pub(crate) fn ask_file(&mut self, ask: FileAsk) {
         assert!(self.file_dialog.is_none(), "file dialog {:?} asked for while one is open", ask.title);
-        #[cfg(test)]
-        let answer = Some(testing::answer(self, &ask));
-        #[cfg(not(test))]
-        let answer = None;
-        self.file_dialog = Some(FileDialog { ask, answer });
+        self.file_dialog = Some(FileDialog { ask, answer: None });
     }
 
     /// Opens the file dialog asked for, if one is still to be, owned by `window`, the main
     /// window. The dialog keeps the window's handle while it is open, which the window
-    /// outlives: quitting waits for an open dialog (`OpalApp::handle_exit`).
+    /// outlives: quitting waits for an open dialog (`OpalApp::handle_exit`). (Tests open
+    /// none: [`testing`] answers in its place.)
     pub(crate) fn open_file_dialog(&mut self, window: &(impl HasWindowHandle + HasDisplayHandle)) {
-        let Some(open) = self.file_dialog.as_mut().filter(|o| o.answer.is_none()) else { return };
-        let ask = &open.ask;
-        let mut dialog = rfd::AsyncFileDialog::new().set_title(&ask.title).set_parent(window);
-        for (name, extensions) in &ask.filters {
-            dialog = dialog.add_filter(*name, extensions);
-        }
-        if let Some(name) = &ask.name {
-            dialog = dialog.set_file_name(name);
-        }
-        open.answer = Some(match ask.picks {
-            Picks::File => {
-                let picked = dialog.pick_file();
-                Box::pin(async move { paths(picked.await) })
-            }
-            Picks::Files => {
-                let picked = dialog.pick_files();
-                Box::pin(async move { paths(picked.await.into_iter().flatten()) })
-            }
-            Picks::Save => {
-                let picked = dialog.save_file();
-                Box::pin(async move { paths(picked.await) })
-            }
-        });
+        let Some(ask) = self.file_dialog.as_ref().filter(|o| o.answer.is_none()).map(|o| o.ask.clone()) else {
+            return;
+        };
+        #[cfg(test)]
+        let answer = {
+            let _ = window;
+            testing::answer(self, &ask)
+        };
+        #[cfg(not(test))]
+        let answer = system_dialog(&ask, window);
+        self.file_dialog.as_mut().expect("there").answer = Some(answer);
     }
 
     /// Takes the open file dialog's answer, if it has been given, and does what it was for.
@@ -139,13 +125,15 @@ impl AppState {
                     self.open_reference(path, ctx);
                 }
             }
-            Purpose::OpenAsLayers => {
-                if !paths.is_empty() {
+            Purpose::OpenAsLayers { into } => {
+                if !paths.is_empty() && self.back_on(into) {
                     self.open_as_layers_later(paths, None, None, ctx);
                 }
             }
-            Purpose::Place => {
-                if let Some(path) = first {
+            Purpose::Place { into } => {
+                if let Some(path) = first
+                    && self.back_on(Some(into))
+                {
                     let print_size = self.prefs.bool("transform.place_print_size");
                     self.place_later(path, None, print_size, None, ctx);
                 }
@@ -171,7 +159,52 @@ impl AppState {
     }
 }
 
+impl AppState {
+    /// Makes image `into` the active one again, if it is not (nothing should have changed it
+    /// while a dialog acting on it was open: see `dialog_open`); whether it is still open.
+    /// (None, no image: whether none is active still.)
+    fn back_on(&mut self, into: Option<DocId>) -> bool {
+        match into {
+            Some(id) if self.doc(id).is_none() => false,
+            Some(id) => {
+                if self.active_doc != Some(id) {
+                    self.show_doc(id);
+                }
+                true
+            }
+            None => self.active_doc.is_none(),
+        }
+    }
+}
+
+/// The system's dialog for `ask`, owned by `window`: the files it will answer with.
+#[cfg(not(test))]
+fn system_dialog(ask: &FileAsk, window: &(impl HasWindowHandle + HasDisplayHandle)) -> Answer {
+    let mut dialog = rfd::AsyncFileDialog::new().set_title(&ask.title).set_parent(window);
+    for (name, extensions) in &ask.filters {
+        dialog = dialog.add_filter(*name, extensions);
+    }
+    if let Some(name) = &ask.name {
+        dialog = dialog.set_file_name(name);
+    }
+    match ask.picks {
+        Picks::File => {
+            let picked = dialog.pick_file();
+            Box::pin(async move { paths(picked.await) })
+        }
+        Picks::Files => {
+            let picked = dialog.pick_files();
+            Box::pin(async move { paths(picked.await.into_iter().flatten()) })
+        }
+        Picks::Save => {
+            let picked = dialog.save_file();
+            Box::pin(async move { paths(picked.await) })
+        }
+    }
+}
+
 /// The paths of the files `handles` a dialog answered with.
+#[cfg(not(test))]
 fn paths(handles: impl IntoIterator<Item = rfd::FileHandle>) -> Vec<PathBuf> {
     handles.into_iter().map(|h| h.path().to_owned()).collect()
 }
@@ -185,13 +218,29 @@ impl Wake for Repaint {
     }
 }
 
-/// File dialogs for tests, which open none: each is answered with the next of
-/// `AppState::file_answers`, at once; with none left, it is cancelled, or, while
+/// File dialogs for tests, which open none: each, where it would open, is answered with the
+/// next of `AppState::file_answers`; with none left, it is cancelled, or, while
 /// `hold_file_dialogs` is set, stays open until `answer_now` answers it.
 #[cfg(test)]
 pub(crate) mod testing {
     use super::{Answer, AppState, FileAsk};
+    use raw_window_handle::{DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, WindowHandle};
     use std::path::PathBuf;
+
+    /// No window, to own the dialogs of tests that draw no frame.
+    pub(crate) struct NoWindow;
+
+    impl HasWindowHandle for NoWindow {
+        fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
+            Err(HandleError::Unavailable)
+        }
+    }
+
+    impl HasDisplayHandle for NoWindow {
+        fn display_handle(&self) -> Result<DisplayHandle<'_>, HandleError> {
+            Err(HandleError::Unavailable)
+        }
+    }
 
     /// The answer to come for `ask`, which is noted in `file_asked`.
     pub(super) fn answer(st: &mut AppState, ask: &FileAsk) -> Answer {

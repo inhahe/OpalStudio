@@ -526,7 +526,7 @@ impl AppState {
             picks: crate::file_dialog::Picks::Files,
             filters: vec![("PNG and JPEG images", &["png", "jpg", "jpeg"])],
             name: None,
-            purpose: crate::file_dialog::Purpose::OpenAsLayers,
+            purpose: crate::file_dialog::Purpose::OpenAsLayers { into: self.active_doc },
         });
     }
 
@@ -583,7 +583,7 @@ impl AppState {
             picks: crate::file_dialog::Picks::File,
             filters: vec![("PNG and JPEG images", &["png", "jpg", "jpeg"])],
             name: None,
-            purpose: crate::file_dialog::Purpose::Place,
+            purpose: crate::file_dialog::Purpose::Place { into: self.active_doc.expect("available") },
         });
     }
 

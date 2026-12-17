@@ -3235,7 +3235,9 @@ fn a_save_all_cancelled_stops_the_quit_asks_no_more_and_gives_back_the_image_the
     // The first answered, the second cancelled.
     let notes = [1, 2, 3].map(|n| format!("Save \"Untitled {n}\" As ({n} of 3)"));
     let first = dir.join("first.opal");
-    let frames = drive_save_run(&mut h, &notes, &[Some(&first), None], &mut Vec::new());
+    let mut said = Vec::new();
+    let frames = drive_save_run(&mut h, &notes, &[Some(&first), None], &mut said);
+    assert!(said.is_empty(), "said in the middle of the save run: {said:?}");
     assert_shown_while_asked(&frames, &ids[..2]);
     h.run();
     let st = h.state().state();
@@ -3312,7 +3314,9 @@ fn the_close_question_s_save_shows_the_image_gives_back_the_one_the_user_was_on_
     h.state_mut().state_mut().exit_requested = true;
     let note = "Save \"Untitled 1\" As".to_owned();
     let to = dir.join("closed.opal");
-    let frames = drive_save_run(&mut h, std::slice::from_ref(&note), &[Some(&to)], &mut Vec::new());
+    let mut said = Vec::new();
+    let frames = drive_save_run(&mut h, std::slice::from_ref(&note), &[Some(&to)], &mut said);
+    assert!(said.is_empty(), "said in the middle of the save run: {said:?}");
     assert_shown_while_asked(&frames, &[closed]);
     assert_eq!(h.state().state().active_doc, Some(on), "not given back the image they were on");
     until_written(&mut h);
@@ -3386,7 +3390,9 @@ fn an_outline_being_drawn_on_the_image_the_user_is_on_outlasts_a_save_run() {
     h.query_all_by_label("Save").last().unwrap().click();
     let note = "Save \"Untitled 1\" As".to_owned();
     let to = folder.path().join("closed.opal");
-    let frames = drive_save_run(&mut h, std::slice::from_ref(&note), &[Some(&to)], &mut Vec::new());
+    let mut said = Vec::new();
+    let frames = drive_save_run(&mut h, std::slice::from_ref(&note), &[Some(&to)], &mut said);
+    assert!(said.is_empty(), "said in the middle of the save run: {said:?}");
     assert_shown_while_asked(&frames, &[closed]);
     until_written(&mut h);
     h.run();
@@ -3458,6 +3464,10 @@ fn export_asks_where_while_the_window_goes_on_and_writes_the_image_it_was_asked_
     let st = h.state().state();
     let asked = st.file_asked.last().expect("asked where to export");
     assert_eq!((asked.title.as_str(), asked.name.as_deref()), ("Export", Some("Untitled 1.png")));
+    assert_eq!(
+        (asked.picks, asked.filters.as_slice()),
+        (crate::file_dialog::Picks::Save, &[("PNG image", &["png"][..])][..])
+    );
     assert!(st.export.is_none() && st.file_dialog.is_some());
     assert!(h.query_by_label("Export…").is_none(), "the Export dialog is still shown");
     // Answered without the extension, it is given it.
@@ -3466,6 +3476,132 @@ fn export_asks_where_while_the_window_goes_on_and_writes_the_image_it_was_asked_
     until_written(&mut h);
     let written = image::open(folder.path().join("out.png")).expect("exported");
     assert_eq!((written.width(), written.height()), (40, 30));
+}
+
+#[test]
+fn commands_after_one_that_asks_for_a_file_dialog_wait_for_its_answer() {
+    let _gpu = gpu_lock();
+    let mut h = harness();
+    image_of(&mut h, 64, 64);
+    command(&mut h, Cmd::NewLayer);
+    // Save As and Open pressed in one frame, the image without a file.
+    let st = h.state_mut().state_mut();
+    st.hold_file_dialogs = true;
+    st.queue.extend([Cmd::SaveAs, Cmd::Open, Cmd::NewLayer]);
+    h.run();
+    let st = h.state().state();
+    let titles = |st: &crate::state::AppState| st.file_asked.iter().map(|a| a.title.clone()).collect::<Vec<_>>();
+    assert_eq!(titles(st), ["Save \"Untitled 1\" As"]);
+    assert_eq!(st.queue, [Cmd::Open, Cmd::NewLayer], "the commands after it did not wait");
+    assert_eq!(st.active().unwrap().doc().layers.len(), 2);
+    // Answered, they run: Open asks in its turn, and what follows it waits again.
+    crate::file_dialog::testing::answer_now(h.state_mut().state_mut(), Vec::new());
+    h.run();
+    let st = h.state().state();
+    assert_eq!(titles(st), ["Save \"Untitled 1\" As", "Open"]);
+    assert_eq!(st.queue, [Cmd::NewLayer]);
+    crate::file_dialog::testing::answer_now(h.state_mut().state_mut(), Vec::new());
+    h.run();
+    let st = h.state().state();
+    assert!(st.queue.is_empty() && st.file_dialog.is_none());
+    assert_eq!(st.active().unwrap().doc().layers.len(), 3);
+}
+
+#[test]
+fn an_image_shown_then_another_in_one_frame_brings_only_the_last_to_the_front() {
+    let _gpu = gpu_lock();
+    let mut h = harness();
+    image_of(&mut h, 8, 8);
+    image_of(&mut h, 8, 8);
+    let st = h.state_mut().state_mut();
+    let (a, b) = (st.docs[0].id, st.docs[1].id);
+    // Shown, then the user put back on the image they were on (a call refused, say).
+    st.show_doc(a);
+    st.show_doc(b);
+    assert_eq!(st.reveal, [b], "the image shown first is still to be brought to the front");
+}
+
+#[test]
+fn the_images_shown_are_known_with_the_image_alone_on_screen() {
+    let _gpu = gpu_lock();
+    let mut h = harness();
+    image_of(&mut h, 8, 8);
+    image_of(&mut h, 8, 8);
+    let st = h.state_mut().state_mut();
+    let (a, b) = (st.docs[0].id, st.docs[1].id);
+    assert_eq!(st.shown, [b]);
+    st.screen = crate::state::ScreenMode::ImageAlone;
+    h.run();
+    h.state_mut().state_mut().show_doc(a);
+    h.run();
+    assert_eq!(h.state().state().shown, [a], "not as the tabs have it now");
+}
+
+#[test]
+fn place_puts_the_file_into_the_image_it_was_asked_from() {
+    let _gpu = gpu_lock();
+    let mut h = harness();
+    let folder = crate::state::testing::folder();
+    let photo = folder.path().join("photo.png");
+    image::RgbaImage::from_pixel(6, 4, image::Rgba([9, 99, 199, 255])).save(&photo).unwrap();
+    image_of(&mut h, 64, 64);
+    image_of(&mut h, 32, 32);
+    let st = h.state_mut().state_mut();
+    let (other, asked_from) = (st.docs[0].id, st.docs[1].id);
+    st.hold_file_dialogs = true;
+    command(&mut h, Cmd::Place);
+    // Another image made active while the dialog is open (nothing should do so).
+    let st = h.state_mut().state_mut();
+    st.show_doc(other);
+    crate::file_dialog::testing::answer_now(st, vec![photo]);
+    h.run();
+    for _ in 0..500 {
+        if !h.state().state().reading_files() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        h.run();
+    }
+    let st = h.state().state();
+    assert_eq!(st.active_doc, Some(asked_from));
+    assert!(st.doc(asked_from).unwrap().transform.is_some(), "not placed in the image it was asked from");
+    assert!(st.doc(other).unwrap().transform.is_none(), "placed in another image");
+}
+
+#[test]
+fn a_button_held_as_a_file_dialog_opened_is_let_go_once_it_closes() {
+    let _gpu = gpu_lock();
+    let mut h = harness();
+    image_of(&mut h, 64, 64);
+    let ctx = h.ctx.clone();
+    // Held on a panel, and a key asks for the dialog meanwhile.
+    let (pos, button) = (egui::pos2(1300.0, 700.0), egui::PointerButton::Primary);
+    h.input_mut().events.push(egui::Event::PointerButton {
+        pos,
+        button,
+        pressed: true,
+        modifiers: egui::Modifiers::NONE,
+    });
+    h.step();
+    assert!(ctx.input(|i| i.pointer.button_down(button)));
+    h.state_mut().state_mut().hold_file_dialogs = true;
+    command(&mut h, Cmd::Open);
+    // (The hook as eframe calls it each frame, which the harness does not.)
+    let mut raw = egui::RawInput::default();
+    eframe::App::raw_input_hook(h.state_mut(), &ctx, &mut raw);
+    // Let go while it is open: unseen. Once it is answered, the next frame lets go of it.
+    crate::file_dialog::testing::answer_now(h.state_mut().state_mut(), Vec::new());
+    h.run();
+    assert!(h.state().state().file_dialog.is_none());
+    let mut raw = egui::RawInput::default();
+    eframe::App::raw_input_hook(h.state_mut(), &ctx, &mut raw);
+    let let_go =
+        |e: &egui::Event| matches!(e, egui::Event::PointerButton { button: b, pressed: false, .. } if *b == button);
+    assert!(raw.events.iter().any(let_go), "the button is still held: {:?}", raw.events);
+    // And only once.
+    let mut raw = egui::RawInput::default();
+    eframe::App::raw_input_hook(h.state_mut(), &ctx, &mut raw);
+    assert!(raw.events.is_empty());
 }
 
 #[test]
@@ -3485,7 +3621,9 @@ fn the_open_dialog_s_files_are_opened() {
         h.run();
     }
     let st = h.state().state();
-    assert_eq!(st.file_asked.last().map(|a| a.title.as_str()), Some("Open"));
+    let asked = st.file_asked.last().expect("asked which files to open");
+    assert_eq!((asked.title.as_str(), asked.picks), ("Open", crate::file_dialog::Picks::Files));
+    assert_eq!(asked.filters[0], ("Images and Opal Studio files", &["opal", "png", "jpg", "jpeg"][..]));
     assert_eq!(st.active().map(|d| d.title.as_str()), Some("photo.png"), "not opened");
 }
 

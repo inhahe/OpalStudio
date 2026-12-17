@@ -1495,9 +1495,13 @@ The View tab's Compare group (`compare`):
   tabs of the active one (`app::find_docs_container`).
 - An image made active (opened, shown again, asked about by a save run) is brought on screen:
   its tab to the front of its tabs, and those to the front of theirs, and so on up, where
-  tabs dragged apart have ended up within tabs (`app::show_pane`). The images shown are those
-  on screen so: an image whose tab is in front of tabs behind another tab is not
-  (`app::shown_docs`, `in_front`), and the active image follows the tabs to one that is.
+  tabs dragged apart have ended up within tabs (`app::show_pane`, egui_tiles'
+  `Tree::make_active`). The images shown are those on screen so: an image whose tab is in
+  front of tabs behind another tab is not (`app::shown_docs`, `Tree::active_tiles`), and the
+  active image follows the tabs to one that is. They are known each frame, whatever the
+  screen mode (`AppState::shown`). Images shown one after another in a frame bring the last
+  to the front alone (one made active, then the user given back the one they were on, as a
+  refused call does).
 - A view resized (a pane's border dragged, the panes tiled) keeps the point in its middle
   there (`canvas_ui`); the offset moves by whole pixels, half of each size, so as not to
   drift.
@@ -3784,13 +3788,15 @@ Windows on a thread of its own): the window goes on drawing behind the dialog. O
 dialog owned by a window is modal to it: the system keeps it in front of the window and
 disables the window while it is open. Its answer is taken in a later frame
 (`poll_file_dialog`, from `logic`, which the dialog's end wakes) and acted on as its purpose
-says (an export as the Export dialog was left; Place and Open as Layers into the active
-image, which nothing but a save run changes while a dialog is open). One is open at a time.
-It counts as a dialog open: keys, the canvas, scripts' calls, files being read or dropped,
-close questions and quitting wait for it (a quit asked meanwhile is held, as for a close
-question), and the window's input is dropped while it is open on any system
-(`OpalApp::raw_input_hook`), as Windows drops it. Files not yet there (a save still to be
-written) are told apart by their folder, resolved, and name, in any case on Windows. A
+says (an export as the Export dialog was left; Place and Open as Layers into the image they
+were asked from, made the active one again should anything have changed it). One is open at a
+time: commands queued in a frame after the one that asked for it wait for its answer, as they
+waited for the dialog when it held up the interface. It counts as a dialog open: keys, the
+canvas, scripts' calls, files being read or dropped, close questions and quitting wait for
+it (a quit asked meanwhile is held, as for a close question), and the window's input is
+dropped while it is open on any system (`OpalApp::raw_input_hook`), as Windows drops it; a
+button held as it opened, let go unseen, is let go of once it closes. Files not yet there
+(a save still to be written) are told apart by their folder, resolved, and name, in any case on Windows. A
 failed save that would give an image back a file another image has opened since gives it
 none.
 A save writes the image as it shows: an edit in progress is applied first (`AppState::save_to`),

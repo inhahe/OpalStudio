@@ -399,8 +399,9 @@ impl Server {
     /// While the user is busy with something a
     /// request could change under them (a dialog, a drag, a transform box), or an edit is
     /// under way (`AppState::scripts_wait`, asked before the first request and after each),
-    /// the requests wait. Once the user has asked to quit (`AppState::quitting`), they are
-    /// refused, and so are hellos.
+    /// the requests wait. Once the user has asked to quit (`AppState::quitting`), hellos and
+    /// scripts' calls are refused, while files another editor has handed on already are kept
+    /// (`AppState::handed_on`).
     ///
     /// A frame that carries out a request goes on with those that arrive meanwhile, for a
     /// few milliseconds ([`SERVE_FOR`]): a script calling one method after another then

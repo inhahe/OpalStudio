@@ -186,9 +186,9 @@ pub struct AppState {
     pub queue: Vec<Cmd>,
     /// Documents whose tab must be created.
     pub opened: Vec<DocId>,
-    /// Documents made active by a command (opened, closed onto, shown again), or given back by
-    /// a save run, whose tabs must be brought to the front, in turn, so the panels never act on
-    /// a document that is not on screen.
+    /// The document made active by a command (opened, closed onto, shown again) whose tab must
+    /// be brought to the front, so the panels never act on a document that is not on screen;
+    /// or those a save run gives back, in turn, the one made active last.
     pub reveal: Vec<DocId>,
     /// The images a save run gave back once it ended: not left for being undrawn until they
     /// are drawn again (see `leave_undrawn`).
@@ -276,7 +276,8 @@ pub struct AppState {
     /// Views), and whether they are to now (Match Zoom and Location).
     pub lock_views: bool,
     pub match_views: bool,
-    /// The images whose panes are in front, as the panels were last drawn.
+    /// The images whose panes are in front, as the panel tree has them (each frame, whatever
+    /// the screen mode).
     pub shown: Vec<DocId>,
     /// Set when the window may close (unsaved changes were dealt with).
     pub exit_confirmed: bool,
@@ -802,7 +803,8 @@ impl AppState {
     /// Makes `id` the active document and brings its tab to the front.
     pub fn show_doc(&mut self, id: DocId) {
         self.active_doc = Some(id);
-        self.reveal.push(id);
+        // (In place of one shown before it, in the same frame: made active, then given back.)
+        self.reveal = vec![id];
     }
 
     /// Runs `cmd` if it is available now; otherwise explains why not.
@@ -1411,8 +1413,9 @@ impl AppState {
         // images it has still to ask about, and its quit.
         assert!(self.save_run.is_none(), "a save run begun while another is under way");
         let (filed, unfiled): (Vec<_>, Vec<_>) =
-            ids.iter().filter_map(|&id| Some((id, self.doc(id)?.path.clone()))).partition(|(_, path)| path.is_some());
-        if !filed.into_iter().all(|(id, path)| self.save_chosen(id, path.expect("filed"), then, ctx)) {
+            ids.iter().filter_map(|&id| Some((id, self.doc(id)?.path.is_some()))).partition(|&(_, filed)| filed);
+        // (Each has a file, so none asks.)
+        if !filed.into_iter().all(|(id, _)| self.save(id, false, then, ctx)) {
             return;
         }
         if unfiled.is_empty() {
@@ -1469,7 +1472,7 @@ impl AppState {
         let back: Vec<DocId> =
             run.was_shown.into_iter().chain(run.was_on).filter(|&id| self.doc(id).is_some()).collect();
         // In turn, the image the user was on last, in front of its tabs.
-        self.reveal.extend(&back);
+        self.reveal.clone_from(&back);
         if let Some(on) = run.was_on.filter(|&id| self.doc(id).is_some()) {
             self.active_doc = Some(on);
         }
@@ -1971,6 +1974,7 @@ pub(crate) mod testing {
     pub(crate) fn save_as(st: &mut AppState, id: DocId, choose: bool, ctx: &egui::Context) {
         assert!(!st.save(id, choose, Then::Nothing, ctx), "saved without asking where");
         assert!(st.file_dialog.is_some(), "not asked where to save");
+        st.open_file_dialog(&crate::file_dialog::testing::NoWindow);
         st.poll_file_dialog(ctx);
         assert!(st.file_dialog.is_none(), "the dialog was not answered");
     }
