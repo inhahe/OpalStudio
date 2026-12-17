@@ -1904,7 +1904,11 @@ const CHANGES: &[(&str, &str, &[Param])] = &[
         "Selects the object pointed at, as the AI Object tool does: points in it, points out of it and \
          a box round it (one of them at least), found by its model (Preferences › AI models; refused if \
          it is not downloaded: download_model downloads it), its specks and pinholes cleaned up (never \
-         what is pointed at). Answers with what is selected then, and how sure the model is of it (sure, \
+         what is pointed at). The model looks at a square of the canvas round the box and points (given \
+         points alone, round them and the object as it finds it in the whole canvas first), with a margin \
+         round them, so that a small object in a large picture is seen at the model's full input size; \
+         the whole canvas when that square would be little smaller. Answers with what is selected then, and \
+         how sure the model is of it (sure, \
          0 to 1: below 0.5, unsure; points that disagree, or a box that does not hold them, confuse it), as the \
          selection query does.",
         &[
@@ -1930,8 +1934,8 @@ const CHANGES: &[(&str, &str, &[Param])] = &[
             Param {
                 name: "clean",
                 kind: Kind::Number { min: 0.0, max: 5.0 },
-                help: "Specks of the object and pinholes in it smaller than this share of the picture, in percent, \
-                       are taken away (0 keeps all it found).",
+                help: "Specks of the object and pinholes in it smaller than this share of the picture the model \
+                       looks at, in percent, are taken away (0 keeps all it found).",
                 otherwise: Otherwise::Now("the AI Object tool's Clean up"),
             },
             COMBINE,

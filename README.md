@@ -235,7 +235,9 @@ cargo test --workspace                     # all tests, interface tests included
   another object too; Enter or Esc ends one, Backspace takes back the last point or box. A
   point outside the box, or a model unsure of what you mean, is said in the status bar; specks
   and pinholes are cleaned up (Clean up, in the advanced settings). For an area of one colour,
-  the Magic Wand is the better tool. On the graphics card it answers
+  the Magic Wand is the better tool. A small object in a large photograph is looked at
+  closely (a square round it, at the model's full detail), so its edge is as fine as a large
+  one's. On the graphics card it answers
   a click at once; on the processor it looks at an image for a few seconds first, then
   answers each click in a tenth of a second. Scripts call `select_object`.
 - **Layers and groups.** Add, duplicate, delete, group, reorder (buttons or dragging,

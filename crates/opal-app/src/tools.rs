@@ -585,8 +585,8 @@ pub static OBJECT_SETTINGS: &[Def] = &[
     Def {
         key: "object.clean",
         label: "Clean up",
-        help: "Specks of the object and pinholes in it smaller than this share of the picture are taken \
-               away. Where the model is unsure (a flat area with faint traces in it), its answer has a \
+        help: "Specks of the object and pinholes in it smaller than this share of the picture the model \
+               looks at (round a small object, a square of the canvas) are taken away. Where the model is unsure (a flat area with faint traces in it), its answer has a \
                fine grid of its own, which the edge would otherwise follow speck by speck. 0 keeps \
                everything it found.",
         section: "AI Object",

@@ -1045,13 +1045,32 @@ and the box; the brushes, matting and decontamination are to come.
   points out of it as white dots with a bar, the box as a rectangle (`draw`). While it points,
   what is selected is shaded as View › Selection Overlay shades it, whatever that preference
   (`canvas::overlay_shown`): the ants alone show badly an edge as ragged as an unsure model's.
+- **What the model looks at** (`look`): a square of the canvas round the box and the points
+  (`picture_for`), with a quarter of their longer side as a margin on each side and 256
+  pixels across at least (the mask's cells across: a smaller square would show no more of
+  the edge), moved onto the canvas and cut to it where it is narrower; so a small object in
+  a large picture is seen at the model's full input size (its mask's 256 cells over the
+  square, not over the canvas: on a 4032 × 3024 photograph a figure 160 × 490 has cells of
+  under 3 pixels rather than 16 × 12), and unstretched, the model's picture being square.
+  Points alone say nothing of how far the object goes: it is found over the whole canvas
+  first, and the square is round the points and what that found; the model is given the box
+  round what that found too (a cell of that mask wider each way), since looked at closely,
+  points alone are taken among more of what surrounds them (measured: two points on a hiker,
+  without it, took in the bushes behind him, 43% sure). Where the square would not
+  be smaller than the canvas's longer side by a third, the canvas is looked at instead (with
+  points alone, what was found over it is the answer). Specks and holes are cleaned by their
+  share of the picture looked at, the square's.
 - **The finder** (`Finder`): the model runs on a thread of its own, begun when the tool is
-  first used, which keeps the model loaded and what its encoder made of the image last
-  looked at (`Seen`: the image's layers, held weakly, so that a closed image's pixels are not
-  kept, and compared by where they are; and its canvas; looked at again once either changes,
-  so a selection's change costs nothing). Each image's latest ask is answered, older ones
+  first used, which keeps the model loaded and what its encoder made of the two pictures
+  last looked at (`Seen`: the image's layers, held weakly, so that a closed image's pixels
+  are not kept, and compared by where they are; and the rectangle of its canvas, the canvas
+  or a square; looked at again once either changes, so a selection's change costs nothing).
+  A square looked at before that still holds what is wanted (the box, points and object, with
+  half the margin) and is at most twice the size wanted is looked at again rather than a new
+  one, so that clicks refining an object need no encoding. Each image's latest ask is answered, older ones
   dropped; a script's are all answered, a panic too (as an error, the model let go of). What
-  it answers is the selection made (the mask built over the canvas from the decoder's best
+  it answers is the selection made (the mask built over the picture looked at, nothing
+  selected outside it, from the decoder's best
   mask, its specks and pinholes taken away first, each pixel as much as `Found::coverage`
   gives it, within the memory free, and combined with what was selected before) and how sure
   the model is of it (its own score), used between frames (`poll_objects`): only if it
@@ -1075,11 +1094,14 @@ and the box; the brushes, matting and decontamination are to come.
   black background with things painted out of it), its logits hover round 0 in a fine grid of
   its own (its mask is a quarter of its picture's side), which the edge would follow speck by
   speck. Each part of the object and each hole in it smaller than *Clean up* (advanced; 0.1%
-  of the picture by default, 66 of the mask's 256 × 256 cells; cells joined by a side or a
+  of the picture looked at by default, 66 of the mask's 256 × 256 cells; cells joined by a side or a
   corner, as SAM 2 joins them) is made the other side of its edge, on the mask itself before
   its edge is smoothed (`Found::cleaned`), as SAM 2's own predictor does
   (`max_sprinkle_area`, `fill_hole_area`); but never what is pointed at, however small: a
-  part under a point in it or reaching into its box, a hole under a point out of it.
+  part under a point in it, a hole under a point out of it, and the parts reaching into its
+  box while none of them is as large as *Clean up* (a small object boxed; once the object in
+  the box is larger, a speck beside it there is taken away, as seen close up between a
+  figure's legs).
 - **Doubt:** below 50% sure (its score: a click on a thing, 99%; a box at odds with points
   clicked, 15%), the status bar says the model is unsure and what confuses it, after what is
   said already (nothing selected); not when a point outside the box is why, which was told

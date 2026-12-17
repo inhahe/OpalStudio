@@ -102,16 +102,6 @@ each time the editor starts. Waits on a non-Windows build. **Fix:** the keyring 
 macOS (`apple-native-keyring-store`) and Linux (the Secret Service, through
 `dbus-secret-service-keyring-store`), chosen by target, as the Windows one is.
 
-## `select_object` gives coarse masks on a large picture
-
-`crates/opal-app/src/api.rs` (`select_object_by_args`, ~line 3679), and the AI Object
-tool's model call (not yet looked at). On a 2944 × 1648 picture, a box round a figure about
-270 × 470 gave stair-stepped edges, took in bits of the ground and missed thin parts; adding
-points made it worse (holes, stray specks). The model sees the whole canvas at its own
-input size. **Fix:** run SAM on a crop round the box and points (with a margin), as
-`select_subject` with `intersect` runs on the selection's bounds, so a small object in a
-large picture gets the model's full resolution; the window's tool and the API alike.
-
 ## Closing the window while it is minimized loses unsaved images
 
 `crates/opal-app/src/app.rs` (`handle_exit`, run in `ui`). Found 2026-12-17: with an

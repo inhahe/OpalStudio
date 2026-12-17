@@ -118,10 +118,11 @@ impl Pointing {
 }
 
 /// What `points` (each in the object or not) and `frame` (a box round it, its corners) point
-/// at, in document pixels, as the model takes it: in `canvas` from 0 to 1.
-fn prompt(points: &[([f64; 2], bool)], frame: Option<[f64; 4]>, canvas: &IRect) -> Prompt {
-    let (w, h) = (canvas.width() as f64, canvas.height() as f64);
-    let at = |[x, y]: [f64; 2]| [((x - canvas.x0 as f64) / w) as f32, ((y - canvas.y0 as f64) / h) as f32];
+/// at, in document pixels, as the model takes it: in `picture` (the rectangle of the canvas it
+/// looks at) from 0 to 1.
+fn prompt(points: &[([f64; 2], bool)], frame: Option<[f64; 4]>, picture: &IRect) -> Prompt {
+    let (w, h) = (picture.width() as f64, picture.height() as f64);
+    let at = |[x, y]: [f64; 2]| [((x - picture.x0 as f64) / w) as f32, ((y - picture.y0 as f64) / h) as f32];
     Prompt {
         points: points.iter().map(|&(p, inside)| Point { at: at(p), inside }).collect(),
         frame: frame.map(|[x0, y0, x1, y1]| {
@@ -396,16 +397,17 @@ struct Call {
 }
 
 /// What the finder is asked: what image `doc` shows (its layers and canvas), what is pointed
-/// at there, and how what is found combines with `base`; the image as the user had it then,
-/// which what is found waits for (see `AppState::waits_for`); and, for a script's call, the
-/// call.
+/// at there (points, each in the object or not, and a box round it, in document pixels), and
+/// how what is found combines with `base`; the image as the user had it then, which what is
+/// found waits for (see `AppState::waits_for`); and, for a script's call, the call.
 struct Ask {
     doc: DocId,
     serial: u64,
     target: Target,
     layers: Vec<Arc<Layer>>,
     canvas: IRect,
-    prompt: Prompt,
+    points: Vec<([f64; 2], bool)>,
+    frame: Option<[f64; 4]>,
     base: Option<Arc<Selection>>,
     combine: Combine,
     model: &'static Model,
@@ -449,15 +451,21 @@ pub struct Finder {
     out: usize,
 }
 
-/// What the finder last looked at: an image's layers (weakly, so as not to keep a closed
-/// image's pixels: compared by where they are, which their being held weakly keeps theirs)
-/// and canvas, and what the encoder made of them (looked at again once they change).
+/// What the finder has looked at: an image's layers (weakly, so as not to keep a closed
+/// image's pixels: compared by where they are, which their being held weakly keeps theirs),
+/// the rectangle of its canvas it looked at, and what the encoder made of that (looked at
+/// again once they change).
 struct Seen {
     doc: DocId,
     layers: Vec<Weak<Layer>>,
-    canvas: IRect,
+    rect: IRect,
     embedding: opal_ai::object::Embedding,
 }
+
+/// How many pictures the finder keeps what the encoder made of (`Seen`, 16 MB each): the
+/// canvas, where an object pointed at with points alone is first found, and the square round
+/// it, where it is found again.
+const SEEN_KEPT: usize = 2;
 
 impl Finder {
     /// A finder, its thread begun; `repaint` is asked for a frame when it answers.
@@ -467,13 +475,13 @@ impl Finder {
         std::thread::Builder::new()
             .name("ai-object".into())
             .spawn(move || {
-                let (mut kept, mut seen): (Option<crate::ai::Kept>, Option<Seen>) = (None, None);
+                let (mut kept, mut seen): (Option<crate::ai::Kept>, Vec<Seen>) = (None, Vec::new());
                 loop {
                     let first = match asked.recv_timeout(crate::ai::KEEP_LOADED) {
                         Ok(m) => m,
                         // Idle a while, it lets go of the model and what it saw.
                         Err(mpsc::RecvTimeoutError::Timeout) => {
-                            (kept, seen) = (None, None);
+                            (kept, seen) = (None, Vec::new());
                             match asked.recv() {
                                 Ok(m) => m,
                                 Err(_) => return,
@@ -485,7 +493,7 @@ impl Finder {
                     for m in std::iter::once(first).chain(asked.try_iter()) {
                         match m {
                             Message::Find(ask) => asks.push(ask),
-                            Message::LetGo => (kept, seen) = (None, None),
+                            Message::LetGo => (kept, seen) = (None, Vec::new()),
                         }
                     }
                     // Of the tool's, each image's latest only; every script's.
@@ -499,7 +507,7 @@ impl Finder {
                         let found =
                             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| find(&mut kept, &mut seen, ask)));
                         let made = found.unwrap_or_else(|panic| {
-                            (kept, seen) = (None, None);
+                            (kept, seen) = (None, Vec::new());
                             Err(format!("This went wrong: {}.", crate::background::panic_message(&*panic)))
                         });
                         let told = Told {
@@ -537,25 +545,23 @@ impl Finder {
 }
 
 /// The selection `ask` makes: what it points at found (the model loaded into `kept`, and the
-/// image encoded into `seen`, if they are not: see `ai::run_kept`, which checks the memory a
-/// model takes before loading it, and tries a run the card failed again on the processor),
-/// made a mask over the canvas (its specks and pinholes taken away), combined with its base;
-/// and how sure the model is of it.
+/// picture encoded into `seen`, if they are not: see `ai::run_kept`, which checks the memory a
+/// model takes before loading it, and tries a run the card failed again on the processor), its
+/// specks and pinholes taken away, made a mask over the rectangle of the canvas it was found in
+/// ([`look`]), combined with its base; and how sure the model is of it.
 fn find(
     kept: &mut Option<crate::ai::Kept>,
-    seen: &mut Option<Seen>,
+    seen: &mut Vec<Seen>,
     ask: &Ask,
 ) -> Result<(Selection, Device, Option<String>, f32), String> {
-    let (found, device, no_gpu) =
+    let ((found, rect), device, no_gpu) =
         crate::ai::run_kept(kept, ask.model, &ask.paths, ask.gpu, ask.measure, |s, fresh| {
             // (Just loaded: what the encoder made before is not of these sessions.)
             if fresh {
-                *seen = None;
+                seen.clear();
             }
             look(s, seen, ask)
         })?;
-    let found = found.cleaned(ask.clean, &ask.prompt);
-    let rect = ask.canvas;
     let (w, h) = (rect.width() as f64, rect.height() as f64);
     let cover = |x: i64, y: i64| {
         found.coverage(((x - rect.x0) as f64 + 0.5) / w, ((y - rect.y0) as f64 + 0.5) / h, 1.0 / w, 1.0 / h)
@@ -575,25 +581,160 @@ fn same_layers(seen: &[Weak<Layer>], layers: &[Arc<Layer>]) -> bool {
     seen.len() == layers.len() && seen.iter().zip(layers).all(|(w, a)| std::ptr::eq(w.as_ptr(), Arc::as_ptr(a)))
 }
 
-/// What `ask` points at, found by its model's sessions `s` (its encoder and decoder): the
-/// image encoded first, unless `seen` is of it as it is.
+/// How much of what surrounds what is pointed at the model is shown with it, on each side: a
+/// share of the longer side of what it looks round (the box and points, and the object as far
+/// as it is known).
+const MARGIN: f64 = 0.25;
+
+/// The least side, in pixels, of the square of the canvas the model is shown round what is
+/// pointed at: its mask has `opal_ai::object::MASK_SIDE` cells across, so a smaller square
+/// would show nothing more of the object's edge, only less of what surrounds it.
+const LEAST_SIDE: f64 = opal_ai::object::MASK_SIDE as f64;
+
+/// How much smaller than the canvas's longer side that square must be for the model to be
+/// shown it rather than the whole canvas: else it would see the object little larger.
+const WORTH: f64 = 2.0 / 3.0;
+
+/// The rectangle of `canvas` the model is shown to find an object in `region` (what is
+/// pointed at, and the object as far as it is known: its corners, in document pixels): a
+/// square round it, with [`MARGIN`] on each side and at least [`LEAST_SIDE`] across, so that a
+/// small object in a large picture is seen at the model's full resolution with some of what
+/// surrounds it (and not stretched, the model's picture being square), moved to lie on the
+/// canvas and cut to it where the canvas is narrower; the whole canvas if that square would
+/// not be smaller than it by [`WORTH`].
+fn picture_for(region: [f64; 4], canvas: &IRect) -> IRect {
+    let [x0, y0, x1, y1] = region;
+    let side = ((x1 - x0).max(y1 - y0) * (1.0 + 2.0 * MARGIN)).max(LEAST_SIDE).ceil();
+    if side > canvas.width().max(canvas.height()) as f64 * WORTH {
+        return *canvas;
+    }
+    // Centered on the region along one axis, from `c0` to `c1` of the canvas.
+    let along = |lo: f64, hi: f64, c0: i64, c1: i64| {
+        let len = (side as i64).min(c1 - c0);
+        let start = ((lo + hi - len as f64) / 2.0).round() as i64;
+        let start = start.clamp(c0, c1 - len);
+        (start, start + len)
+    };
+    let ((ax, bx), (ay, by)) = (along(x0, x1, canvas.x0, canvas.x1), along(y0, y1, canvas.y0, canvas.y1));
+    IRect::new(ax, ay, bx, by)
+}
+
+/// The corners of the box round `points` and `frame` (document pixels), and round `also`.
+fn round_all(points: &[([f64; 2], bool)], frame: Option<[f64; 4]>, also: Option<[f64; 4]>) -> [f64; 4] {
+    let corners = points
+        .iter()
+        .map(|&(p, _)| [p[0], p[1], p[0], p[1]])
+        .chain(frame.map(|[a, b, c, d]| [a.min(c), b.min(d), a.max(c), b.max(d)]))
+        .chain(also);
+    corners.fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |[a, b, c, d], [e, f, g, h]| {
+        [a.min(e), b.min(f), c.max(g), d.max(h)]
+    })
+}
+
+/// What `ask` points at, found by its model's sessions `s` (its encoder and decoder), its
+/// specks and pinholes taken away, and the rectangle of the canvas it was found in: a square
+/// round the box and points ([`picture_for`]); with points alone, which say nothing of how far
+/// the object goes, round them and the object as the model finds it over the whole canvas
+/// first, the box round that given to the model with the points. Each picture is encoded once, unless `seen` holds it as the image is; and a square
+/// looked at before that still holds what is wanted is looked at again rather than another,
+/// so that the tool's clicks refining an object need no encoding.
 fn look(
     s: &mut [opal_ai::runtime::Loaded],
-    seen: &mut Option<Seen>,
+    seen: &mut Vec<Seen>,
     ask: &Ask,
-) -> Result<opal_ai::object::Found, RunError> {
-    let fresh = seen
-        .as_ref()
-        .is_some_and(|v| v.doc == ask.doc && v.canvas == ask.canvas && same_layers(&v.layers, &ask.layers));
-    if !fresh {
-        *seen = None;
-        let small = opal_core::composite::downscaled(&ask.layers, &ask.canvas, crate::ai::PICTURE_SIDE, &|| false)
-            .ok_or_else(|| RunError::Failed("there is nothing of the canvas to look at".into()))?;
-        let embedding = opal_ai::object::encode(&mut s[0].session, &crate::ai::over_white(&small), &|| false)?;
-        let layers = ask.layers.iter().map(Arc::downgrade).collect();
-        *seen = Some(Seen { doc: ask.doc, layers, canvas: ask.canvas, embedding });
+) -> Result<(opal_ai::object::Found, IRect), RunError> {
+    let canvas = ask.canvas;
+    // With points alone, the object as far as the whole canvas shows it.
+    let (mut whole, mut known) = (None, None);
+    if ask.frame.is_none() {
+        let found = found_in(s, seen, ask, canvas, None)?;
+        let (w, h) = (canvas.width() as f64, canvas.height() as f64);
+        known = found.bounds().map(|[u0, v0, u1, v1]| {
+            let (x, y) = (canvas.x0 as f64, canvas.y0 as f64);
+            [x + u0 * w, y + v0 * h, x + u1 * w, y + v1 * h]
+        });
+        whole = Some(found);
     }
-    opal_ai::object::decode(&mut s[1].session, &seen.as_ref().expect("encoded").embedding, &ask.prompt)
+    let region = round_all(&ask.points, ask.frame, known);
+    let wanted = picture_for(region, &canvas);
+    let picture = if wanted == canvas { canvas } else { kept_square(seen, ask, region, wanted).unwrap_or(wanted) };
+    // Looked at closely, points alone are taken among more that surrounds them (a figure's
+    // shirt and trousers, the bushes behind): the box round the object found over the canvas
+    // (a cell of that mask wider each way, its edge being that coarse) keeps the model to it.
+    let frame = ask.frame.or_else(|| {
+        let cells = opal_ai::object::MASK_SIDE as f64;
+        let (cw, ch) = (canvas.width() as f64 / cells, canvas.height() as f64 / cells);
+        let (cx0, cy0, cx1, cy1) = (canvas.x0 as f64, canvas.y0 as f64, canvas.x1 as f64, canvas.y1 as f64);
+        known.map(|[x0, y0, x1, y1]| [(x0 - cw).max(cx0), (y0 - ch).max(cy0), (x1 + cw).min(cx1), (y1 + ch).min(cy1)])
+    });
+    match whole {
+        Some(found) if picture == canvas => Ok((found, canvas)),
+        _ => Ok((found_in(s, seen, ask, picture, frame)?, picture)),
+    }
+}
+
+/// What `ask`'s points and `frame` point at in rectangle `picture` of its image, found by the
+/// model's sessions `s` (`picture` encoded unless `seen` holds it), its specks and pinholes
+/// taken away.
+fn found_in(
+    s: &mut [opal_ai::runtime::Loaded],
+    seen: &mut Vec<Seen>,
+    ask: &Ask,
+    picture: IRect,
+    frame: Option<[f64; 4]>,
+) -> Result<opal_ai::object::Found, RunError> {
+    let (encoder, decoder) = s.split_at_mut(1);
+    let embedding = embedding(&mut encoder[0], seen, ask, picture)?;
+    let prompt = prompt(&ask.points, frame, &picture);
+    Ok(opal_ai::object::decode(&mut decoder[0].session, embedding, &prompt)?.cleaned(ask.clean, &prompt))
+}
+
+/// A square of the canvas `seen` holds of `ask`'s image as it is, if one holds `region` with at
+/// least half the margin [`picture_for`] would give it, and is at most twice as large across
+/// as `wanted` (the square it would give): looked at again in its place.
+fn kept_square(seen: &[Seen], ask: &Ask, region: [f64; 4], wanted: IRect) -> Option<IRect> {
+    let [x0, y0, x1, y1] = region;
+    let room = (x1 - x0).max(y1 - y0) * MARGIN / 2.0;
+    let holds = |r: &IRect| {
+        r.x0 as f64 <= x0 - room && r.y0 as f64 <= y0 - room && x1 + room <= r.x1 as f64 && y1 + room <= r.y1 as f64
+    };
+    let small = |r: &IRect| r.width() <= 2 * wanted.width() && r.height() <= 2 * wanted.height();
+    seen.iter()
+        .filter(|v| v.doc == ask.doc && v.rect != ask.canvas && same_layers(&v.layers, &ask.layers))
+        .map(|v| v.rect)
+        .find(|r| holds(r) && small(r))
+}
+
+/// What the encoder (its session, `encoder`) makes of rectangle `rect` of `ask`'s image: what `seen` holds of
+/// it, if it is of the image as it is; else made, and kept there in place of what was looked at
+/// longest ago (at most [`SEEN_KEPT`] kept).
+fn embedding<'a>(
+    encoder: &mut opal_ai::runtime::Loaded,
+    seen: &'a mut Vec<Seen>,
+    ask: &Ask,
+    rect: IRect,
+) -> Result<&'a opal_ai::object::Embedding, RunError> {
+    let held = |v: &Seen| v.doc == ask.doc && v.rect == rect && same_layers(&v.layers, &ask.layers);
+    match seen.iter().position(held) {
+        // (The latest last.)
+        Some(i) => {
+            let v = seen.remove(i);
+            seen.push(v);
+        }
+        None => {
+            let small = opal_core::composite::downscaled(&ask.layers, &rect, crate::ai::PICTURE_SIDE, &|| false)
+                .ok_or_else(|| RunError::Failed("there is nothing of the canvas to look at".into()))?;
+            let embedding = opal_ai::object::encode(&mut encoder.session, &crate::ai::over_white(&small), &|| false)?;
+            let layers = ask.layers.iter().map(Arc::downgrade).collect();
+            // Of another image, or of this one as it was: no use again.
+            seen.retain(|v| v.doc == ask.doc && same_layers(&v.layers, &ask.layers));
+            if seen.len() >= SEEN_KEPT {
+                seen.remove(0);
+            }
+            seen.push(Seen { doc: ask.doc, layers, rect, embedding });
+        }
+    }
+    Ok(&seen.last().expect("kept above").embedding)
 }
 
 impl AppState {
@@ -697,7 +838,8 @@ impl AppState {
             target,
             layers: d.doc().layers.clone(),
             canvas,
-            prompt: prompt(points, frame, &canvas),
+            points: points.to_vec(),
+            frame,
             base,
             combine,
             model,
@@ -1079,6 +1221,58 @@ pub(crate) mod tests {
         assert_eq!(answer["steps"][0]["of"], "object", "{answer}");
         assert!(answer["sure"].as_f64().is_some_and(|s| (0.0..=1.0).contains(&s)), "{answer}");
         assert_eq!(level(&st, 200, 150), FULL);
+    }
+
+    #[test]
+    fn the_model_is_shown_a_square_round_a_small_object_and_the_canvas_round_a_large_one() {
+        let canvas = IRect::new(0, 0, 4000, 3000);
+        // A figure 160 × 490: a square half as large again as its height, centered on it.
+        assert_eq!(picture_for([2000.0, 1700.0, 2160.0, 2190.0], &canvas), IRect::new(1713, 1578, 2448, 2313));
+        // Something small in a corner: the least square, moved onto the canvas.
+        assert_eq!(picture_for([3950.0, 10.0, 3990.0, 50.0], &canvas), IRect::new(3744, 0, 4000, 256));
+        // Something large: the canvas.
+        assert_eq!(picture_for([500.0, 500.0, 3500.0, 2500.0], &canvas), canvas);
+        // A canvas narrower than the square: cut to it.
+        let wide = IRect::new(0, 0, 6000, 1000);
+        assert_eq!(picture_for([100.0, 100.0, 500.0, 900.0], &wide), IRect::new(0, 0, 1200, 1000));
+        assert_eq!(round_all(&[([5.0, 7.0], true)], Some([9.0, 1.0, 3.0, 2.0]), None), [3.0, 1.0, 9.0, 7.0]);
+    }
+
+    #[test]
+    fn a_small_object_s_thin_parts_are_found_in_a_large_picture() {
+        // 2048 × 1536, black but for a square of 40 pixels with an arm 3 wide and 40 long rising
+        // from it. Seen whole at the model's 1024, each of its mask's cells would be 8 × 6 of
+        // the image's pixels, which the arm is lost in.
+        let white = |x: u32, y: u32| {
+            ((1500..1540).contains(&x) && (1000..1040).contains(&y))
+                || ((1518..1521).contains(&x) && (960..1000).contains(&y))
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = crate::ai::tests::editor_of(dir.path(), false, 2048, 1536, &white);
+        keep_fixtures(&st);
+        let doc = st.active().unwrap().id;
+        let found = |st: &AppState| [(1519, 975), (1520, 1020), (1530, 975), (1600, 1100), (100, 100)].map(|(x, y)| level(st, x, y));
+        // A script's box round it.
+        let ctx = egui::Context::default();
+        let args = serde_json::json!({ "box": [[1490, 950], [1550, 1050]] });
+        let crate::api::Reply::Later(n) = st.call("select_object", &serde_json::from_value(args).unwrap(), &ctx) else {
+            panic!("not answered later")
+        };
+        for _ in 0..4000 {
+            st.poll_objects(false);
+            if st.answered.iter().any(|(m, _)| *m == n) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(st.answered.iter().any(|(m, r)| *m == n && r.is_ok()), "{:?}", st.answered);
+        assert_eq!(found(&st), [FULL, FULL, 0, 0, 0], "the arm, the square, beside the arm, round it, far off");
+        // The tool's click on the square, which says nothing of how far it goes: found over the
+        // whole picture first, then in a square round it.
+        st.active_mut().unwrap().set_pixel_selection(None, "Deselect");
+        click(&mut st, [1520.0, 1020.0], egui::Modifiers::NONE);
+        until_found(&mut st, doc);
+        assert_eq!(found(&st), [FULL, FULL, 0, 0, 0], "the arm, the square, beside the arm, round it, far off");
     }
 
     /// Looks after the tool until what the finder found for `serial` is held back (or used).

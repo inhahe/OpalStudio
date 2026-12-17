@@ -1205,7 +1205,7 @@ Selects the pixels like the one at x, y, as the Magic Wand does: those within th
 
 ### `select_object`
 
-Selects the object pointed at, as the AI Object tool does: points in it, points out of it and a box round it (one of them at least), found by its model (Preferences › AI models; refused if it is not downloaded: download_model downloads it), its specks and pinholes cleaned up (never what is pointed at). Answers with what is selected then, and how sure the model is of it (sure, 0 to 1: below 0.5, unsure; points that disagree, or a box that does not hold them, confuse it), as the selection query does.
+Selects the object pointed at, as the AI Object tool does: points in it, points out of it and a box round it (one of them at least), found by its model (Preferences › AI models; refused if it is not downloaded: download_model downloads it), its specks and pinholes cleaned up (never what is pointed at). The model looks at a square of the canvas round the box and points (given points alone, round them and the object as it finds it in the whole canvas first), with a margin round them, so that a small object in a large picture is seen at the model's full input size; the whole canvas when that square would be little smaller. Answers with what is selected then, and how sure the model is of it (sure, 0 to 1: below 0.5, unsure; points that disagree, or a box that does not hold them, confuse it), as the selection query does.
 
 | Parameter | Kind | |
 |---|---|---|
@@ -1213,7 +1213,7 @@ Selects the object pointed at, as the AI Object tool does: points in it, points 
 | `points` | points | Points in the object, each [x, y] in pixels from the canvas's top-left corner. Default: []. |
 | `outside` | points | Points not in it (to tell it from what is beside it), each [x, y] as points are. Default: []. |
 | `box` | points | A box round it: two opposite corners, [[x, y], [x, y]], as points are. Default: none. |
-| `clean` | number | Specks of the object and pinholes in it smaller than this share of the picture, in percent, are taken away (0 keeps all it found). From 0.0 to 5.0. Default: the AI Object tool's Clean up. |
+| `clean` | number | Specks of the object and pinholes in it smaller than this share of the picture the model looks at, in percent, are taken away (0 keeps all it found). From 0.0 to 5.0. Default: the AI Object tool's Clean up. |
 | `combine` | `replace`, `add`, `subtract`, `intersect` | How it combines with what is selected: in its place, added to it, taken away from it, or keeping only what is in both. Default: "replace". |
 
 ### `download_model`

@@ -795,6 +795,19 @@ pub(crate) mod tests {
     /// An editor whose models are kept in `dir` (Select Subject's, the fixture, if `kept`),
     /// with a 400 × 300 image open: black, a white rectangle from (100, 50) to (300, 250).
     pub(crate) fn editor(dir: &std::path::Path, kept: bool) -> AppState {
+        editor_of(dir, kept, 400, 300, &|x, y| (100..300).contains(&x) && (50..250).contains(&y))
+    }
+
+    /// An editor whose models are kept in `dir` (Select Subject's stand-in there if `kept`), with
+    /// an image `width` × `height` holding a layer black but where `white` says (for each
+    /// pixel's column and row).
+    pub(crate) fn editor_of(
+        dir: &std::path::Path,
+        kept: bool,
+        width: u32,
+        height: u32,
+        white: &dyn Fn(u32, u32) -> bool,
+    ) -> AppState {
         let mut st = AppState::new();
         st.ai = Ai::new(dir.to_path_buf());
         if kept {
@@ -802,18 +815,14 @@ pub(crate) mod tests {
             st.ai.store.make(model).unwrap();
             std::fs::write(st.ai.store.path(&model.files[0]), fixture()).unwrap();
         }
-        st.create_image(&NewImage { width: 400, height: 300, background: Background::White, resolution: 72.0 });
-        let px: Vec<_> = (0..400 * 300)
-            .map(|i| {
-                let (x, y) = (i % 400, i / 400);
-                let white = (100..300).contains(&x) && (50..250).contains(&y);
-                pixel_from_f32(if white { [1.0; 4] } else { [0.0, 0.0, 0.0, 1.0] })
-            })
+        st.create_image(&NewImage { width, height, background: Background::White, resolution: 72.0 });
+        let px: Vec<_> = (0..width * height)
+            .map(|i| pixel_from_f32(if white(i % width, i / width) { [1.0; 4] } else { [0.0, 0.0, 0.0, 1.0] }))
             .collect();
         let d = st.active_mut().unwrap();
         let _ = d.apply("Add", |doc, made| {
-            let layer =
-                Layer::new_raster(made.layer(), made.object(), "Picture", RasterImage::from_pixels(400, 300, &px));
+            let image = RasterImage::from_pixels(width, height, &px);
+            let layer = Layer::new_raster(made.layer(), made.object(), "Picture", image);
             doc.insert(Position { parent: None, index: 1 }, layer).map_err(|_| ())
         });
         st
