@@ -2209,9 +2209,12 @@ mod tests {
             && near(a_now.inverse().unwrap().then(a.carried), b_now.inverse().unwrap().then(b.carried))
     }
 
+    /// A state's label, with those of the states made from it and of the one redo follows.
+    type StateShape = (String, Vec<String>, Option<String>);
+
     /// The states of `h`, each with the labels of those made from it and of the one redo
     /// follows, and the current state's label.
-    fn shape_of(h: &History) -> (Vec<(String, Vec<String>, Option<String>)>, String) {
+    fn shape_of(h: &History) -> (Vec<StateShape>, String) {
         let label = |id: &opal_core::history::NodeId| h.node(*id).label.clone();
         let states = h
             .nodes()

@@ -1042,9 +1042,12 @@ mod tests {
         h
     }
 
+    /// A state's label, with those of the states made from it and of the one redo follows.
+    type StateShape = (String, Vec<String>, Option<String>);
+
     /// What `h` keeps, as its states' labels with those made from each and the one redo
     /// follows, and the current one's.
-    fn shape(h: &History) -> (Vec<(String, Vec<String>, Option<String>)>, String) {
+    fn shape(h: &History) -> (Vec<StateShape>, String) {
         let label = |id: &NodeId| h.node(*id).label.clone();
         let states = h
             .nodes()
@@ -1106,10 +1109,14 @@ mod tests {
         assert!(History::from_tree(fine).is_ok());
     }
 
+    /// What [`plan`] takes as `groups`: by a group's key, its things, each by a key of its own
+    /// with the memory it takes.
+    type Groups = HashMap<u64, Vec<(u64, u64)>>;
+
     /// The tree of `h` as [`plan`] takes it, with its groups: each state's chunks and
     /// selections, by address.
-    fn planned(h: &History) -> (Vec<Planned>, HashMap<u64, Vec<(u64, u64)>>) {
-        let mut groups: HashMap<u64, Vec<(u64, u64)>> = HashMap::new();
+    fn planned(h: &History) -> (Vec<Planned>, Groups) {
+        let mut groups = Groups::new();
         let tree = h.tree();
         let states = tree
             .states
