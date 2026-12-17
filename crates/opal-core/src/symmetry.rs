@@ -70,9 +70,17 @@ impl Symmetry {
         if !(lx > 0.0 && (lx - ly).abs() <= 1e-9 * lx.max(ly) && square) {
             return None;
         }
+        Some(self.moved_by(m))
+    }
+
+    /// It with its center carried by `m` and its axis turned the way `m` takes that direction:
+    /// what [`transformed`](Self::transformed) gives for a map that keeps it; for one that
+    /// stretches, where its center and axis go, though shapes symmetric about them before are
+    /// no longer.
+    pub fn moved_by(&self, m: &Affine) -> Symmetry {
         let u = self.axis();
         let v = [m.a * u[0] + m.c * u[1], m.b * u[0] + m.d * u[1]];
-        Some(Symmetry { center: m.apply(self.center), angle: v[0].atan2(-v[1]).to_degrees(), ..*self })
+        Symmetry { center: m.apply(self.center), angle: v[0].atan2(-v[1]).to_degrees(), ..*self }
     }
 
     /// Why it could not have been made in the editor, if it could not (as one read from a file

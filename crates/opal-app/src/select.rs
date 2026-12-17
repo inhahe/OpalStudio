@@ -277,9 +277,9 @@ impl AppState {
         }
     }
 
-    /// Carries the outlines being drawn on the images turned, flipped or resized since their
-    /// points were put down, or undone back (see `outline_tool::carry`): before a frame reads
-    /// them, the image on screen or not.
+    /// Carries the outlines being drawn, and the symmetry new ones are drawn with, on the
+    /// images turned, flipped or resized since, or undone back (see `outline_tool::carry`):
+    /// before a frame reads them, the image on screen or not.
     pub(crate) fn carry_outlines(&mut self) {
         self.docs.iter_mut().for_each(crate::outline_tool::carry);
     }

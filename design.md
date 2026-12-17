@@ -712,7 +712,11 @@ and carried before each frame by what has turned, flipped or resized the image s
 script's call, an edit made while another image was in front), or back by what of that was
 undone, so that it stays round what it was drawn round, as a measure and the color samplers
 do (`AppState::carry_outlines`); one with a symmetry the change does not keep (a stretch one
-way more than the other) is given up. The points picked are kept with the
+way more than the other) is given up. The symmetry new outlines are drawn with is carried
+too (`DocState::symmetry_center`, `symmetry_angle`, in the coordinates of
+`symmetry_carried`): its center, once moved, and its axis go with the image (`Symmetry::moved_by`), rounded to a
+billionth so that a change undone leaves them as they were; the canvas's middle stays the
+middle. The points picked are kept with the
 selection they were picked on (by a weak pointer, compared by address), and none are once it
 is another (after an undo, say); a drag keeps those it began with while the selection it makes
 changes. An outline whose last point lies on its first keeps that point (its side back to the

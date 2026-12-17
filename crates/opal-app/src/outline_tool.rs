@@ -635,12 +635,26 @@ pub fn leave(d: &mut DocState) -> bool {
     }
 }
 
-/// Carries the outline being drawn on `d` by what has turned, flipped or resized the image
-/// since its points were put down, or back by what of that was undone (as what was measured
-/// is), so that it stays round what it was drawn round; gives it up if it cannot be (see
-/// [`Outlining::mapped`]).
+/// Carries what the tool keeps on `d` in the image's coordinates by what has turned, flipped
+/// or resized the image since, or back by what of that was undone (as what was measured is),
+/// so that it stays on what it was on: the outline being drawn, given up if it cannot be (see
+/// [`Outlining::mapped`]); and the symmetry new outlines are drawn with, its center once moved
+/// (else the canvas's middle, which stays the middle) and its axis.
 pub fn carry(d: &mut DocState) {
     let now = d.doc().carried;
+    if d.symmetry_carried != now {
+        if let Some(m) = d.symmetry_carried.change_to(now) {
+            let center = d.symmetry_center.unwrap_or_default();
+            let moved = Symmetry { order: 1, mirror: true, center, angle: d.symmetry_angle }.moved_by(&m);
+            // (Rounded to a billionth: a turn undone puts it back as it was, not a hair off,
+            // which would count as moved.)
+            let fine = |v: f64| (v * 1e9).round() / 1e9;
+            d.symmetry_center = d.symmetry_center.map(|_| moved.center.map(fine));
+            d.symmetry_angle = fine(moved.angle);
+            d.revision += 1;
+        }
+        d.symmetry_carried = now;
+    }
     let Some(o) = d.outlining.as_ref().filter(|o| o.carried != now) else { return };
     d.outlining = o.carried.change_to(now).and_then(|m| o.mapped(&m, now));
     d.revision += 1;
@@ -1515,6 +1529,39 @@ mod tests {
         d.outlining.as_mut().unwrap().carried = Affine::scale(2.0, 1.0);
         st.carry_outlines();
         assert!(st.active().unwrap().outlining.is_none(), "a symmetry stretched was kept");
+    }
+
+    #[test]
+    fn the_symmetry_new_outlines_are_drawn_with_is_carried_as_the_image_is_turned_and_back() {
+        use crate::commands::Cmd;
+        use crate::state::{AppState, Background, NewImage};
+        let ctx = eframe::egui::Context::default();
+        let mut st = AppState::new();
+        st.create_image(&NewImage { width: 300, height: 200, background: Background::White, resolution: 72.0 });
+        let d = st.active_mut().unwrap();
+        (d.symmetry_center, d.symmetry_angle) = (Some([40.0, 40.0]), 30.0);
+        st.run(Cmd::RotateCw, &ctx);
+        st.finish_edits();
+        st.carry_outlines();
+        let d = st.active().unwrap();
+        let at = d.doc().carried.apply([40.0, 40.0]);
+        let center = d.symmetry_center.expect("moved, it stays moved");
+        assert!((center[0] - at[0]).hypot(center[1] - at[1]) < 1e-6, "the center stayed: {center:?}, not {at:?}");
+        assert!((d.symmetry_angle - 120.0).abs() < 1e-6, "the axis did not turn with the image: {}", d.symmetry_angle);
+        // Undone: just as it was.
+        st.run(Cmd::Undo, &ctx);
+        st.finish_edits();
+        st.carry_outlines();
+        let d = st.active().unwrap();
+        assert_eq!((d.symmetry_center, d.symmetry_angle), (Some([40.0, 40.0]), 30.0));
+        // Not moved, it is the canvas's middle, which stays so.
+        let d = st.active_mut().unwrap();
+        (d.symmetry_center, d.symmetry_angle) = (None, 0.0);
+        st.run(Cmd::RotateCw, &ctx);
+        st.finish_edits();
+        st.carry_outlines();
+        let d = st.active().unwrap();
+        assert_eq!((d.symmetry_center, d.symmetry_angle), (None, 90.0));
     }
 
     #[test]

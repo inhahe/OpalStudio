@@ -336,10 +336,12 @@ pub struct DocState {
     /// straight one from; not part of the image's history.
     pub painted_to: Option<[f64; 2]>,
     /// Where the symmetry the outline tool draws with is centered, once moved (the canvas's
-    /// middle until then), and its axis's angle (degrees clockwise from up); not part of the
-    /// image's history, nor kept in its file.
+    /// middle until then), and its axis's angle (degrees clockwise from up), in the image's
+    /// coordinates when its `Document::carried` was `symmetry_carried` (see
+    /// `outline_tool::carry`); not part of the image's history, nor kept in its file.
     pub symmetry_center: Option<[f64; 2]>,
     pub symmetry_angle: f64,
+    pub symmetry_carried: opal_core::geom::Affine,
     /// What the Measure tool measured last (see `measure_tool`), kept until the next
     /// measure; not part of the image's history, nor kept in its file.
     pub measure: Option<crate::measure_tool::Measure>,
@@ -462,6 +464,7 @@ impl DocState {
     /// save there; saving keeps its history in its file.
     pub fn with_history(id: DocId, title: String, history: History, ids: IdGen) -> DocState {
         let active = history.doc().layers.last().map(|l| l.id);
+        let carried = history.doc().carried;
         DocState {
             id,
             title,
@@ -494,6 +497,7 @@ impl DocState {
             painted_to: None,
             symmetry_center: None,
             symmetry_angle: 0.0,
+            symmetry_carried: carried,
             measure: None,
             samplers: Vec::new(),
             readings: Default::default(),
