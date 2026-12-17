@@ -44,7 +44,8 @@ cargo test --workspace                     # all tests, interface tests included
 - **Files.** Open PNG and JPEG (8 and 16 bits; EXIF orientation honored) and Opal
   Studio's own `.opal` files, which keep every layer, the selections saved, what is selected
   (steps and all: opened again, it can still be changed in the Selection panel; such a file
-  needs Opal Studio 0.42 or later) and the metadata. An 8-bit image takes half the
+  needs Opal Studio 0.42 or later), the metadata and, unless chosen otherwise, the undo
+  history (see History, below). An 8-bit image takes half the
   memory until it is changed: its pixels are kept as they were read. Images larger than
   memory can be worked on, saved and opened again: past a share of it (a preference), or
   past what is free while something needing memory is done, the parts not looked at
@@ -254,7 +255,13 @@ cargo test --workspace                     # all tests, interface tests included
 - **History.** Doing something new after undoing starts a branch instead of discarding the
   redo states, and the History panel goes to any state on any branch. History may use a
   set amount of memory (a preference); past it, the oldest states and abandoned branches
-  are dropped, never the newest work.
+  are dropped, never the newest work. Saving keeps the history in the `.opal` file, every
+  branch included, so that once the file is opened again Undo, Redo and the History panel go
+  on from where they were; the file grows only by what the earlier states hold that the
+  image no longer does. *Save in file*, atop the History panel, turns this off for one image
+  (its file then opens with it off: to share an image without its history, say), and
+  Preferences › History › *Save history in files* sets it for new images. Such a file needs
+  Opal Studio 0.44 or later; scripts' `save` and `save_as` take `history=True` or `False`.
 - **Viewing.** Zoom with the wheel, the Zoom tool, pinching or the zoom commands; scroll
   with the Hand tool, Space-drag or the middle button. Turn the view (not the image), as a
   drawing is turned on a desk, with the Rotate View tool, by holding R and dragging with any

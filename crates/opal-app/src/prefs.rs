@@ -434,6 +434,20 @@ pub static PREFS: &[Def] = &[
         default: Init::Float(4.0),
         advanced: false,
     },
+    Def {
+        key: "history.save",
+        label: "Save history in files",
+        help: "Saving an image keeps its undo history in the file, branches and all, so that \
+               opened again it can be undone past where it was opened, and the History panel \
+               shows what it did before. Each image has its own choice (Save in file, atop the \
+               History panel); this is the choice of new images, and of files that do not say. \
+               The file grows only by what the earlier states hold that the image no longer \
+               does.",
+        section: "History",
+        kind: Kind::Bool,
+        default: Init::Bool(true),
+        advanced: false,
+    },
     // Transform
     sampling_def!("transform", "Transform", method),
     sampling_def!("transform", "Transform", b),

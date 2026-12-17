@@ -12,6 +12,7 @@ use crate::writer::{Failure, Then, Written};
 use eframe::egui;
 use opal_core::document::{Document, IdGen, Layer, LayerId, Position};
 use opal_core::geom::IRect;
+use opal_core::history::History;
 use opal_core::raster::RasterImage;
 use opal_core::tile::pixel_from_f32;
 use opal_io::image_files::{self, ExportFormat};
@@ -644,11 +645,16 @@ impl AppState {
         self.poll_files(pointer_held);
         self.poll_models(pointer_held);
         self.poll_objects(pointer_held);
-        let budget = crate::prefs::bytes(&self.prefs, "history.memory");
+        let budget = self.history_budget();
         for d in &mut self.docs {
             d.set_history_budget(budget);
         }
         self.apply_tile_budget();
+    }
+
+    /// How much memory each image's history may use beyond the image (Preferences › History).
+    pub(crate) fn history_budget(&self) -> u64 {
+        crate::prefs::bytes(&self.prefs, "history.memory")
     }
 
     /// Lets images' tiles take the share of memory the preference says, before they go to
@@ -705,9 +711,18 @@ impl AppState {
     }
 
     fn add_doc(&mut self, title: String, doc: Document, ids: IdGen, label: &str) -> DocId {
+        self.add_doc_with(title, History::new(doc, label), ids)
+    }
+
+    /// Opens an image of `history`, its current state the image; saving keeps its history in
+    /// its file as the preference says (an image opened from a file says otherwise: see
+    /// [`open_read`](Self::open_read)).
+    fn add_doc_with(&mut self, title: String, history: History, ids: IdGen) -> DocId {
         let id = DocId(self.next_doc);
         self.next_doc += 1;
-        self.docs.push(DocState::new(id, title, doc, ids, label));
+        let mut d = DocState::with_history(id, title, history, ids);
+        d.set_keeps_history(self.prefs.bool("history.save"), true);
+        self.docs.push(d);
         self.opened.push(id);
         self.show_doc(id);
         id
@@ -745,6 +760,16 @@ impl AppState {
             Cmd::Open => self.open_dialog(ctx),
             Cmd::Save => self.save_active(false, ctx),
             Cmd::SaveAs => self.save_active(true, ctx),
+            Cmd::SaveHistory => {
+                let d = self.active_mut().expect("available");
+                let keeps = !d.keeps_history();
+                d.choose_keeps_history(keeps);
+                self.notify(if keeps {
+                    "Saving keeps this image's history in its file."
+                } else {
+                    "Saving keeps this image alone in its file, without its history."
+                });
+            }
             Cmd::Export => {
                 let doc = self.active_doc.expect("available");
                 let c = self.active().expect("available").doc().canvas;
@@ -1197,7 +1222,7 @@ impl AppState {
             self.show_doc(id);
             return;
         }
-        match self.open_read(path, crate::opening::read_file(path)) {
+        match self.open_read(path, crate::opening::read_file(path, self.history_budget())) {
             Ok((_, said)) => {
                 for w in said {
                     self.message(MessageKind::Warning, format!("Opened {}", file_title(path)), w);
@@ -1224,12 +1249,16 @@ impl AppState {
         match file? {
             crate::opening::ReadFile::Native(loaded) => {
                 let loaded = *loaded;
-                let id = self.add_doc(title, loaded.doc, loaded.ids, "Open");
+                // As its file kept it, its history too, if it kept one.
+                let history = loaded.history.unwrap_or_else(|| History::new(loaded.doc, "Open"));
+                let keeps = loaded.keeps_history.unwrap_or_else(|| self.prefs.bool("history.save"));
+                let id = self.add_doc_with(title, history, loaded.ids);
                 let d = self.doc_mut(id).expect("just added");
                 d.path = Some(path.to_owned());
+                d.set_keeps_history(keeps, true);
                 d.set_pinned(&loaded.samplers);
                 d.samplers_saved = d.pinned();
-                Ok((id, Vec::new()))
+                Ok((id, loaded.notes))
             }
             crate::opening::ReadFile::Image(imported) => {
                 let imported = *imported;
@@ -1319,11 +1348,17 @@ impl AppState {
             d.commit_pending();
         }
         let before = (d.path.replace(path.clone()), std::mem::replace(&mut d.title, file_title(&path)));
-        // The document as it is now: it can be edited while this is written.
+        // The document as it is now, and its history if the file keeps it: it can be edited
+        // while this is written.
         let (doc, ids, at) = (d.history.doc().clone(), d.ids.clone(), d.history.current());
+        let tree = d.keeps_history().then(|| d.history.tree());
         let pinned = d.pinned();
-        let written = Written::Save { doc: id, at, path: path.clone(), before, pinned: pinned.clone() };
-        let job = Box::new(move |p: &_| native::save(&doc, &ids, &pinned, &path, p).map_err(|e| e.to_string()));
+        let history = tree.is_some();
+        let written = Written::Save { doc: id, at, path: path.clone(), before, pinned: pinned.clone(), history };
+        let job = Box::new(move |p: &_| {
+            let keep = tree.as_ref().map_or(native::KeepHistory::No, native::KeepHistory::Yes);
+            native::save_keeping(&doc, &ids, &pinned, keep, &path, p).map_err(|e| e.to_string())
+        });
         self.writer.write(written, then, job, ctx);
     }
 
@@ -1340,7 +1375,7 @@ impl AppState {
         let mut finished = VecDeque::from(finished);
         while let Some(f) = finished.pop_front() {
             match (f.written, f.result) {
-                (Written::Save { doc, at, path, pinned, .. }, Ok(())) => {
+                (Written::Save { doc, at, path, pinned, history, .. }, Ok(())) => {
                     // The image may have been closed meanwhile; what was to follow still is.
                     // It is saved if it still goes to this file (not if saved as another since).
                     let title = file_title(&path);
@@ -1349,6 +1384,7 @@ impl AppState {
                     {
                         d.saved_at = Some(at);
                         d.samplers_saved = pinned;
+                        d.set_keeps_history(d.keeps_history(), history);
                     }
                     match f.then {
                         // Changed while it was written: asked about again.
@@ -1841,6 +1877,121 @@ mod save_tests {
         st.close_now(opened);
         st.create_image(&NewImage { width: 4, height: 4, background: Background::White, resolution: 72.0 });
         assert_eq!(st.active().unwrap().title, "Untitled 3");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod history_file_tests {
+    use super::*;
+
+    fn folder(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("opal-history-file-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn written(st: &mut AppState) {
+        for _ in 0..2000 {
+            st.poll_writes(false);
+            if !st.writer.busy() {
+                st.poll_writes(false);
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        panic!("the writes never finished");
+    }
+
+    /// The active image's history: each state's label, with those made from it.
+    fn shape(st: &AppState) -> (Vec<(String, usize)>, String) {
+        let h = &st.active().unwrap().history;
+        (h.nodes().map(|(_, n)| (n.label.clone(), n.children.len())).collect(), h.node(h.current()).label.clone())
+    }
+
+    fn names(st: &AppState) -> Vec<String> {
+        st.active().unwrap().doc().layers.iter().map(|l| l.name.clone()).collect()
+    }
+
+    fn new_image(st: &mut AppState) -> DocId {
+        st.create_image(&NewImage { width: 8, height: 8, background: Background::White, resolution: 72.0 });
+        st.active_doc.unwrap()
+    }
+
+    #[test]
+    fn an_images_history_saved_in_its_file_is_there_once_it_is_opened_again() {
+        let dir = folder("kept");
+        let path = dir.join("kept.opal");
+        let ctx = egui::Context::default();
+        let mut st = AppState::new();
+        let id = new_image(&mut st);
+        assert!(st.doc(id).unwrap().keeps_history(), "not kept by default");
+        st.run(Cmd::NewLayer, &ctx);
+        st.run(Cmd::Undo, &ctx);
+        // A branch: the layer added first is the other way from here.
+        st.run(Cmd::NewGroup, &ctx);
+        st.run(Cmd::SelectAll, &ctx);
+        let (before, saved_shape) = (names(&st), shape(&st));
+        st.save_as_answer = Some(path.clone());
+        assert!(st.save(id, false, Then::Nothing, &ctx));
+        written(&mut st);
+        st.close_now(id);
+        st.open_path(&path);
+        let opened = st.active_doc.unwrap();
+        assert_eq!(shape(&st), saved_shape, "not the history saved");
+        let d = st.doc(opened).unwrap();
+        assert!(!d.is_dirty() && d.saved_at == Some(d.history.current()), "not saved as it was opened");
+        assert!(d.doc().selected().is_some() && d.keeps_history());
+        assert_eq!(names(&st), before);
+        // Undo goes on past where it was opened: the selection, the group, back to the image
+        // as made; redo follows the branch last visited, and the other is there.
+        st.run(Cmd::Undo, &ctx);
+        assert!(st.active().unwrap().doc().selected().is_none(), "the selection was not undone");
+        st.run(Cmd::Undo, &ctx);
+        assert_eq!(names(&st), ["Background"]);
+        assert!(availability(&st, Cmd::Undo).is_err(), "more to undo than was done");
+        st.run(Cmd::Redo, &ctx);
+        assert_eq!(names(&st), ["Background", "Group 2"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_image_may_be_saved_without_its_history_and_its_file_keeps_the_choice() {
+        let dir = folder("chosen");
+        let path = dir.join("chosen.opal");
+        let ctx = egui::Context::default();
+        let mut st = AppState::new();
+        let id = new_image(&mut st);
+        st.run(Cmd::NewLayer, &ctx);
+        st.save_as_answer = Some(path.clone());
+        assert!(st.save(id, false, Then::Nothing, &ctx));
+        written(&mut st);
+        assert!(opal_io::native::load(&path, None).unwrap().history.is_some());
+        // Choosing otherwise is a change to save, unless chosen back.
+        assert_eq!(crate::commands::checked(&st, Cmd::SaveHistory), Some(true));
+        st.run(Cmd::SaveHistory, &ctx);
+        assert_eq!(crate::commands::checked(&st, Cmd::SaveHistory), Some(false));
+        assert!(st.doc(id).unwrap().is_dirty(), "the choice is not a change to save");
+        st.run(Cmd::SaveHistory, &ctx);
+        assert!(!st.doc(id).unwrap().is_dirty());
+        st.run(Cmd::SaveHistory, &ctx);
+        assert!(st.save(id, false, Then::Nothing, &ctx));
+        written(&mut st);
+        assert!(!st.doc(id).unwrap().is_dirty(), "not saved with the choice");
+        let file = opal_io::native::load(&path, None).unwrap();
+        assert!(file.history.is_none() && file.keeps_history == Some(false));
+        // Opened again, it keeps none, whatever new images do.
+        st.close_now(id);
+        st.open_path(&path);
+        assert!(!st.active().unwrap().keeps_history());
+        assert_eq!(st.active().unwrap().history.nodes().count(), 1);
+        new_image(&mut st);
+        assert!(st.active().unwrap().keeps_history());
+        // The preference is new images' choice.
+        st.prefs.set("history.save", Value::Bool(false));
+        new_image(&mut st);
+        assert!(!st.active().unwrap().keeps_history());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -398,8 +398,10 @@ color picker's first version.
 - History brush: from any state on any branch, or a named snapshot. *(new)* Fill from a
   state, in Fill and Stroke.
 - *(new)* Versions: named snapshots kept in the file, as versions of the image to switch
-  between, compare side by side (milestone N) and export each; and the whole history kept in
-  the file, when chosen (`design.md`, *Undo history tree*).
+  between, compare side by side (milestone N) and export each. *(Done early, in 0.44: the
+  whole history kept in the file, on unless chosen otherwise, for each image (the History
+  panel's *Save in file*) and by a preference (`design.md`, *Undo history tree* and *Native file format*).
+  Versions can be states of it given names.)*
 - Mix: wet paint and smudge; linear, OKLab and pigment (Kubelka–Munk) mixing.
 - Adjust brush: lighten, darken, saturate, desaturate, and any adjustment from milestone 5
   (the channel matrix included); tonal-range curve; option to paint into an adjustment

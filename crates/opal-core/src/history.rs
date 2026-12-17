@@ -435,6 +435,58 @@ impl History {
         going.len()
     }
 
+    /// Every state kept, as a file keeps them (see [`Tree`]).
+    pub fn tree(&self) -> Tree {
+        let index: HashMap<NodeId, usize> = self.nodes().enumerate().map(|(i, (id, _))| (id, i)).collect();
+        let states = self
+            .nodes()
+            .map(|(_, n)| TreeState {
+                children: n.children.iter().map(|c| index[c]).collect(),
+                redo: n.last_child.map(|c| index[&c]),
+                label: n.label.clone(),
+                created: n.created,
+                doc: n.doc.clone(),
+            })
+            .collect();
+        Tree { states, current: index[&self.current] }
+    }
+
+    /// The history `tree` holds (as [`tree`](Self::tree) gives it), with no memory budget,
+    /// `dropped` states said to have been dropped already (those a file kept that were left
+    /// out); or why not, if it is no tree: a state made from no state, or from two, or from
+    /// one made after it (which would make a loop), redo following a state not made from it,
+    /// no current state.
+    pub fn from_tree(tree: Tree, dropped: usize) -> Result<History, String> {
+        let shape: Vec<Planned> = tree
+            .states
+            .iter()
+            .map(|s| Planned { children: s.children.clone(), redo: s.redo, holds: Vec::new() })
+            .collect();
+        let parents = check_shape(&shape, tree.current)?;
+        let nodes: Vec<Option<Node>> = tree
+            .states
+            .into_iter()
+            .enumerate()
+            .map(|(i, s)| {
+                Some(Node {
+                    parent: parents[i].map(NodeId),
+                    children: s.children.into_iter().map(NodeId).collect(),
+                    last_child: s.redo.map(NodeId),
+                    label: s.label,
+                    created: s.created,
+                    doc: s.doc,
+                })
+            })
+            .collect();
+        let mut usage = Usage::default();
+        for node in nodes.iter().flatten() {
+            usage.add(&node.doc);
+        }
+        let current = NodeId(tree.current);
+        usage.visit(&nodes[current.0].as_ref().expect("made").doc);
+        Ok(History { nodes, root: NodeId(0), current, budget: u64::MAX, dropped, usage, held: Vec::new() })
+    }
+
     fn remove(&mut self, id: NodeId) {
         let node = self.nodes[id.0].take().expect("a state kept");
         self.usage.forget(&node.doc);
@@ -453,6 +505,162 @@ impl History {
             }
         }
     }
+}
+
+/// A history as a file keeps it: its states in the order they were made, the first the root
+/// (each made after the one it was made from), and which is current.
+#[derive(Clone, Debug)]
+pub struct Tree {
+    pub states: Vec<TreeState>,
+    pub current: usize,
+}
+
+/// A state of a [`Tree`]: the states made from it (by their place in the tree), in the order
+/// they were made; the one redo follows from it; what made it and when; the document then.
+#[derive(Clone, Debug)]
+pub struct TreeState {
+    pub children: Vec<usize>,
+    pub redo: Option<usize>,
+    pub label: String,
+    pub created: SystemTime,
+    pub doc: Document,
+}
+
+/// A state of a tree not yet made into a history (see [`plan`]): the states made from it, the
+/// one redo follows, and the groups of things it holds (an image's chunk of tiles, a mask), each
+/// once, by a key of their own.
+#[derive(Clone, Debug, Default)]
+pub struct Planned {
+    pub children: Vec<usize>,
+    pub redo: Option<usize>,
+    pub holds: Vec<u64>,
+}
+
+/// The state each of `states` (a tree's, as [`Tree`] orders them) was made from, none for the
+/// first, the root; or why they are no tree with a current state `current`: a state made from
+/// no state, or from two, or from one made after it (which could make a loop), redo following
+/// a state not made from it, no state `current`. (Each made after its parent, every state
+/// descends from the root.)
+pub fn check_shape(states: &[Planned], current: usize) -> Result<Vec<Option<usize>>, String> {
+    let n = states.len();
+    if current >= n {
+        return Err(format!("the current state, {current}, is not among the {n}"));
+    }
+    let mut parents: Vec<Option<usize>> = vec![None; n];
+    for (i, s) in states.iter().enumerate() {
+        for &c in &s.children {
+            if c <= i || c >= n {
+                return Err(format!("state {c}, made from state {i}, was made before it or is not there"));
+            }
+            if parents[c].replace(i).is_some() {
+                return Err(format!("state {c} is made from two states"));
+            }
+        }
+        if s.redo.is_some_and(|r| !s.children.contains(&r)) {
+            return Err(format!("redo from state {i} goes to a state not made from it"));
+        }
+    }
+    if let Some(i) = (1..n).find(|&i| parents[i].is_none()) {
+        return Err(format!("state {i} is made from no state"));
+    }
+    Ok(parents)
+}
+
+/// Which of `states` (a tree's, as [`Tree`] orders them, the first the root) to make so that
+/// what the others hold beyond the current one (`current`) comes within `budget`: the states
+/// [`History::trim`] would leave, dropping by its rules from a history of them all (the oldest
+/// first, a leaf or the root with one child; never the current state, the one before it, nor
+/// one redo leads to), so that a history made of a file holds no more than the budget lets
+/// it, its other states never made. What a state holds is its groups' things (`groups`: by a
+/// group's key, its things, each by a key of its own with the memory it takes), each counted
+/// once however many groups and states hold it, as history counts tiles. Each kept, by place in
+/// `states`; `parents` is what [`check_shape`] gives for them.
+pub fn plan(
+    states: &[Planned],
+    parents: &[Option<usize>],
+    groups: &HashMap<u64, Vec<(u64, u64)>>,
+    current: usize,
+    budget: u64,
+) -> Vec<bool> {
+    let n = states.len();
+    let mut kept = vec![true; n];
+    let things = |g: &u64| groups.get(g).map_or(&[][..], Vec::as_slice);
+    let now: HashSet<u64> = states[current].holds.iter().flat_map(things).map(|&(k, _)| k).collect();
+    // What the other states hold beyond the current one: each group with how many of them
+    // hold it, each thing with how many of those groups hold it.
+    let mut held_groups: HashMap<u64, usize> = HashMap::new();
+    let mut held: HashMap<u64, usize> = HashMap::new();
+    let mut extra = 0u64;
+    for (i, s) in states.iter().enumerate() {
+        if i == current {
+            continue;
+        }
+        for g in &s.holds {
+            let count = held_groups.entry(*g).or_insert(0);
+            *count += 1;
+            if *count > 1 {
+                continue;
+            }
+            for &(k, bytes) in things(g) {
+                let count = held.entry(k).or_insert(0);
+                *count += 1;
+                if *count == 1 && !now.contains(&k) {
+                    extra = extra.saturating_add(bytes);
+                }
+            }
+        }
+    }
+    if extra <= budget {
+        return kept;
+    }
+    let mut keep: HashSet<usize> = [Some(current), parents[current]].into_iter().flatten().collect();
+    let mut at = current;
+    while let Some(next) = states[at].redo.or_else(|| states[at].children.last().copied()) {
+        keep.insert(next);
+        at = next;
+    }
+    let mut children: Vec<usize> = states.iter().map(|s| s.children.len()).collect();
+    let mut root = 0;
+    let droppable = |i: usize, root: usize, children: &[usize]| {
+        !keep.contains(&i) && (children[i] == 0 || (i == root && children[i] == 1))
+    };
+    // The oldest droppable first, as the history's own trimming takes them: those that become
+    // droppable as others go are older than some still waiting, so a heap, not one pass.
+    let mut waiting: std::collections::BinaryHeap<std::cmp::Reverse<usize>> =
+        (0..n).filter(|&i| droppable(i, root, &children)).map(std::cmp::Reverse).collect();
+    while extra > budget {
+        let Some(std::cmp::Reverse(i)) = waiting.pop() else { break };
+        if !kept[i] || !droppable(i, root, &children) {
+            continue;
+        }
+        kept[i] = false;
+        for g in &states[i].holds {
+            let count = held_groups.get_mut(g).expect("counted");
+            *count -= 1;
+            if *count > 0 {
+                continue;
+            }
+            for &(k, bytes) in things(g) {
+                let count = held.get_mut(&k).expect("counted");
+                *count -= 1;
+                if *count == 0 && !now.contains(&k) {
+                    extra = extra.saturating_sub(bytes);
+                }
+            }
+        }
+        let next = if i == root {
+            root = states[i].children.iter().copied().find(|&c| kept[c]).expect("the root's one child");
+            root
+        } else {
+            let p = parents[i].expect("a state other than the root has a parent");
+            children[p] -= 1;
+            p
+        };
+        if droppable(next, root, &children) {
+            waiting.push(std::cmp::Reverse(next));
+        }
+    }
+    kept
 }
 
 /// The pixels the states hold, counted once per distinct tile, and the reduced copies their
@@ -791,6 +999,154 @@ mod tests {
             h.commit(d, format!("Paint {i}"));
         }
         h
+    }
+
+    /// A history with branches, joined lines (a child's place among its parent's children
+    /// not its order of making) and a redo direction other than the newest.
+    fn branched_history() -> History {
+        let mut h = painted_history(3);
+        let after_one = h.path_from_root(h.current())[1];
+        h.goto(after_one);
+        let d = painted(h.doc(), 40);
+        h.commit(d, "Side");
+        let d = painted(h.doc(), 41);
+        h.commit(d, "Side again");
+        h.goto(h.root());
+        // A script's two states, joined into the second in the first's place: before a state
+        // made from the root between them.
+        let mut made = HashSet::new();
+        let d = painted(h.doc(), 50);
+        let first = h.commit(d, "Script 1");
+        made.insert(first);
+        h.goto(h.root());
+        let d = painted(h.doc(), 60);
+        h.commit(d, "Later");
+        h.goto(first);
+        let d = painted(h.doc(), 51);
+        made.insert(h.commit(d, "Script 2"));
+        h.join(&made, "Script", &HashSet::new());
+        let labels: Vec<&str> = h.node(h.root()).children.iter().map(|c| h.node(*c).label.as_str()).collect();
+        assert_eq!(labels, ["Paint 1", "Script", "Later"]);
+        assert!(h.node(h.root()).children[1] > h.node(h.root()).children[2], "in the order made");
+        h.goto(after_one);
+        h.undo();
+        h
+    }
+
+    /// What `h` keeps, as its states' labels with those made from each and the one redo
+    /// follows, and the current one's.
+    fn shape(h: &History) -> (Vec<(String, Vec<String>, Option<String>)>, String) {
+        let label = |id: &NodeId| h.node(*id).label.clone();
+        let states = h
+            .nodes()
+            .map(|(_, n)| (n.label.clone(), n.children.iter().map(label).collect(), n.last_child.as_ref().map(label)))
+            .collect();
+        (states, label(&h.current()))
+    }
+
+    #[test]
+    fn a_history_made_from_its_tree_is_the_history_it_came_from() {
+        let h = branched_history();
+        let tree = h.tree();
+        assert_eq!(tree.states.len(), h.nodes().count());
+        let back = History::from_tree(tree, 2).unwrap();
+        assert_eq!(shape(&back), shape(&h));
+        assert_eq!(back.dropped(), 2);
+        assert_eq!(back.memory(), h.memory(), "counted otherwise");
+        for ((_, a), (_, b)) in h.nodes().zip(back.nodes()) {
+            assert!(a.doc().same_as(b.doc()) && a.created == b.created);
+        }
+        // Undo and redo go as they did.
+        let mut back = back;
+        let mut h = h;
+        for _ in 0..3 {
+            assert_eq!(h.redo(), back.redo());
+            assert!(h.doc().same_as(back.doc()));
+        }
+        while h.undo() {
+            assert!(back.undo());
+            assert!(h.doc().same_as(back.doc()));
+        }
+        assert!(!back.undo());
+    }
+
+    #[test]
+    fn a_tree_that_is_no_tree_is_refused() {
+        let doc = Document::new(4, 4);
+        let state = |children: Vec<usize>, redo: Option<usize>| TreeState {
+            children,
+            redo,
+            label: "s".into(),
+            created: SystemTime::now(),
+            doc: doc.clone(),
+        };
+        let refused = |states: Vec<TreeState>, current: usize| {
+            History::from_tree(Tree { states, current }, 0).err().unwrap_or_else(|| panic!("made"))
+        };
+        assert!(refused(vec![], 0).contains("not among"));
+        assert!(refused(vec![state(vec![1], None), state(vec![], None)], 2).contains("not among"));
+        // A loop: a state made from one made after it.
+        assert!(refused(vec![state(vec![1], None), state(vec![1], None)], 0).contains("made before it"));
+        assert!(refused(vec![state(vec![2], None), state(vec![0], None), state(vec![], None)], 0).contains("before"));
+        assert!(refused(vec![state(vec![5], None)], 0).contains("not there"));
+        let twice = vec![state(vec![1, 2], None), state(vec![2], None), state(vec![], None)];
+        assert!(refused(twice, 0).contains("two states"));
+        assert!(refused(vec![state(vec![], None), state(vec![], None)], 0).contains("made from no state"));
+        assert!(refused(vec![state(vec![1], Some(0)), state(vec![], None)], 0).contains("redo"));
+        assert!(
+            History::from_tree(Tree { states: vec![state(vec![1], Some(1)), state(vec![], None)], current: 1 }, 0)
+                .is_ok()
+        );
+    }
+
+    /// The tree of `h` as [`plan`] takes it, with its groups: each state's chunks and
+    /// selections, by address.
+    fn planned(h: &History) -> (Vec<Planned>, HashMap<u64, Vec<(u64, u64)>>) {
+        let mut groups: HashMap<u64, Vec<(u64, u64)>> = HashMap::new();
+        let tree = h.tree();
+        let states = tree
+            .states
+            .iter()
+            .map(|s| {
+                let mut holds = Vec::new();
+                for l in layers_of(&s.doc) {
+                    for image in images_of(l) {
+                        for (id, chunk) in image.chunks() {
+                            holds.push(id as u64);
+                            groups
+                                .entry(id as u64)
+                                .or_insert_with(|| distinct(chunk).into_iter().map(|(t, b)| (t as u64, b)).collect());
+                        }
+                    }
+                }
+                for sel in s.doc.selections() {
+                    let key = address(sel) as u64;
+                    holds.push(key);
+                    groups
+                        .entry(key)
+                        .or_insert_with(|| mask_tiles(sel).into_iter().map(|(t, b)| (t as u64, b)).collect());
+                }
+                holds.sort_unstable();
+                holds.dedup();
+                Planned { children: s.children.clone(), redo: s.redo, holds }
+            })
+            .collect();
+        (states, groups)
+    }
+
+    #[test]
+    fn a_plan_keeps_the_states_trimming_would_keep() {
+        for budget in [0, TILE_BYTES, 2 * TILE_BYTES, 3 * TILE_BYTES, 5 * TILE_BYTES, u64::MAX] {
+            let h = branched_history();
+            let (states, groups) = planned(&h);
+            let current = h.tree().current;
+            let parents = check_shape(&states, current).unwrap();
+            let kept = plan(&states, &parents, &groups, current, budget);
+            let mut trimmed = h.clone();
+            trimmed.set_budget(budget);
+            let left: Vec<bool> = h.nodes().map(|(id, _)| trimmed.contains(id)).collect();
+            assert_eq!(kept, left, "budget {budget}");
+        }
     }
 
     #[test]

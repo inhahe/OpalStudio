@@ -63,6 +63,7 @@ Save the image as an Opal Studio file.
 | Parameter | Kind | |
 |---|---|---|
 | `document` | document | The image, by id. Default: the active image. |
+| `history` | bool | Keep the image's undo history in the file (the History panel's Save in file), as it then goes on to do. Default: the image's choice. |
 
 ### `save_as`
 
@@ -73,6 +74,7 @@ Save the image under a new name.
 | `document` | document | The image, by id. Default: the active image. |
 | `path` (required) | path | Where: an Opal Studio file (.opal is added unless it is there), by its absolute path; not the file of another image open. |
 | `overwrite` | bool | Write over a file already there (otherwise that is refused). Default: false. |
+| `history` | bool | Keep the image's undo history in the file (the History panel's Save in file), as it then goes on to do. Default: the image's choice. |
 
 ### `export`
 
@@ -1258,7 +1260,7 @@ The selections saved in an image (save_selection), in the order they were first 
 
 ### `documents`
 
-The images open: for each, its id, title, file, canvas size and whether it has unsaved changes.
+The images open: for each, its id, title, file, canvas size, whether it has unsaved changes, and whether saving keeps its history (history).
 
 ### `layers`
 

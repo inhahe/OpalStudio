@@ -352,6 +352,10 @@ pub struct DocState {
     /// The samplers its file holds (as it was last saved or opened), which `is_dirty`
     /// compares its own with.
     pub samplers_saved: Vec<opal_io::native::Pinned>,
+    /// Whether saving keeps its history in its file (Save History), and whether its
+    /// file does (as it was last saved or opened), which `is_dirty` compares.
+    keeps_history: bool,
+    history_saved: bool,
     /// The rectangle the transform box's fields fit it into (its top-left corner from the
     /// canvas's, and its size), once one has been typed; the canvas, whatever it is then,
     /// until then.
@@ -447,9 +451,17 @@ impl<E: std::fmt::Display> std::fmt::Display for NotMade<E> {
 }
 
 impl DocState {
+    /// An image of `doc` alone, its history's one state labelled `label` (for tests: the
+    /// application makes its images through `AppState`).
+    #[cfg(test)]
     pub fn new(id: DocId, title: String, doc: Document, ids: IdGen, label: &str) -> DocState {
-        let active = doc.layers.last().map(|l| l.id);
-        let history = History::new(doc, label);
+        DocState::with_history(id, title, History::new(doc, label), ids)
+    }
+
+    /// An image of `history` (one its file kept, say), in its current state, with nothing to
+    /// save there; saving keeps its history in its file.
+    pub fn with_history(id: DocId, title: String, history: History, ids: IdGen) -> DocState {
+        let active = history.doc().layers.last().map(|l| l.id);
         DocState {
             id,
             title,
@@ -486,6 +498,8 @@ impl DocState {
             samplers: Vec::new(),
             readings: Default::default(),
             samplers_saved: Vec::new(),
+            keeps_history: true,
+            history_saved: true,
             told_dropped: false,
             groups: Vec::new(),
             made_by: HashMap::new(),
@@ -493,6 +507,26 @@ impl DocState {
             busy: None,
             selections_compared: RefCell::new(None),
         }
+    }
+
+    /// Whether saving keeps its history in its file (see [`set_keeps_history`]).
+    ///
+    /// [`set_keeps_history`]: Self::set_keeps_history
+    pub fn keeps_history(&self) -> bool {
+        self.keeps_history
+    }
+
+    /// Whether saving keeps its history in its file (`keeps`), and whether its file does
+    /// (`saved`: as it was last opened or saved). Changing the first leaves an image with a
+    /// file unsaved until saved, or changed back.
+    pub fn set_keeps_history(&mut self, keeps: bool, saved: bool) {
+        self.keeps_history = keeps;
+        self.history_saved = saved;
+    }
+
+    /// Makes saving keep its history in its file, or not (Save History).
+    pub fn choose_keeps_history(&mut self, keeps: bool) {
+        self.keeps_history = keeps;
     }
 
     /// Limits the memory the history may use beyond the document itself (see
@@ -701,8 +735,8 @@ impl DocState {
     /// is selected counts once the image has a file, which keeps it (an image made or imported,
     /// with none, has no selection to lose), and so does a Transform Selection box moved.
     pub fn is_dirty(&self) -> bool {
-        // Its samplers are in its file too.
-        if self.pinned() != self.samplers_saved {
+        // Its samplers are in its file too, and whether it keeps its history.
+        if self.pinned() != self.samplers_saved || (self.path.is_some() && self.keeps_history != self.history_saved) {
             return true;
         }
         let saved = match self.saved_at {

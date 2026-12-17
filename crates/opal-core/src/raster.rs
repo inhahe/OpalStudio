@@ -45,6 +45,47 @@ fn chunk_of(c: TileCoord) -> TileCoord {
     TileCoord::new(c.x >> CHUNK_SHIFT, c.y >> CHUNK_SHIFT)
 }
 
+/// One chunk of an image's tiles (see [`TileMap`]), as images share it: what a file keeps
+/// history in, so that the images it restores share their chunks as the images saved did
+/// (an image and its edited copy all but the chunks the edit changed), in memory and in an
+/// account of what history holds.
+#[derive(Clone)]
+pub struct Chunk(Arc<HashMap<TileCoord, Arc<Tile>>>);
+
+impl Chunk {
+    /// A chunk of `tiles`, each at its place; or why not: none, two at one place, or not all
+    /// in one chunk.
+    pub fn new(tiles: Vec<(TileCoord, Arc<Tile>)>) -> Result<Chunk, String> {
+        let Some(&(first, _)) = tiles.first() else { return Err("a chunk of tiles holds none".into()) };
+        let at = chunk_of(first);
+        let mut map = HashMap::with_capacity(tiles.len());
+        for (c, t) in tiles {
+            if chunk_of(c) != at {
+                return Err(format!("tiles ({}, {}) and ({}, {}) are not of one chunk", first.x, first.y, c.x, c.y));
+            }
+            if map.insert(c, t).is_some() {
+                return Err(format!("a chunk holds two tiles at ({}, {})", c.x, c.y));
+            }
+        }
+        Ok(Chunk(Arc::new(map)))
+    }
+
+    /// Where it is, in chunks.
+    fn place(&self) -> TileCoord {
+        chunk_of(*self.0.keys().next().expect("no chunk is empty"))
+    }
+
+    /// What tells it from other chunks: its address, the same wherever it is shared.
+    pub fn address(&self) -> usize {
+        Arc::as_ptr(&self.0) as usize
+    }
+
+    /// Its tiles, each at its place, in no particular order.
+    pub fn tiles(&self) -> impl Iterator<Item = (TileCoord, &Arc<Tile>)> {
+        self.0.iter().map(|(c, t)| (*c, t))
+    }
+}
+
 impl TileMap {
     fn get(&self, c: &TileCoord) -> Option<&Arc<Tile>> {
         self.chunks.get(&chunk_of(*c))?.get(c)
@@ -534,6 +575,25 @@ impl RasterImage {
     /// account of the tiles held need walk only where a chunk is new to it.
     pub fn chunks(&self) -> impl Iterator<Item = (usize, impl Iterator<Item = &Arc<Tile>>)> {
         self.tiles.chunks().map(|(k, c)| (k, c.values()))
+    }
+
+    /// The chunks its tiles are kept in, shared (see [`Chunk`]), in no particular order.
+    pub fn shared_chunks(&self) -> impl Iterator<Item = Chunk> + '_ {
+        self.tiles.chunks.values().map(|c| Chunk(c.clone()))
+    }
+
+    /// The image whose tiles are those of `chunks`, sharing them (as the images they were
+    /// taken from did: [`shared_chunks`](Self::shared_chunks)); or why not, if two of them are
+    /// one chunk's place.
+    pub fn from_chunks(chunks: Vec<Chunk>) -> Result<RasterImage, String> {
+        let mut map = HashMap::with_capacity(chunks.len());
+        for c in chunks {
+            let at = c.place();
+            if map.insert(at, c.0).is_some() {
+                return Err(format!("two chunks of tiles are at ({}, {})", at.x, at.y));
+            }
+        }
+        Ok(RasterImage { tiles: TileMap { chunks: map }, ..RasterImage::default() })
     }
 
     pub fn is_empty(&self) -> bool {

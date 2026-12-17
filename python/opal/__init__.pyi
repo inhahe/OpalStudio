@@ -45,17 +45,19 @@ class Editor:
 
         path: The file, by its absolute path: an Opal Studio file, a PNG or a JPEG.
         """
-    def save(self, *, document: int | None = None) -> Any:
+    def save(self, *, document: int | None = None, history: bool | None = None) -> Any:
         """Save the image as an Opal Studio file.
 
         document: The image, by id. Default: the active image.
+        history: Keep the image's undo history in the file (the History panel's Save in file), as it then goes on to do. Default: the image's choice.
         """
-    def save_as(self, *, document: int | None = None, path: str | os.PathLike[str], overwrite: bool = False) -> Any:
+    def save_as(self, *, document: int | None = None, path: str | os.PathLike[str], overwrite: bool = False, history: bool | None = None) -> Any:
         """Save the image under a new name.
 
         document: The image, by id. Default: the active image.
         path: Where: an Opal Studio file (.opal is added unless it is there), by its absolute path; not the file of another image open.
         overwrite: Write over a file already there (otherwise that is refused). Default: false.
+        history: Keep the image's undo history in the file (the History panel's Save in file), as it then goes on to do. Default: the image's choice.
         """
     def export(self, *, document: int | None = None, path: str | os.PathLike[str], width: float | str | Expr | None = None, height: float | str | Expr | None = None, unit: Literal["px", "pt", "pc", "in", "ft", "yd", "mm", "cm", "m"] = "px", overwrite: bool = False, sixteen_bit: bool | None = None, quality: int | str | Expr | None = None, metadata: Literal["all", "no place", "copyright", "none"] | None = None) -> Any:
         """Save a flattened copy as PNG or JPEG.
@@ -685,7 +687,7 @@ class Editor:
         document: The image, by id. Default: the active image.
         """
     def documents(self) -> Any:
-        """The images open: for each, its id, title, file, canvas size and whether it has unsaved changes."""
+        """The images open: for each, its id, title, file, canvas size, whether it has unsaved changes, and whether saving keeps its history (history)."""
     def layers(self, *, document: int | None = None) -> Any:
         """An image's layers, top first: for each, its id, name, kind, whether it is shown and locked, its opacity, whether it is selected, and the layers inside a group.
 

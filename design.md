@@ -2939,7 +2939,22 @@ qualities of ink, 浓淡干湿 (dense, light, dry, wet), are each part of the br
 - Which layer is active is not part of history. After an action or a move through history,
   a layer that appeared (one the action added, or one undo restored) becomes active; if the
   active layer disappeared, the layer now in its place does.
-- The tile store makes branches cheap. History can optionally be saved in the file. How much
+- The tile store makes branches cheap. History is saved in the file, every state on every
+  branch (see *Native file format*), unless chosen otherwise: each image has its own choice,
+  *Save in file*, a checkbox atop the History panel (the command Save History, which command
+  search finds too; the File tab, in its single line, had no room for it beside Preferences
+  and Exit, and the History panel is where history is looked at), which new and imported
+  images, and files that say nothing, take from a preference (*Save history in files*, Preferences ›
+  History, on by default); a file saved without its history says so, and opens with the
+  choice off, so that an image kept without its history (to share it, say) stays so;
+  changing the choice for an image with a file leaves it unsaved until saved, or changed
+  back. Prior art: Affinity Photo's *Save History with Document*, off by default there; on
+  here, as undo surviving a save and reopen is what users expect, and the file grows only
+  by what the earlier states hold that the image no longer does. Opened again, the image has
+  the history it was saved with, as far as the memory limit below lets it (the oldest
+  states, by the rules below, are never read), is saved at its current state, and Undo, Redo
+  (each fork's branch last visited), the History panel and Before and After go on as before
+  the save; thumbnails are made again as asked for. How much
   memory history may use is a setting (4 GB by default): what the other states hold that
   the current one does not, counted once per tile, with the reduced copies their images
   keep. Tiles are counted by the chunks images keep them in, so committing an edit walks
@@ -3472,14 +3487,14 @@ server. Both rest on one language-neutral API.
 
 ## Native file format
 
-`.opal`, version 10 (each file written as the lowest version what it holds needs, which the
+`.opal`, version 11 (each file written as the lowest version what it holds needs, which the
 versions before read: 2 without saved selections, 3 with them, 4 with metadata, 5 with color
 samplers, 6 with a saved selection feathered along a curve of the user's own, which a step's
 falloff names as `{"custom": {"points", "interpolation", "periodic"}}`, 7 with one of the
 subject a model found, a mask step `"of": "subject"`, 8 with one of an object pointed at,
 `"of": "object"`, 9 with one of the pixels like one clicked, `"of": "wand"`, 10 with
-something selected; a version before refuses a later one, saying a newer Opal Studio saved
-it): a zip archive holding `mimetype` (stored first, uncompressed:
+something selected, 11 with the image's history (below); a version before refuses a later
+one, saying a newer Opal Studio saved it): a zip archive holding `mimetype` (stored first, uncompressed:
 `application/x-opal-studio`), `document.json` (the canvas rectangle, the resolution, the
 layer tree and the next free identifier; a file without a resolution, as files before it
 are, has 72 ppi, and versions before it ignore it, so it needed no new version; a layer's
@@ -3533,7 +3548,53 @@ Version 0 (pixel objects
 only, a canvas at the origin) is still read; a newer version is refused with a message
 rather than misread, and so are values out of range (a transform that cannot be inverted,
 say). The editor never makes a transform a file could not hold: the transform box stops
-at those limits, and a resize that would pass them draws the image into pixels. Later versions add text and optionally the history tree.
+at those limits, and a resize that would pass them draws the image into pixels. Later versions add text.
+
+**History** (version 11; see *Undo history tree* for when a file keeps it). `document.json`
+holds the image as it is, as always (a file saved without its history says so, `"history":
+false`, which versions before ignore, losing nothing, so it needs no version of its own);
+`history.json` holds every state of its history, each thing they hold once, however many
+states hold it, by number: `chunks` (an image's chunk of tiles, 16 × 16 places, as images
+share them: each its tiles, `[tile x, tile y, tile number]`), `images` (each its chunks),
+`layers` (each as `document.json` keeps one, but its objects naming their images, and a group
+its layers, always written before it), `selections` (each as `selected` is kept, its masks
+among `masks/<n>.bin`), the number of `history/metadata/<n>.bin` entries (a state's EXIF, XMP
+or IPTC, each once), and `states`, in the order they were made (each made after the one it
+was made from), each its action's description, when it was made (milliseconds since 1970),
+the states made from it in their order and the one redo follows from it, its canvas,
+resolution, layers, what is selected, what Reselect would bring back, the selections saved
+(each with its name and change since), its metadata, and how its coordinates were carried
+from the current state's (`Document::carried`, so that the current state opens carried by
+nothing, as a file opened always has; `[a, b, c, d, e, f]`, none if by nothing), and
+`current`. Tiles and masks are numbered on after the document's, so that a state's tile the
+image still holds is written once: the file grows only by what the other states hold that
+the current one does not, as history's memory counts it, and saving's progress counts those
+tiles too. Opened, the states share chunks, images, layers and selections as those saved did,
+in memory and in history's account of it (`RasterImage::from_chunks`, `History::from_tree`):
+history takes the memory it took when saved. Opening first checks that every number names
+something there, and refuses a damaged or hostile history as it does the rest: a number
+naming nothing (a state, layer, image, chunk, selection, tile, mask or metadata entry not
+there); a state made from no state or from two, or from one made after it (which could make
+a loop), redo going to a state not made from it, no current state, more than a million
+states; a chunk of no tiles, of tiles of two chunks, or two tiles at one place; an image of
+two chunks at one place; a layer holding a layer written after it, groups nested more than
+64 deep (deeper than `document.json` can hold), both objects and layers or neither, an
+identifier used twice in a state or out of range, any value a layer, object, selection,
+canvas or resolution may not have in `document.json`; coordinates carried by no usable
+transform (not finite, not invertible, or past 10³⁰); a state made after the year 10000.
+Then it plans which states to make before reading a tile (`history::plan`): the states
+history's own trimming would leave of them all under its memory limit (the setting, passed
+in by the editor; the oldest first, never the current state, the one before it, nor one
+redo leads to), counting their tiles, by chunk, once however many hold them, beyond the
+current state's (its selections' masks, whose size once made the file does not give, are
+left to that trimming once the history is made, so the plan never leaves out a state the
+trimming would keep); and, the memory free known, no more than the room the document
+leaves, the document itself refused, as without history, if it does not fit; past what
+memory holds after all, as few states as history keeps, or the current one alone, saying
+how many were left out for want of memory. The states left out are never read, the others'
+tiles are read once each, a batch at a time, and the history made is trimmed to the limit by
+its own rules (`History::set_budget`) and counts them as dropped, so the History panel says
+so.
 
 Every write, `.opal` and exports alike, goes to a temporary file beside the target that
 replaces it only when complete, so a failed save never damages the existing file. Writes

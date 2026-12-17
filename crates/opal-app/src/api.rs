@@ -190,6 +190,13 @@ const OVERWRITE: Param = Param {
     otherwise: Otherwise::Value("false"),
 };
 
+const HISTORY: Param = Param {
+    name: "history",
+    kind: Kind::Bool,
+    help: "Keep the image's undo history in the file (the History panel's Save in file), as it then goes on to do.",
+    otherwise: Otherwise::Now("the image's choice"),
+};
+
 const fn side(name: &'static str, help: &'static str, otherwise: Otherwise) -> Param {
     Param { name, kind: Kind::Pixels { min: 1, max: SIDE }, help, otherwise }
 }
@@ -370,7 +377,7 @@ pub fn params(cmd: Cmd) -> Option<&'static [Param]> {
                    active image, or a new one if none is open.",
             otherwise: Otherwise::Required,
         }],
-        Save => &[DOCUMENT],
+        Save => &[DOCUMENT, HISTORY],
         SaveAs => &[
             DOCUMENT,
             Param {
@@ -381,6 +388,7 @@ pub fn params(cmd: Cmd) -> Option<&'static [Param]> {
                 otherwise: Otherwise::Required,
             },
             OVERWRITE,
+            HISTORY,
         ],
         Export => &[
             DOCUMENT,
@@ -753,6 +761,7 @@ pub fn params(cmd: Cmd) -> Option<&'static [Param]> {
             UNIT,
         ],
         Preferences
+        | SaveHistory
         | Exit
         | RunScript
         | ConnectAssistant
@@ -910,7 +919,8 @@ const QUERIES: &[(&str, &str, &[Param])] = &[
     ),
     (
         "documents",
-        "The images open: for each, its id, title, file, canvas size and whether it has unsaved changes.",
+        "The images open: for each, its id, title, file, canvas size, whether it has unsaved changes, and whether \
+         saving keeps its history (history).",
         &[],
     ),
     (
@@ -2877,6 +2887,7 @@ impl AppState {
                             "document": d.id.0,
                             "title": d.title,
                             "path": d.path.as_ref().map(|p| p.display().to_string()),
+                            "history": d.keeps_history(),
                             "width": c.width,
                             "height": c.height,
                             "resolution": d.doc().resolution,
@@ -3019,6 +3030,7 @@ impl AppState {
                 let Some(path) = self.doc(id).and_then(|d| d.path.clone()) else {
                     return now(Err("The image has no file yet: save it with save_as.".to_owned()));
                 };
+                self.keep_history_as(id, args);
                 self.reply_after_write(|st, then| st.save_to(id, path, then, ctx))
             }
             Cmd::SaveAs => {
@@ -3032,6 +3044,7 @@ impl AppState {
                 if !own && path.exists() && args.flag("overwrite") != Some(true) {
                     return now(Err(format!("{} is there already: give overwrite to write over it.", path.display())));
                 }
+                self.keep_history_as(id, args);
                 self.reply_after_write(|st, then| st.save_to(id, path, then, ctx))
             }
             Cmd::Export => self.export_by_args(args, ctx),
@@ -4028,6 +4041,14 @@ impl AppState {
         self.settings_touched();
         self.apply_prefs(ctx);
         Ok(json!({ "key": key, "value": setting_json(&self.prefs.get(key)) }))
+    }
+
+    /// Makes image `id` keep its history in its file, or not, as a save's `history` says, if
+    /// it says.
+    fn keep_history_as(&mut self, id: DocId, args: &Args) {
+        if let (Some(keeps), Some(d)) = (args.flag("history"), self.doc_mut(id)) {
+            d.choose_keeps_history(keeps);
+        }
     }
 
     /// Starts a write with `start`, which is given what to do once it is written: answer
@@ -6018,6 +6039,26 @@ mod tests {
     }
 
     #[test]
+    fn a_scripts_save_keeps_the_images_history_or_not_as_it_says() {
+        let mut st = AppState::new();
+        let folder = scratch();
+        let path = folder.path().join("history.opal");
+        let at = path.display().to_string();
+        call(&mut st, "new", json!({ "width": 8, "height": 8 })).unwrap();
+        call(&mut st, "new_layer", json!({ "name": "Added" })).unwrap();
+        assert_eq!(call(&mut st, "documents", json!({})).unwrap()[0]["history"], json!(true));
+        let kept = |p: &std::path::Path| opal_io::native::load(p, None).unwrap().history.map(|h| h.nodes().count());
+        call(&mut st, "save_as", json!({ "path": at, "history": false })).unwrap();
+        assert_eq!(kept(&path), None);
+        // The image goes on choosing so.
+        assert_eq!(call(&mut st, "documents", json!({})).unwrap()[0]["history"], json!(false));
+        call(&mut st, "save", json!({})).unwrap();
+        assert_eq!(kept(&path), None);
+        call(&mut st, "save", json!({ "history": true })).unwrap();
+        assert_eq!(kept(&path), Some(2));
+    }
+
+    #[test]
     fn files_are_named_as_the_interface_names_them_and_not_written_over() {
         let _turn = crate::background::testing::turn();
         let mut st = AppState::new();
@@ -7316,13 +7357,13 @@ mod tests {
         let selected = st.active().unwrap().doc().selection.clone().unwrap();
         call(&mut st, "save", json!({})).unwrap();
         assert!(!dirty(&st), "unsaved once saved");
-        // Closed and opened again: selected as it was, steps, mask and all, from the start of
-        // its history.
+        // Closed and opened again: selected as it was, steps, mask and all, with the history
+        // that made it.
         call(&mut st, "close", json!({})).unwrap();
         call(&mut st, "open", json!({ "path": file })).unwrap();
         let d = st.active().unwrap();
         assert_eq!(d.doc().selection.as_deref(), Some(&*selected), "not selected as it was saved");
-        assert!(!d.is_dirty() && !d.history.can_undo());
+        assert!(!d.is_dirty() && d.history.can_undo());
         assert_eq!(now(&mut st, "selection", json!({})).unwrap(), told);
         // Edited as any selection is: Deselect takes it away, a change; Reselect brings it back.
         now(&mut st, "deselect", json!({})).unwrap();

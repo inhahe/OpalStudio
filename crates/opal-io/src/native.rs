@@ -1,4 +1,4 @@
-//! The native `.opal` format, version 10 (see [`FORMAT_VERSION`]: each file is written as the
+//! The native `.opal` format, version 11 (see [`FORMAT_VERSION`]: each file is written as the
 //! lowest version what it holds needs).
 //!
 //! A zip archive holding:
@@ -37,6 +37,10 @@
 //! - `selected` in `document.json`: what is selected, kept as a saved selection is (its masks
 //!   among `masks/<n>.bin`), without a name or a change since (what is selected is carried as
 //!   the image changes). A file holding it is version 10.
+//! - `history.json` and `history/metadata/<n>.bin`: the image's history, every state of it,
+//!   each thing the states hold once (see [`FileHistory`], and design.md, *Native file
+//!   format*), its tiles and masks among the document's, numbered after them. A file holding it
+//!   is version 11; one saved without it says so in `document.json` (`"history": false`).
 //!
 //! Version 0 had only pixel objects, called `raster`, without offsets, and a canvas
 //! without a position; it is still read.
@@ -53,9 +57,10 @@ use opal_core::document::{
     ObjectKind, PixelObject, Placement, SavedSelection,
 };
 use opal_core::geom::{Affine, IRect};
+use opal_core::history::{History, Planned, Tree, TreeState, plan};
 use opal_core::mask::Mask;
 use opal_core::modify::Falloff;
-use opal_core::raster::RasterImage;
+use opal_core::raster::{Chunk, RasterImage};
 use opal_core::resample::Sampling;
 use opal_core::selection::{MaskOf, Selection, Step};
 use opal_core::tile::{Pixel, TILE_PIXELS, Tile, TileCoord};
@@ -76,9 +81,17 @@ pub const MIME_TYPE: &str = "application/x-opal-studio";
 /// (a curve); version 7, a saved selection's subject a model found (a mask step `of`
 /// `subject`); version 8, a saved selection's object pointed at, as a model found it (`of`
 /// `object`); version 9, a saved selection's pixels alike in colour to one clicked (`of`
-/// `wand`); version 10, what is selected (`selected`): each which the versions before cannot
-/// read.
-pub const FORMAT_VERSION: u32 = 10;
+/// `wand`); version 10, what is selected (`selected`); version 11, the image's history
+/// (`history.json`): each which the versions before cannot read.
+pub const FORMAT_VERSION: u32 = 11;
+/// The version a file keeping the image's history is.
+const HISTORY_VERSION: u32 = 11;
+/// The most history states a file is read with: more are a damaged or hostile file's.
+const MOST_STATES: usize = 1_000_000;
+/// The deepest groups in a file's history may nest (deeper than `document.json` can hold).
+const DEEPEST_GROUPS: usize = 64;
+/// The latest a history state may have been made, in milliseconds since 1970: the year 10000.
+const LATEST_MADE: u64 = 253_402_300_800_000;
 /// The most color samplers a file is read with (more are a damaged or hostile file's, and
 /// left out).
 const MOST_PINNED: usize = 1000;
@@ -136,6 +149,123 @@ struct FileDoc {
     /// The color samplers pinned on it. Older files have none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     samplers: Vec<Pinned>,
+    /// Whether the image keeps its history in its file: written only when it does not (so
+    /// that it opens choosing not to), which versions before ignore, losing nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    history: Option<bool>,
+}
+
+/// An image's history as its file keeps it, in `history.json` (see the module's notes): what
+/// its states hold, each thing once however many hold it (chunks of tiles, images, layers,
+/// selections, metadata), by number, and the states.
+#[derive(Serialize, Deserialize, Default)]
+struct FileHistory {
+    /// Each chunk of tiles: its tiles, `[tile x, tile y, tile file number]`.
+    chunks: Vec<Vec<[i64; 3]>>,
+    /// Each image: its chunks.
+    images: Vec<Vec<usize>>,
+    /// Each layer, after those a group holds.
+    layers: Vec<HistLayer>,
+    /// Each selection, as `document.json` keeps what is selected.
+    selections: Vec<FileSteps>,
+    /// The number of entries `history/metadata/<n>.bin` there are.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    metadata: usize,
+    states: Vec<HistState>,
+    current: usize,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
+}
+
+/// A layer in a file's history: as `document.json` keeps one, but its objects naming their
+/// images and a group its layers, by number.
+#[derive(Serialize, Deserialize)]
+struct HistLayer {
+    id: LayerId,
+    name: String,
+    visible: bool,
+    locked: bool,
+    opacity: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    placed: Option<Placement>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    objects: Option<Vec<HistObject>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    children: Option<Vec<usize>>,
+}
+
+/// An object in a file's history: as `document.json` keeps one, its image by number.
+#[derive(Serialize, Deserialize)]
+struct HistObject {
+    id: ObjectId,
+    kind: String,
+    image: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    offset: Option<[i64; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    frame: Option<IRect>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    transform: Option<Affine>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sampling: Option<Sampling>,
+}
+
+/// A history state as a file keeps it: what made it, when (milliseconds since 1970), the
+/// states made from it and the one redo follows (by number), and the document then.
+#[derive(Serialize, Deserialize)]
+struct HistState {
+    label: String,
+    created: u64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    children: Vec<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    redo: Option<usize>,
+    canvas: Canvas,
+    resolution: f64,
+    layers: Vec<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    selection: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    deselected: Option<HistKept>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    saved: Vec<HistKept>,
+    /// How its coordinates were carried, from the current state's (`Document::carried`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    carried: Option<[f64; 6]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    metadata: Option<HistMetadata>,
+}
+
+/// A selection kept aside in a file's history: by number, with a saved one's name and how the
+/// image has changed since, if it has.
+#[derive(Serialize, Deserialize)]
+struct HistKept {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
+    selection: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    since: Option<[f64; 6]>,
+}
+
+/// A state's metadata in a file's history, each entry by number.
+#[derive(Serialize, Deserialize, Default)]
+struct HistMetadata {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    exif: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    xmp: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    iptc: Option<usize>,
+    #[serde(default)]
+    iptc_changed: bool,
+}
+
+/// The entry `history.json` is kept in, and that of history's metadata number `n`.
+const HISTORY_ENTRY: &str = "history.json";
+fn history_metadata_entry(n: usize) -> String {
+    format!("history/metadata/{n}.bin")
 }
 
 /// Which of the metadata entries a file holds, and whether the IIM's digest said it had
@@ -324,9 +454,45 @@ impl FileObjectKind {
 
 use opal_core::document::MAX_COORD;
 
+/// What a save keeps of the image's history (see [`save_keeping`]).
+#[derive(Clone, Copy, Debug)]
+pub enum KeepHistory<'a> {
+    /// Its history, as it is now: written if it holds states besides the current one, which
+    /// must be the document saved.
+    Yes(&'a Tree),
+    /// None: the file says so, and the image opens keeping none.
+    No,
+}
+
 /// Saves `doc` with the identifier generator's state to `path` (atomically), telling
-/// `progress` how far it has got in tiles written, and stopping if it is cancelled.
+/// `progress` how far it has got in tiles written, and stopping if it is cancelled; without
+/// its history, the file saying nothing of whether it keeps one (see [`save_keeping`]).
 pub fn save(doc: &Document, ids: &IdGen, pinned: &[Pinned], path: &Path, progress: &Progress) -> Result<(), IoError> {
+    write(doc, ids, pinned, None, path, progress)
+}
+
+/// [`save`], keeping the image's history or not (`history`): kept, the file is version 11,
+/// which versions before refuse, and its tiles count those its other states hold beyond the
+/// document's, toward `progress` too.
+pub fn save_keeping(
+    doc: &Document,
+    ids: &IdGen,
+    pinned: &[Pinned],
+    history: KeepHistory,
+    path: &Path,
+    progress: &Progress,
+) -> Result<(), IoError> {
+    write(doc, ids, pinned, Some(history), path, progress)
+}
+
+fn write(
+    doc: &Document,
+    ids: &IdGen,
+    pinned: &[Pinned],
+    history: Option<KeepHistory>,
+    path: &Path,
+    progress: &Progress,
+) -> Result<(), IoError> {
     // Number the distinct tiles, keeping their order of first appearance.
     let mut numbers: HashMap<*const Tile, usize> = HashMap::new();
     let mut tiles: Vec<Arc<Tile>> = Vec::new();
@@ -352,7 +518,7 @@ pub fn save(doc: &Document, ids: &IdGen, pinned: &[Pinned], path: &Path, progres
         doc.saved.iter().map(|s| &s.kept.selection).chain(doc.selected()).any(|s| s.steps().iter().any(is))
     };
     let version = if selected.is_some() {
-        FORMAT_VERSION
+        10
     } else if kept_step(&|s| matches!(s, Step::Mask { of: MaskOf::Wand, .. })) {
         9
     } else if kept_step(&|s| matches!(s, Step::Mask { of: MaskOf::Object, .. })) {
@@ -370,9 +536,44 @@ pub fn save(doc: &Document, ids: &IdGen, pinned: &[Pinned], path: &Path, progres
     } else {
         2
     };
+    // Its history, if it keeps one beyond the state it is in: what that adds numbered after
+    // what the document holds, so that what they share is written once.
+    let tree = match history {
+        Some(KeepHistory::Yes(tree)) if tree.states.len() > 1 => Some(tree),
+        _ => None,
+    };
+    let mut blobs: Vec<Arc<[u8]>> = Vec::new();
+    let history_json = tree.map(|tree| {
+        debug_assert!(tree.states[tree.current].doc.same_as(doc), "the history's current state is the document saved");
+        let mut w = HistoryWriter {
+            tile_numbers: &mut numbers,
+            tiles: &mut tiles,
+            mask_numbers: &mut mask_numbers,
+            masks: &mut masks,
+            blobs: &mut blobs,
+            chunks: HashMap::new(),
+            images: HashMap::new(),
+            layers: HashMap::new(),
+            selections: HashMap::new(),
+            blob_numbers: HashMap::new(),
+            file: FileHistory::default(),
+        };
+        // Coordinates carried from the current state's, which opens carried by nothing.
+        let back = tree.states[tree.current].doc.carried.inverse();
+        let states: Vec<HistState> = tree
+            .states
+            .iter()
+            .enumerate()
+            .map(|(i, s)| w.state(s, (i != tree.current).then_some(back).flatten()))
+            .collect();
+        w.file.states = states;
+        w.file.current = tree.current;
+        w.file.metadata = w.blobs.len();
+        serde_json::to_vec(&w.file).expect("the history serializes")
+    });
     let file = FileDoc {
         format: "opal-studio".into(),
-        version,
+        version: if history_json.is_some() { HISTORY_VERSION } else { version },
         canvas: doc.canvas,
         resolution: doc.resolution,
         next_id: ids.peek(),
@@ -381,6 +582,7 @@ pub fn save(doc: &Document, ids: &IdGen, pinned: &[Pinned], path: &Path, progres
         selected,
         metadata,
         samplers: pinned.to_vec(),
+        history: matches!(history, Some(KeepHistory::No)).then_some(false),
     };
     // Compact: pretty, each number of a million tile places would take a line of its own.
     let json = serde_json::to_vec(&file).expect("the document serializes");
@@ -396,6 +598,10 @@ pub fn save(doc: &Document, ids: &IdGen, pinned: &[Pinned], path: &Path, progres
         write_all(&mut zip, MIME_TYPE.as_bytes(), path)?;
         zip.start_file("document.json", deflated).map_err(zip_err)?;
         write_all(&mut zip, &json, path)?;
+        if let Some(history) = &history_json {
+            zip.start_file(HISTORY_ENTRY, deflated).map_err(zip_err)?;
+            write_all(&mut zip, history, path)?;
+        }
         write_tiles(&mut zip, &tiles, deflated, TILES_AT_ONCE, progress).map_err(zip_err)?;
         for (n, m) in masks.iter().enumerate() {
             zip.start_file(format!("masks/{n}.bin"), deflated).map_err(zip_err)?;
@@ -408,9 +614,172 @@ pub fn save(doc: &Document, ids: &IdGen, pinned: &[Pinned], path: &Path, progres
                 write_all(&mut zip, bytes, path)?;
             }
         }
+        for (n, bytes) in blobs.iter().enumerate() {
+            zip.start_file(history_metadata_entry(n), deflated).map_err(zip_err)?;
+            write_all(&mut zip, bytes, path)?;
+        }
         zip.finish().map_err(zip_err)?;
         Ok(())
     })
+}
+
+/// Numbers what an image's history holds as its file keeps it (see [`FileHistory`]), each
+/// thing once however many states hold it, by where it is: tiles and masks among the
+/// document's (`tile_numbers` and `tiles`, `mask_numbers` and `masks`, after what the document
+/// holds), the rest in `file`'s lists, the metadata in `blobs`.
+struct HistoryWriter<'a> {
+    tile_numbers: &'a mut HashMap<*const Tile, usize>,
+    tiles: &'a mut Vec<Arc<Tile>>,
+    mask_numbers: &'a mut HashMap<*const Mask, usize>,
+    masks: &'a mut Vec<Arc<Mask>>,
+    blobs: &'a mut Vec<Arc<[u8]>>,
+    chunks: HashMap<usize, usize>,
+    images: HashMap<*const RasterImage, usize>,
+    layers: HashMap<*const Layer, usize>,
+    selections: HashMap<*const Selection, usize>,
+    blob_numbers: HashMap<*const u8, usize>,
+    file: FileHistory,
+}
+
+impl HistoryWriter<'_> {
+    /// History state `s` as the file keeps it, its coordinates carried from the current
+    /// state's through `back` (the current state's carried, undone), if given.
+    fn state(&mut self, s: &TreeState, back: Option<Affine>) -> HistState {
+        let doc = &s.doc;
+        let created = s.created.duration_since(std::time::UNIX_EPOCH).map_or(0, |t| t.as_millis() as u64);
+        let carried = back.map(|b| b.then(doc.carried)).filter(|m| *m != Affine::IDENTITY).map(|m| m.to_array());
+        let kept = |w: &mut Self, name: Option<&str>, k: &KeptSelection| HistKept {
+            name: name.map(str::to_owned),
+            selection: w.selection(&k.selection),
+            since: (k.since != Affine::IDENTITY).then(|| k.since.to_array()),
+        };
+        let m = &doc.metadata;
+        let metadata = (!m.is_empty()).then(|| HistMetadata {
+            exif: m.exif.as_ref().map(|b| self.blob(b)),
+            xmp: m.xmp.as_ref().map(|b| self.blob(b)),
+            iptc: m.iptc.as_ref().map(|b| self.blob(b)),
+            iptc_changed: m.iptc_changed,
+        });
+        HistState {
+            label: s.label.clone(),
+            created,
+            children: s.children.clone(),
+            redo: s.redo,
+            canvas: doc.canvas,
+            resolution: doc.resolution,
+            layers: doc.layers.iter().map(|l| self.layer(l)).collect(),
+            selection: doc.selection.as_ref().map(|sel| self.selection(sel)),
+            deselected: doc.deselected.as_ref().map(|k| kept(self, None, k)),
+            saved: doc.saved.iter().map(|s| kept(self, Some(&s.name), &s.kept)).collect(),
+            carried,
+            metadata,
+        }
+    }
+
+    /// The number of layer `l`, written (after what a group of it holds) if it is new.
+    fn layer(&mut self, l: &Arc<Layer>) -> usize {
+        if let Some(&n) = self.layers.get(&Arc::as_ptr(l)) {
+            return n;
+        }
+        let (objects, children) = match &l.content {
+            LayerContent::Group(children) => (None, Some(children.iter().map(|c| self.layer(c)).collect())),
+            LayerContent::Objects(objects) => {
+                let objects = objects
+                    .iter()
+                    .map(|o| match &o.kind {
+                        ObjectKind::Pixels(p) => HistObject {
+                            id: o.id,
+                            kind: "pixels".into(),
+                            image: self.image(&p.image),
+                            offset: Some(p.offset),
+                            frame: None,
+                            transform: None,
+                            sampling: None,
+                        },
+                        ObjectKind::Image(i) => HistObject {
+                            id: o.id,
+                            kind: "image".into(),
+                            image: self.image(&i.image),
+                            offset: None,
+                            frame: Some(i.frame),
+                            transform: Some(i.transform),
+                            sampling: Some(i.sampling),
+                        },
+                    })
+                    .collect();
+                (Some(objects), None)
+            }
+        };
+        self.file.layers.push(HistLayer {
+            id: l.id,
+            name: l.name.clone(),
+            visible: l.visible,
+            locked: l.locked,
+            opacity: l.opacity,
+            placed: l.placed.clone(),
+            objects,
+            children,
+        });
+        let n = self.file.layers.len() - 1;
+        self.layers.insert(Arc::as_ptr(l), n);
+        n
+    }
+
+    /// The number of image `image`, written if it is new.
+    fn image(&mut self, image: &Arc<RasterImage>) -> usize {
+        if let Some(&n) = self.images.get(&Arc::as_ptr(image)) {
+            return n;
+        }
+        let mut chunks: Vec<usize> = image.shared_chunks().map(|c| self.chunk(&c)).collect();
+        chunks.sort_unstable();
+        self.file.images.push(chunks);
+        let n = self.file.images.len() - 1;
+        self.images.insert(Arc::as_ptr(image), n);
+        n
+    }
+
+    /// The number of chunk `c`, written (and its tiles numbered) if it is new.
+    fn chunk(&mut self, c: &Chunk) -> usize {
+        if let Some(&n) = self.chunks.get(&c.address()) {
+            return n;
+        }
+        let mut places: Vec<[i64; 3]> = c
+            .tiles()
+            .map(|(at, t)| {
+                let n = *self.tile_numbers.entry(Arc::as_ptr(t)).or_insert_with(|| {
+                    self.tiles.push(t.clone());
+                    self.tiles.len() - 1
+                });
+                [i64::from(at.x), i64::from(at.y), n as i64]
+            })
+            .collect();
+        places.sort_unstable();
+        self.file.chunks.push(places);
+        let n = self.file.chunks.len() - 1;
+        self.chunks.insert(c.address(), n);
+        n
+    }
+
+    /// The number of selection `s`, written (and its masks numbered) if it is new.
+    fn selection(&mut self, s: &Arc<Selection>) -> usize {
+        if let Some(&n) = self.selections.get(&Arc::as_ptr(s)) {
+            return n;
+        }
+        let steps = file_steps(s, self.mask_numbers, self.masks);
+        self.file.selections.push(steps);
+        let n = self.file.selections.len() - 1;
+        self.selections.insert(Arc::as_ptr(s), n);
+        n
+    }
+
+    /// The number of metadata entry `bytes`, kept if it is new.
+    fn blob(&mut self, bytes: &Arc<[u8]>) -> usize {
+        let at = Arc::as_ptr(bytes).cast::<u8>();
+        *self.blob_numbers.entry(at).or_insert_with(|| {
+            self.blobs.push(bytes.clone());
+            self.blobs.len() - 1
+        })
+    }
 }
 
 /// Writes `tiles` to `zip` as `tiles/<n>.bin`, numbered and stored in order, compressing
@@ -491,17 +860,15 @@ fn file_steps(s: &Selection, numbers: &mut HashMap<*const Mask, usize>, masks: &
     FileSteps { steps, mask: number(s.mask()), before: s.kept_before().map(&mut number) }
 }
 
-/// The bytes each mask the selections a file keeps name (those `saved`, and what is
-/// `selected`) takes, as `zip` says (each once): what opening counts before reading them, and
-/// the most each may be read as.
-fn mask_sizes<R: Read + Seek>(
+/// The bytes each mask the selections `kept` name takes, as `zip` says (each once): what
+/// opening counts before reading them, and the most each may be read as.
+fn mask_sizes<'a, R: Read + Seek>(
     zip: &mut ZipArchive<R>,
-    saved: &[FileSelection],
-    selected: Option<&FileSteps>,
+    kept: impl Iterator<Item = &'a FileSteps>,
     path: &Path,
 ) -> Result<HashMap<u64, usize>, IoError> {
     let mut sizes = HashMap::new();
-    for n in saved.iter().map(|s| &s.kept).chain(selected).flat_map(FileSteps::masks) {
+    for n in kept.flat_map(FileSteps::masks) {
         if sizes.contains_key(&n) {
             continue;
         }
@@ -665,17 +1032,35 @@ pub struct Loaded {
     pub ids: IdGen,
     /// The color samplers pinned on it.
     pub samplers: Vec<Pinned>,
+    /// Its history, if the file keeps one (as much of it as was read: see [`load_keeping`]),
+    /// its current state `doc`.
+    pub history: Option<History>,
+    /// Whether the image keeps its history in its file, if the file says: yes if it keeps
+    /// one, no if it says so (see [`KeepHistory::No`]).
+    pub keeps_history: Option<bool>,
+    /// What should be said of what was read: history left out for want of memory.
+    pub notes: Vec<String>,
 }
 
 /// Loads an `.opal` file; refused before its tiles are read if they would need more memory
-/// than `free` (if known) allows.
+/// than `free` (if known) allows. Its history, if it keeps one, is read whole, as memory
+/// allows (see [`load_keeping`]).
 pub fn load(path: &Path, free: Option<Free>) -> Result<Loaded, IoError> {
-    let file = std::fs::File::open(path).map_err(|e| IoError::io(path, e))?;
-    load_from(std::io::BufReader::new(file), path, free)
+    load_keeping(path, free, u64::MAX)
 }
 
-/// Loads an `.opal` file from a reader; `path` is used only in messages.
-pub fn load_from(reader: impl Read + Seek, path: &Path, free: Option<Free>) -> Result<Loaded, IoError> {
+/// [`load`], reading of the file's history, if it keeps one, the states that hold no more than
+/// `budget` bytes beyond the current state, as history's memory limit has them (the oldest
+/// left out first; never the current state, the one before it, or one redo leads to), and no
+/// more than leave room in the memory `free` for the document, else as few as may be: the
+/// others are never read (see `opal_core::history::plan`).
+pub fn load_keeping(path: &Path, free: Option<Free>, budget: u64) -> Result<Loaded, IoError> {
+    let file = std::fs::File::open(path).map_err(|e| IoError::io(path, e))?;
+    load_from(std::io::BufReader::new(file), path, free, budget)
+}
+
+/// [`load_keeping`] from a reader; `path` is used only in messages.
+pub fn load_from(reader: impl Read + Seek, path: &Path, free: Option<Free>, budget: u64) -> Result<Loaded, IoError> {
     let bad = |message: String| IoError::Format { path: path.to_owned(), message };
     let mut zip = ZipArchive::new(reader).map_err(|e| bad(format!("not a zip archive ({e})")))?;
 
@@ -719,6 +1104,14 @@ pub fn load_from(reader: impl Read + Seek, path: &Path, free: Option<Free>) -> R
     if file.next_id >= MAX_ID {
         return Err(bad(format!("next identifier {} is out of range", file.next_id)));
     }
+    // A file keeping its history: its document is the history's current state.
+    if file.version >= HISTORY_VERSION {
+        let json = read_entry(&mut zip, HISTORY_ENTRY, json_limit(free), path)?;
+        let history: FileHistory = serde_json::from_slice(&json).map_err(|e| bad(format!("{HISTORY_ENTRY}: {e}")))?;
+        drop(json);
+        return load_history(&mut zip, history, file.next_id, samplers, path, free, budget);
+    }
+    let keeps_history = file.history;
 
     // Read every tile the document references, once each.
     let mut wanted: Vec<usize> = Vec::new();
@@ -726,53 +1119,28 @@ pub fn load_from(reader: impl Read + Seek, path: &Path, free: Option<Free>) -> R
     let places = wanted.len() as u64;
     wanted.sort_unstable();
     wanted.dedup();
-    // Each as stored: at 8 bits, or as working pixels.
-    let stored: Vec<(usize, String, usize, bool)> = wanted
-        .into_iter()
-        .map(|n| {
-            let at_8 = format!("tiles/{n}.srgb8");
-            if zip.index_for_name(&at_8).is_some() {
-                (n, at_8, SRGB8_BYTES, true)
-            } else {
-                (n, format!("tiles/{n}.bin"), TILE_BYTES, false)
-            }
-        })
-        .collect();
+    let stored = stored_tiles(&zip, wanted);
     // Refused before any is read if they would need more than is free: the tiles, which
     // may go to disk as they are made; and in one go each place one goes (as read, and as an
     // entry in its image) and the batch being read.
-    let tiles: u64 = stored.iter().map(|s| s.2 as u64).sum();
-    let batch = stored.chunks(BATCH).map(|b| b.iter().map(|s| s.2 as u64).sum()).max().unwrap_or(0);
+    let tiles: u64 = stored.iter().map(|s| s.size as u64).sum();
     // The masks of the saved selections and of what is selected: as read, and as made of
     // what is read, at once.
-    let mask_sizes = mask_sizes(&mut zip, &file.selections, file.selected.as_ref(), path)?;
+    let kept = file.selections.iter().map(|s| &s.kept).chain(file.selected.as_ref());
+    let mask_sizes = mask_sizes(&mut zip, kept, path)?;
     let masks = all_bytes(&mask_sizes);
     let need = Need {
-        at_once: places.saturating_mul(24 + 64).saturating_add(batch).saturating_add(masks.saturating_mul(2)),
+        at_once: places
+            .saturating_mul(24 + 64)
+            .saturating_add(batch_bytes(&stored))
+            .saturating_add(masks.saturating_mul(2)),
         tiles,
     };
     if let Some(free) = free {
         free.check(need).map_err(|short| IoError::TooLarge { path: path.to_owned(), short })?;
     }
     let _hold = free.map(|f| f.hold(need.at_once));
-    // Read a batch at a time, each made into tiles in parallel: the bytes read are held a
-    // batch at a time, and the tiles made can go to disk as they come.
-    let mut tiles: HashMap<usize, Arc<Tile>> = HashMap::with_capacity(stored.len());
-    for batch in stored.chunks(BATCH) {
-        let mut raw = Vec::with_capacity(batch.len());
-        for (n, name, size, srgb8) in batch {
-            let bytes = read_entry(&mut zip, name, *size, path)?;
-            if bytes.len() != *size {
-                return Err(bad(format!("{name} has {} bytes, not {size}", bytes.len())));
-            }
-            raw.push((*n, *srgb8, bytes));
-        }
-        let made: Vec<(usize, Arc<Tile>)> = raw
-            .into_par_iter()
-            .map(|(n, srgb8, bytes)| (n, Arc::new(if srgb8 { from_planes(&bytes) } else { unshuffle(&bytes) })))
-            .collect();
-        tiles.extend(made);
-    }
+    let tiles = read_tiles(&mut zip, &stored, path)?;
 
     let mut layers = Vec::with_capacity(file.layers.len());
     for l in file.layers {
@@ -802,7 +1170,499 @@ pub fn load_from(reader: impl Read + Seek, path: &Path, free: Option<Free>) -> R
     };
     let mut ids = IdGen::starting_at(file.next_id);
     ids.reserve_above(&doc);
-    Ok(Loaded { doc, ids, samplers })
+    Ok(Loaded { doc, ids, samplers, history: None, keeps_history, notes: Vec::new() })
+}
+
+/// A tile as a file stores it: its number, its entry, the bytes it holds, and whether it is
+/// kept at 8 bits.
+struct Stored {
+    number: usize,
+    entry: String,
+    size: usize,
+    srgb8: bool,
+}
+
+/// Tiles `numbers` as `zip` stores them: each at 8 bits, or as working pixels.
+fn stored_tiles<R: Read + Seek>(zip: &ZipArchive<R>, numbers: Vec<usize>) -> Vec<Stored> {
+    numbers
+        .into_iter()
+        .map(|number| {
+            let at_8 = format!("tiles/{number}.srgb8");
+            if zip.index_for_name(&at_8).is_some() {
+                Stored { number, entry: at_8, size: SRGB8_BYTES, srgb8: true }
+            } else {
+                Stored { number, entry: format!("tiles/{number}.bin"), size: TILE_BYTES, srgb8: false }
+            }
+        })
+        .collect()
+}
+
+/// The most bytes [`read_tiles`] holds at once of the file's: its largest batch.
+fn batch_bytes(stored: &[Stored]) -> u64 {
+    stored.chunks(BATCH).map(|b| b.iter().map(|s| s.size as u64).sum()).max().unwrap_or(0)
+}
+
+/// Reads tiles `stored` from `zip`, a batch at a time, each made into tiles in parallel: the
+/// bytes read are held a batch at a time, and the tiles made can go to disk as they come.
+fn read_tiles<R: Read + Seek>(
+    zip: &mut ZipArchive<R>,
+    stored: &[Stored],
+    path: &Path,
+) -> Result<HashMap<usize, Arc<Tile>>, IoError> {
+    let mut tiles: HashMap<usize, Arc<Tile>> = HashMap::with_capacity(stored.len());
+    for batch in stored.chunks(BATCH) {
+        let mut raw = Vec::with_capacity(batch.len());
+        for s in batch {
+            let bytes = read_entry(zip, &s.entry, s.size, path)?;
+            if bytes.len() != s.size {
+                let message = format!("{} has {} bytes, not {}", s.entry, bytes.len(), s.size);
+                return Err(IoError::Format { path: path.to_owned(), message });
+            }
+            raw.push((s.number, s.srgb8, bytes));
+        }
+        let made: Vec<(usize, Arc<Tile>)> = raw
+            .into_par_iter()
+            .map(|(n, srgb8, bytes)| (n, Arc::new(if srgb8 { from_planes(&bytes) } else { unshuffle(&bytes) })))
+            .collect();
+        tiles.extend(made);
+    }
+    Ok(tiles)
+}
+
+/// What [`load_from`] gives for a file keeping the image's history (`h`, its `history.json`):
+/// the states `budget` and the memory `free` let it make (see [`load_keeping`]), each thing
+/// they hold made once, shared as it was when saved, and the rest never read; or why not: it is
+/// damaged or hostile (a number naming nothing, a loop, a state the editor would not make).
+fn load_history<R: Read + Seek>(
+    zip: &mut ZipArchive<R>,
+    h: FileHistory,
+    next_id: u64,
+    samplers: Vec<Pinned>,
+    path: &Path,
+    free: Option<Free>,
+    budget: u64,
+) -> Result<Loaded, IoError> {
+    let bad = |message: String| IoError::Format { path: path.to_owned(), message: format!("the history: {message}") };
+    let n = h.states.len();
+    if n == 0 || n > MOST_STATES {
+        return Err(bad(format!("{n} states")));
+    }
+    // What each thing names is there, checked before anything is read.
+    for (c, places) in h.chunks.iter().enumerate() {
+        if places.is_empty() {
+            return Err(bad(format!("chunk {c} holds no tiles")));
+        }
+        if let Some(p) =
+            places.iter().find(|p| i32::try_from(p[0]).is_err() || i32::try_from(p[1]).is_err() || p[2] < 0)
+        {
+            return Err(bad(format!("chunk {c} holds tile {} at ({}, {}), out of range", p[2], p[0], p[1])));
+        }
+    }
+    if let Some(i) = h.images.iter().position(|chunks| chunks.iter().any(|&c| c >= h.chunks.len())) {
+        return Err(bad(format!("image {i} holds a chunk that is not there")));
+    }
+    let mut depth = vec![0usize; h.layers.len()];
+    for (i, l) in h.layers.iter().enumerate() {
+        match (&l.objects, &l.children) {
+            (Some(objects), None) => {
+                if objects.iter().any(|o| o.image >= h.images.len()) {
+                    return Err(bad(format!("layer {i} holds an image that is not there")));
+                }
+            }
+            (None, Some(children)) => {
+                if let Some(&c) = children.iter().find(|&&c| c >= i) {
+                    return Err(bad(format!("layer {i} holds layer {c}, which is not written before it")));
+                }
+                depth[i] = 1 + children.iter().map(|&c| depth[c]).max().unwrap_or(0);
+                if depth[i] > DEEPEST_GROUPS {
+                    return Err(bad(format!("layer {i} has groups nested more than {DEEPEST_GROUPS} deep")));
+                }
+            }
+            _ => return Err(bad(format!("layer {i} holds both objects and layers, or neither"))),
+        }
+    }
+    for (i, s) in h.states.iter().enumerate() {
+        if s.layers.iter().any(|&l| l >= h.layers.len()) {
+            return Err(bad(format!("state {i} holds a layer that is not there")));
+        }
+        if selections_of(s).any(|k| k >= h.selections.len()) {
+            return Err(bad(format!("state {i} holds a selection that is not there")));
+        }
+        if let Some(m) = &s.metadata
+            && [m.exif, m.xmp, m.iptc].into_iter().flatten().any(|e| e >= h.metadata)
+        {
+            return Err(bad(format!("state {i} holds metadata that is not there")));
+        }
+    }
+    let mask_sizes = mask_sizes(zip, h.selections.iter(), path)?;
+
+    // What each state holds, for planning which to make: each layer's chunks (a group's, those
+    // of the layers it holds). Its selections' masks are left to history's own trimming once
+    // it is made: counting what reading them takes, which is not what they take once made,
+    // could leave out a state trimming would keep.
+    let mut layer_chunks: Vec<Vec<usize>> = Vec::with_capacity(h.layers.len());
+    for l in &h.layers {
+        let mut chunks: Vec<usize> = match (&l.objects, &l.children) {
+            (Some(objects), _) => objects.iter().flat_map(|o| h.images[o.image].iter().copied()).collect(),
+            (_, Some(children)) => children.iter().flat_map(|&c| layer_chunks[c].iter().copied()).collect(),
+            (None, None) => unreachable!("checked above"),
+        };
+        chunks.sort_unstable();
+        chunks.dedup();
+        layer_chunks.push(chunks);
+    }
+    let shape: Vec<Planned> = h
+        .states
+        .iter()
+        .map(|s| {
+            let mut holds: Vec<u64> =
+                s.layers.iter().flat_map(|&l| layer_chunks[l].iter().map(|&c| c as u64)).collect();
+            holds.sort_unstable();
+            holds.dedup();
+            Planned { children: s.children.clone(), redo: s.redo, holds }
+        })
+        .collect();
+    let parents = opal_core::history::check_shape(&shape, h.current).map_err(bad)?;
+    // Each chunk's tiles, with the memory each takes.
+    let mut wanted: Vec<usize> = h.chunks.iter().flatten().map(|p| p[2] as usize).collect();
+    wanted.sort_unstable();
+    wanted.dedup();
+    let sizes: HashMap<usize, u64> = stored_tiles(zip, wanted).into_iter().map(|s| (s.number, s.size as u64)).collect();
+    let mut groups: HashMap<u64, Vec<(u64, u64)>> = HashMap::with_capacity(h.chunks.len());
+    for (c, places) in h.chunks.iter().enumerate() {
+        let mut tiles: Vec<(u64, u64)> = places.iter().map(|p| (p[2] as u64, sizes[&(p[2] as usize)])).collect();
+        tiles.sort_unstable();
+        tiles.dedup();
+        groups.insert(c as u64, tiles);
+    }
+    // What making the states `kept` takes: their tiles, which may go to disk; in one go each
+    // place a tile goes, the largest batch read, and their masks as read and as made.
+    let need_of = |kept: &[bool]| {
+        let states = || h.states.iter().zip(&shape).zip(kept).filter(|(_, k)| **k).map(|(s, _)| s);
+        let held: HashSet<u64> = states().flat_map(|(_, p)| p.holds.iter().copied()).collect();
+        let named: HashSet<u64> =
+            states().flat_map(|(s, _)| selections_of(s)).flat_map(|k| h.selections[k].masks()).collect();
+        let masks: u64 = named.iter().map(|m| mask_sizes[m] as u64).fold(0, u64::saturating_add);
+        let (mut tiles, mut places) = (HashSet::new(), 0u64);
+        for g in &held {
+            places += h.chunks[*g as usize].len() as u64;
+            tiles.extend(groups[g].iter().copied());
+        }
+        let batch = tiles.len().min(BATCH) as u64 * TILE_BYTES as u64;
+        Need {
+            at_once: places.saturating_mul(24 + 64).saturating_add(batch).saturating_add(masks.saturating_mul(2)),
+            tiles: tiles.iter().map(|t| t.1).sum(),
+        }
+    };
+    let current: Vec<bool> = (0..n).map(|i| i == h.current).collect();
+    let alone = need_of(&current);
+    let too_large = |short| IoError::TooLarge { path: path.to_owned(), short };
+    if let Some(free) = free {
+        free.check(alone).map_err(too_large)?;
+    }
+    // History holds no more than its budget, nor than the memory the document leaves; past
+    // what memory holds after all, as few states as history keeps, or the current one alone.
+    let room = free.map_or(u64::MAX, |f| f.memory.saturating_add(f.disk).saturating_sub(alone.total()));
+    let mut kept = plan(&shape, &parents, &groups, h.current, budget.min(room));
+    let mut need = need_of(&kept);
+    if let Some(free) = free
+        && free.check(need).is_err()
+    {
+        kept = plan(&shape, &parents, &groups, h.current, 0);
+        need = need_of(&kept);
+        if free.check(need).is_err() {
+            (kept, need) = (current, alone);
+        }
+    }
+    let left_out = kept.iter().filter(|k| !**k).count();
+    let mut notes = Vec::new();
+    if room < budget {
+        let by_budget = plan(&shape, &parents, &groups, h.current, budget).iter().filter(|k| !**k).count();
+        if left_out > by_budget {
+            notes.push(format!(
+                "{} of its {n} history states were left out: there is not memory enough for them.",
+                left_out - by_budget
+            ));
+        }
+    }
+    let _hold = free.map(|f| f.hold(need.at_once));
+
+    // What the states kept hold, each made once: chunks, images, layers (after those a group
+    // holds), selections, metadata.
+    let mut need_layer = vec![false; h.layers.len()];
+    for (s, _) in h.states.iter().zip(&kept).filter(|(_, k)| **k) {
+        s.layers.iter().for_each(|&l| need_layer[l] = true);
+    }
+    for i in (0..h.layers.len()).rev() {
+        if need_layer[i]
+            && let Some(children) = &h.layers[i].children
+        {
+            children.iter().for_each(|&c| need_layer[c] = true);
+        }
+    }
+    let mut need_image = vec![false; h.images.len()];
+    for (l, _) in h.layers.iter().zip(&need_layer).filter(|(_, k)| **k) {
+        l.objects.iter().flatten().for_each(|o| need_image[o.image] = true);
+    }
+    let mut need_chunk = vec![false; h.chunks.len()];
+    for (img, _) in h.images.iter().zip(&need_image).filter(|(_, k)| **k) {
+        img.iter().for_each(|&c| need_chunk[c] = true);
+    }
+    let mut wanted: Vec<usize> = h
+        .chunks
+        .iter()
+        .zip(&need_chunk)
+        .filter(|(_, k)| **k)
+        .flat_map(|(places, _)| places.iter().map(|p| p[2] as usize))
+        .collect();
+    wanted.sort_unstable();
+    wanted.dedup();
+    let tiles = read_tiles(zip, &stored_tiles(zip, wanted), path)?;
+    let mut chunks: Vec<Option<Chunk>> = Vec::with_capacity(h.chunks.len());
+    for (c, places) in h.chunks.iter().enumerate() {
+        chunks.push(if need_chunk[c] {
+            let at = |p: &[i64; 3]| TileCoord::new(p[0] as i32, p[1] as i32);
+            let held = places.iter().map(|p| (at(p), tiles[&(p[2] as usize)].clone())).collect();
+            Some(Chunk::new(held).map_err(|e| bad(format!("chunk {c}: {e}")))?)
+        } else {
+            None
+        });
+    }
+    let mut images: Vec<Option<Arc<RasterImage>>> = Vec::with_capacity(h.images.len());
+    for (i, img) in h.images.iter().enumerate() {
+        images.push(if need_image[i] {
+            let held = img.iter().map(|&c| chunks[c].clone().expect("made")).collect();
+            Some(Arc::new(RasterImage::from_chunks(held).map_err(|e| bad(format!("image {i}: {e}")))?))
+        } else {
+            None
+        });
+    }
+    drop(chunks);
+    let mut layers: Vec<Option<Arc<Layer>>> = Vec::with_capacity(h.layers.len());
+    for (i, l) in h.layers.into_iter().enumerate() {
+        layers.push(if need_layer[i] {
+            Some(Arc::new(history_layer(l, &images, &layers).map_err(|e| bad(format!("layer {i}: {e}")))?))
+        } else {
+            None
+        });
+    }
+    let mut need_selection = vec![false; h.selections.len()];
+    for (s, _) in h.states.iter().zip(&kept).filter(|(_, k)| **k) {
+        selections_of(s).for_each(|k| need_selection[k] = true);
+    }
+    let mut masks = FileMasks { sizes: &mask_sizes, read: HashMap::new(), path };
+    let mut selections: Vec<Option<Arc<Selection>>> = Vec::with_capacity(h.selections.len());
+    for (k, steps) in h.selections.into_iter().enumerate() {
+        selections.push(if need_selection[k] {
+            Some(Arc::new(read_steps(zip, steps, &mut masks, &format!("selection {k} of the history"))?))
+        } else {
+            None
+        });
+    }
+    let mut blobs: HashMap<usize, Arc<[u8]>> = HashMap::new();
+    let mut tree = Vec::with_capacity(n - left_out);
+    let mut index = vec![usize::MAX; n];
+    for (i, s) in h.states.into_iter().enumerate() {
+        if !kept[i] {
+            continue;
+        }
+        index[i] = tree.len();
+        let doc = history_doc(&s, &layers, &selections, |e| match blobs.get(&e) {
+            Some(b) => Ok(b.clone()),
+            None => {
+                let b: Arc<[u8]> = Arc::from(read_entry(zip, &history_metadata_entry(e), METADATA_LIMIT, path)?);
+                blobs.insert(e, b.clone());
+                Ok(b)
+            }
+        })
+        .map_err(|e| match e {
+            HistoryError::Io(e) => e,
+            HistoryError::Bad(why) => bad(format!("state {i}: {why}")),
+        })?;
+        let created = Some(s.created)
+            .filter(|&ms| ms <= LATEST_MADE)
+            .and_then(|ms| std::time::UNIX_EPOCH.checked_add(std::time::Duration::from_millis(ms)))
+            .ok_or_else(|| bad(format!("state {i} was made at {}, out of range", s.created)))?;
+        tree.push(TreeState { children: s.children, redo: s.redo, label: s.label, created, doc });
+    }
+    // Numbered among the states kept, those made from each that are.
+    for s in &mut tree {
+        s.children = s.children.iter().filter(|&&c| index[c] != usize::MAX).map(|&c| index[c]).collect();
+        s.redo = s.redo.filter(|&r| index[r] != usize::MAX).map(|r| index[r]);
+    }
+    let mut ids = IdGen::starting_at(next_id);
+    tree.iter().for_each(|s| ids.reserve_above(&s.doc));
+    let mut history = History::from_tree(Tree { states: tree, current: index[h.current] }, left_out).map_err(bad)?;
+    // Trimmed to the budget as history trims (the plan counted tiles alone).
+    history.set_budget(budget);
+    let doc = history.doc().clone();
+    Ok(Loaded { doc, ids, samplers, history: Some(history), keeps_history: Some(true), notes })
+}
+
+/// The selections history state `s` holds, by number: what is selected, what Reselect would
+/// bring back, and those saved.
+fn selections_of(s: &HistState) -> impl Iterator<Item = usize> + '_ {
+    s.selection.into_iter().chain(s.deselected.iter().chain(&s.saved).map(|k| k.selection))
+}
+
+/// Why a history state could not be made: the file could not be read, or it holds what the
+/// editor would not make.
+enum HistoryError {
+    Io(IoError),
+    Bad(String),
+}
+
+impl From<IoError> for HistoryError {
+    fn from(e: IoError) -> HistoryError {
+        HistoryError::Io(e)
+    }
+}
+
+/// The layer `l` of a file's history describes, its images and the layers it holds among
+/// those made (`images`, `layers`: by number, before it); or why the editor would not make it.
+fn history_layer(
+    l: HistLayer,
+    images: &[Option<Arc<RasterImage>>],
+    layers: &[Option<Arc<Layer>>],
+) -> Result<Layer, String> {
+    if l.id.0 == 0 || l.id.0 >= MAX_ID {
+        return Err(format!("identifier {} is out of range", l.id.0));
+    }
+    let content = match (l.objects, l.children) {
+        (None, Some(children)) => {
+            LayerContent::Group(children.iter().map(|&c| layers[c].clone().expect("made")).collect())
+        }
+        (Some(objects), None) => {
+            let mut out = Vec::with_capacity(objects.len());
+            for o in objects {
+                if o.id.0 == 0 || o.id.0 >= MAX_ID {
+                    return Err(format!("identifier {} is out of range", o.id.0));
+                }
+                let image = images[o.image].clone().expect("made");
+                let kind = match (o.kind.as_str(), o.offset, o.frame, o.transform, o.sampling) {
+                    ("pixels", Some(offset), None, None, None) => {
+                        if offset.iter().any(|v| v.abs() > MAX_COORD) {
+                            return Err(format!("object {} has offset {offset:?}, out of range", o.id.0));
+                        }
+                        ObjectKind::Pixels(PixelObject { image, offset })
+                    }
+                    ("image", None, Some(frame), Some(transform), Some(sampling)) => {
+                        check_image(&frame, &transform, &sampling).map_err(|m| format!("object {}: {m}", o.id.0))?;
+                        ObjectKind::Image(ImageObject { image, frame, transform, sampling })
+                    }
+                    (kind, ..) => {
+                        return Err(format!("object {} of kind {kind:?} is unknown, or lacks its place", o.id.0));
+                    }
+                };
+                out.push(Object { id: o.id, kind });
+            }
+            LayerContent::Objects(out)
+        }
+        _ => unreachable!("checked before: objects or layers"),
+    };
+    if !(0.0..=1.0).contains(&l.opacity) {
+        return Err(format!("opacity {}", l.opacity));
+    }
+    if let Some(p) = &l.placed {
+        p.check().map_err(|m| format!("its placement is not usable: {m}"))?;
+    }
+    Ok(Layer {
+        id: l.id,
+        name: l.name,
+        visible: l.visible,
+        locked: l.locked,
+        opacity: l.opacity,
+        content,
+        placed: l.placed,
+    })
+}
+
+/// The document of history state `s`, its layers and selections among those made (`layers`,
+/// `selections`), its metadata got by number through `blob`; or why the editor would not make
+/// it: its canvas or resolution out of range, an identifier used twice, a saved selection's
+/// name empty or given twice, a change since past what the editor makes, coordinates carried
+/// by no usable transform.
+fn history_doc(
+    s: &HistState,
+    layers: &[Option<Arc<Layer>>],
+    selections: &[Option<Arc<Selection>>],
+    mut blob: impl FnMut(usize) -> Result<Arc<[u8]>, IoError>,
+) -> Result<Document, HistoryError> {
+    let bad = |why: String| HistoryError::Bad(why);
+    let c = &s.canvas;
+    let near = |v: i64| (-MAX_COORD..=MAX_COORD).contains(&v);
+    if !near(c.x) || !near(c.y) || c.width == 0 || c.height == 0 {
+        return Err(bad(format!("the canvas is {}×{} at ({}, {}), out of range", c.width, c.height, c.x, c.y)));
+    }
+    if !opal_core::units::valid_ppi(s.resolution) {
+        return Err(bad(format!("the resolution {} is out of range", s.resolution)));
+    }
+    let affine = |m: [f64; 6]| Affine { a: m[0], b: m[1], c: m[2], d: m[3], e: m[4], f: m[5] };
+    let since = |m: Option<[f64; 6]>| match m.map(affine) {
+        None => Ok(Affine::IDENTITY),
+        Some(m) if ImageObject::transform_ok(&m) => Ok(m),
+        Some(_) => Err(bad("a selection's change since is past what the editor makes".into())),
+    };
+    let kept = |k: &HistKept| -> Result<KeptSelection, HistoryError> {
+        Ok(KeptSelection { selection: selections[k.selection].clone().expect("made"), since: since(k.since)? })
+    };
+    let mut saved: Vec<SavedSelection> = Vec::with_capacity(s.saved.len());
+    for k in &s.saved {
+        let name = k.name.clone().unwrap_or_default();
+        if SavedSelection::name_of(&name).is_none() || saved.iter().any(|o| o.named(&name)) {
+            return Err(bad(format!("a saved selection's name, {name:?}, is empty or given twice")));
+        }
+        saved.push(SavedSelection { name, kept: kept(k)? });
+    }
+    let carried = match s.carried.map(affine) {
+        None => Affine::IDENTITY,
+        Some(m) => {
+            // Any transform the editor's turns and resizes could make: finite and invertible,
+            // and nowhere near past what a number holds.
+            let usable = |m: &Affine| m.to_array().iter().all(|v| v.is_finite() && v.abs() <= 1e30);
+            match m.inverse() {
+                Some(inv) if usable(&m) && usable(&inv) => m,
+                _ => {
+                    return Err(bad(format!("its coordinates are carried by {:?}, which is not usable", m.to_array())));
+                }
+            }
+        }
+    };
+    let mut metadata = Metadata::default();
+    if let Some(m) = &s.metadata {
+        metadata.exif = m.exif.map(&mut blob).transpose()?;
+        metadata.xmp = m.xmp.map(&mut blob).transpose()?;
+        metadata.iptc = m.iptc.map(&mut blob).transpose()?;
+        metadata.iptc_changed = m.iptc_changed;
+    }
+    let doc = Document {
+        canvas: s.canvas,
+        resolution: s.resolution,
+        layers: s.layers.iter().map(|&l| layers[l].clone().expect("made")).collect(),
+        selection: s.selection.map(|k| selections[k].clone().expect("made")),
+        deselected: s.deselected.as_ref().map(kept).transpose()?,
+        saved,
+        carried,
+        metadata,
+    };
+    // Each identifier once in the state, as in a document.
+    let mut seen = HashSet::new();
+    let mut twice = None;
+    doc.for_each_layer(&mut |layer, _| {
+        let objects = match &layer.content {
+            LayerContent::Objects(objects) => objects.iter().map(|o| o.id.0).collect(),
+            LayerContent::Group(_) => Vec::new(),
+        };
+        for id in std::iter::once(layer.id.0).chain(objects) {
+            if !seen.insert(id) {
+                twice.get_or_insert(id);
+            }
+        }
+    });
+    if let Some(id) = twice {
+        return Err(bad(format!("identifier {id} is used more than once")));
+    }
+    Ok(doc)
 }
 
 /// The metadata a file keeps, as `which` (its `document.json`'s) says it has.
@@ -1094,9 +1954,19 @@ mod tests {
         change: &dyn Fn(&mut serde_json::Value),
         put: &[(&str, &[u8])],
     ) -> Result<Loaded, IoError> {
+        rewritten_in(path, "document.json", change, put)
+    }
+
+    /// [`rewritten`], `entry` (a JSON entry) changed by `change`.
+    fn rewritten_in(
+        path: &Path,
+        entry: &str,
+        change: &dyn Fn(&mut serde_json::Value),
+        put: &[(&str, &[u8])],
+    ) -> Result<Loaded, IoError> {
         let mut zip = ZipArchive::new(std::fs::File::open(path).unwrap()).unwrap();
         let mut json = String::new();
-        zip.by_name("document.json").unwrap().read_to_string(&mut json).unwrap();
+        zip.by_name(entry).unwrap().read_to_string(&mut json).unwrap();
         let mut v: serde_json::Value = serde_json::from_str(&json).unwrap();
         change(&mut v);
         let mut w = ZipWriter::new(Cursor::new(Vec::new()));
@@ -1107,7 +1977,7 @@ mod tests {
                 continue;
             }
             w.start_file(name.clone(), SimpleFileOptions::default()).unwrap();
-            if name == "document.json" {
+            if name == entry {
                 w.write_all(v.to_string().as_bytes()).unwrap();
             } else {
                 std::io::copy(&mut e, &mut w).unwrap();
@@ -1119,7 +1989,7 @@ mod tests {
         }
         let mut out = w.finish().unwrap();
         out.set_position(0);
-        load_from(out, Path::new("rewritten.opal"), None)
+        load_from(out, Path::new("rewritten.opal"), None, u64::MAX)
     }
 
     /// The `document.json` of the file at `path`, as JSON.
@@ -1128,6 +1998,358 @@ mod tests {
         let mut json = String::new();
         zip.by_name("document.json").unwrap().read_to_string(&mut json).unwrap();
         serde_json::from_str(&json).unwrap()
+    }
+
+    /// `doc` with pixel `(x, y)` of its first layer (Base) changed: a tile of its own there.
+    fn painted(doc: &Document, x: i64, y: i64) -> Document {
+        let mut d = doc.clone();
+        let id = d.layers[0].id;
+        let LayerContent::Objects(objects) = &mut d.layer_mut(id).unwrap().content else { panic!() };
+        let ObjectKind::Pixels(p) = &mut objects[0].kind else { panic!() };
+        Arc::make_mut(&mut p.image).set_pixel(x, y, pixel_from_f32([1.0, 0.0, (x % 7) as f32 / 7.0, 1.0]));
+        d
+    }
+
+    /// An oval selection.
+    fn oval() -> Arc<Selection> {
+        use opal_core::mask::{Combine, Shape, ShapeKind};
+        let shape =
+            Shape { kind: ShapeKind::Ellipse, center: [60.0, 50.0], size: [40.0, 30.0], angle: 0.0, smooth: true };
+        Arc::new(Selection::new(Step::Shape { shape, combine: Combine::Replace }))
+    }
+
+    /// A history to keep in a file: a layer painted (the others, and most of its tiles, shared
+    /// between the states), a selection made, saved and taken away (Reselect would bring it
+    /// back), metadata changed, coordinates carried by a turn; a branch, a joined line of
+    /// states, and the current state one from which redo goes on.
+    fn kept_history() -> (History, IdGen) {
+        let (doc, ids) = sample();
+        let mut h = History::new(doc, "Open");
+        let d = painted(h.doc(), 10, 10);
+        h.commit(d, "Paint");
+        let mut d = h.doc().clone();
+        d.selection = Some(oval());
+        h.commit(d, "Select");
+        let mut d = h.doc().clone();
+        let kept = KeptSelection::new(d.selection.take().unwrap());
+        d.saved.push(SavedSelection { name: "Oval".into(), kept: kept.clone() });
+        d.deselected = Some(kept);
+        h.commit(d, "Deselect");
+        let mut d = h.doc().clone();
+        d.metadata.xmp = Some(Arc::from(&b"<x:xmpmeta/>"[..]));
+        h.commit(d, "File Info");
+        // Back to the paint, and on along another branch: paint over it, and far off, then
+        // turn. (The tile painted first is then held by the first branch alone.)
+        h.undo();
+        h.undo();
+        h.undo();
+        let d = painted(&painted(h.doc(), 20, 20), 600, 300);
+        h.commit(d, "Paint far off");
+        let mut d = h.doc().clone();
+        d.carried = d.carried.then(Affine::rotate(std::f64::consts::FRAC_PI_2).then(Affine::translate(200.0, 0.0)));
+        d.canvas = Canvas { width: 200, height: 300, ..d.canvas };
+        h.commit(d, "Turn");
+        h.undo();
+        (h, ids)
+    }
+
+    fn alike_images(a: &RasterImage, b: &RasterImage) -> bool {
+        a.tile_count() == b.tile_count() && a.tiles().all(|(c, t)| b.tile(c).is_some_and(|u| **u == **t))
+    }
+
+    fn alike_layers(a: &Layer, b: &Layer) -> bool {
+        let objects = |x: &[Object], y: &[Object]| {
+            x.len() == y.len()
+                && x.iter().zip(y).all(|(p, q)| {
+                    p.id == q.id
+                        && match (&p.kind, &q.kind) {
+                            (ObjectKind::Pixels(m), ObjectKind::Pixels(n)) => {
+                                m.offset == n.offset && alike_images(&m.image, &n.image)
+                            }
+                            (ObjectKind::Image(m), ObjectKind::Image(n)) => {
+                                m.frame == n.frame
+                                    && m.transform == n.transform
+                                    && m.sampling == n.sampling
+                                    && alike_images(&m.image, &n.image)
+                            }
+                            _ => false,
+                        }
+                })
+        };
+        (a.id, &a.name, a.visible, a.locked, a.opacity, &a.placed)
+            == (b.id, &b.name, b.visible, b.locked, b.opacity, &b.placed)
+            && match (&a.content, &b.content) {
+                (LayerContent::Group(x), LayerContent::Group(y)) => {
+                    x.len() == y.len() && x.iter().zip(y).all(|(p, q)| alike_layers(p, q))
+                }
+                (LayerContent::Objects(x), LayerContent::Objects(y)) => objects(x, y),
+                _ => false,
+            }
+    }
+
+    /// Whether `a` and `b` are alike in all a history state holds, pixels compared, their
+    /// coordinates carried alike from `a_now` and `b_now` (their current states' carried).
+    fn alike(a: &Document, b: &Document, a_now: Affine, b_now: Affine) -> bool {
+        let near = |m: Affine, n: Affine| m.to_array().iter().zip(n.to_array()).all(|(x, y)| (x - y).abs() < 1e-9);
+        (a.canvas, a.resolution) == (b.canvas, b.resolution)
+            && a.layers.len() == b.layers.len()
+            && a.layers.iter().zip(&b.layers).all(|(p, q)| alike_layers(p, q))
+            && (&a.selection, &a.deselected, &a.saved, &a.metadata)
+                == (&b.selection, &b.deselected, &b.saved, &b.metadata)
+            && near(a_now.inverse().unwrap().then(a.carried), b_now.inverse().unwrap().then(b.carried))
+    }
+
+    /// The states of `h`, each with the labels of those made from it and of the one redo
+    /// follows, and the current state's label.
+    fn shape_of(h: &History) -> (Vec<(String, Vec<String>, Option<String>)>, String) {
+        let label = |id: &opal_core::history::NodeId| h.node(*id).label.clone();
+        let states = h
+            .nodes()
+            .map(|(_, n)| (n.label.clone(), n.children.iter().map(label).collect(), n.last_child.as_ref().map(label)))
+            .collect();
+        (states, label(&h.current()))
+    }
+
+    fn entries(path: &Path, prefix: &str) -> usize {
+        let zip = ZipArchive::new(std::fs::File::open(path).unwrap()).unwrap();
+        zip.file_names().filter(|n| n.as_ref().is_ok_and(|n| n.starts_with(prefix))).count()
+    }
+
+    /// The distinct tiles every state of `h` holds.
+    fn distinct_tiles(h: &History) -> usize {
+        let mut seen = HashSet::new();
+        for (_, n) in h.nodes() {
+            n.doc().for_each_layer(&mut |l, _| {
+                for o in l.objects() {
+                    seen.extend(o.image().tiles().map(|(_, t)| Arc::as_ptr(t)));
+                }
+            });
+        }
+        seen.len()
+    }
+
+    #[test]
+    fn a_history_kept_in_a_file_opens_as_it_was_saved() {
+        let (h, ids) = kept_history();
+        let path = std::env::temp_dir().join(format!("opal-native-history-{}.opal", std::process::id()));
+        let tree = h.tree();
+        let p = Progress::default();
+        save_keeping(h.doc(), &ids, &[], KeepHistory::Yes(&tree), &path, &p).unwrap();
+        assert_eq!(document_json(&path)["version"], HISTORY_VERSION);
+        assert!(document_json(&path).get("history").is_none(), "says what it need not");
+        // Each tile once, however many states hold it; the progress counting them all.
+        assert_eq!(entries(&path, "tiles/"), distinct_tiles(&h));
+        {
+            use std::sync::atomic::Ordering::Relaxed;
+            assert_eq!(
+                (p.done.load(Relaxed), p.total.load(Relaxed)),
+                (distinct_tiles(&h) as u64, distinct_tiles(&h) as u64)
+            );
+            let saved = std::fs::read(&path).unwrap();
+            let cancelled = Progress::default();
+            cancelled.cancel();
+            let r = save_keeping(h.doc(), &ids, &[], KeepHistory::Yes(&tree), &path, &cancelled);
+            assert!(matches!(r, Err(IoError::Cancelled { .. })), "{r:?}");
+            assert!(std::fs::read(&path).unwrap() == saved, "the file saved before was changed");
+        }
+        let loaded = load(&path, None).unwrap();
+        assert_eq!(loaded.keeps_history, Some(true));
+        assert!(loaded.notes.is_empty(), "{:?}", loaded.notes);
+        let mut back = loaded.history.expect("its history");
+        assert_eq!(shape_of(&back), shape_of(&h));
+        assert_eq!(back.dropped(), 0);
+        let (a_now, b_now) = (h.doc().carried, back.doc().carried);
+        for ((_, a), (_, b)) in h.nodes().zip(back.nodes()) {
+            assert!(alike(a.doc(), b.doc(), a_now, b_now), "{}", a.label);
+            assert_eq!(a.created.duration_since(std::time::UNIX_EPOCH).unwrap().as_millis(), {
+                b.created.duration_since(std::time::UNIX_EPOCH).unwrap().as_millis()
+            });
+        }
+        assert!(alike(&loaded.doc, h.doc(), b_now, a_now), "the document is not the current state");
+        // What the states share, they share again: as much history memory, and an untouched
+        // layer the very same in every state.
+        assert_eq!(back.memory(), h.memory());
+        let group = |doc: &Document| doc.layers[1].clone();
+        assert!(back.nodes().all(|(_, n)| Arc::ptr_eq(&group(n.doc()), &group(back.doc()))));
+        // Undo after opening goes back past where it was saved; redo goes on as it would have.
+        let mut h = h;
+        assert_eq!(back.redo_label(), Some("Turn"));
+        while h.undo() {
+            assert!(back.undo());
+            assert!(alike(back.doc(), h.doc(), b_now, a_now));
+        }
+        assert!(!back.undo());
+        let other = h.node(h.root()).children.clone();
+        assert_eq!(other.len(), 1, "the root has one child here");
+        for _ in 0..2 {
+            assert!(h.redo() && back.redo());
+        }
+        assert_eq!(back.doc().saved.len(), 0, "redo did not follow the branch last visited");
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn a_turned_image_opens_carried_by_nothing_its_history_alike() {
+        let (mut h, ids) = kept_history();
+        assert!(h.redo(), "to the turn");
+        let path = std::env::temp_dir().join(format!("opal-native-turned-{}.opal", std::process::id()));
+        let tree = h.tree();
+        save_keeping(h.doc(), &ids, &[], KeepHistory::Yes(&tree), &path, &Progress::default()).unwrap();
+        let back = load(&path, None).unwrap().history.unwrap();
+        assert_eq!(back.doc().carried, Affine::IDENTITY);
+        let (a_now, b_now) = (h.doc().carried, back.doc().carried);
+        for ((_, a), (_, b)) in h.nodes().zip(back.nodes()) {
+            assert!(alike(a.doc(), b.doc(), a_now, b_now), "{}", a.label);
+        }
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn without_its_history_a_file_is_the_version_before_and_says_so() {
+        let (h, ids) = kept_history();
+        let path = std::env::temp_dir().join(format!("opal-native-no-history-{}.opal", std::process::id()));
+        save_keeping(h.doc(), &ids, &[], KeepHistory::No, &path, &Progress::default()).unwrap();
+        let json = document_json(&path);
+        // What the current state holds needs version 2, no more.
+        assert_eq!((json["version"].as_u64(), json["history"].as_bool()), (Some(2), Some(false)));
+        assert_eq!(entries(&path, HISTORY_ENTRY), 0);
+        let loaded = load(&path, None).unwrap();
+        assert!(loaded.history.is_none());
+        assert_eq!(loaded.keeps_history, Some(false));
+        // Kept, but with no state besides the current one: no history, and nothing said.
+        let single = History::new(h.doc().clone(), "Open").tree();
+        save_keeping(h.doc(), &ids, &[], KeepHistory::Yes(&single), &path, &Progress::default()).unwrap();
+        let json = document_json(&path);
+        assert_eq!((json["version"].as_u64(), json.get("history")), (Some(2), None));
+        let loaded = load(&path, None).unwrap();
+        assert!(loaded.history.is_none() && loaded.keeps_history.is_none());
+        // A version past this one's is refused, as a version before refuses this one's.
+        let tree = h.tree();
+        save_keeping(h.doc(), &ids, &[], KeepHistory::Yes(&tree), &path, &Progress::default()).unwrap();
+        let newer = rewritten(&path, &|v| v["version"] = (FORMAT_VERSION + 1).into(), &[]).err().unwrap();
+        assert!(newer.to_string().contains("saved by a newer Opal Studio"), "{newer}");
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn a_damaged_or_hostile_history_is_refused() {
+        let (h, ids) = kept_history();
+        let path = std::env::temp_dir().join(format!("opal-native-bad-history-{}.opal", std::process::id()));
+        let tree = h.tree();
+        save_keeping(h.doc(), &ids, &[], KeepHistory::Yes(&tree), &path, &Progress::default()).unwrap();
+        let refused = |change: &dyn Fn(&mut serde_json::Value)| -> String {
+            match rewritten_in(&path, HISTORY_ENTRY, change, &[]) {
+                Ok(_) => panic!("opened"),
+                Err(e) => e.to_string(),
+            }
+        };
+        let says = |why: String, what: &str| assert!(why.contains(what), "{why} (not saying {what:?})");
+        assert!(rewritten_in(&path, HISTORY_ENTRY, &|_| (), &[]).is_ok(), "refused undamaged");
+        // The tree: a loop, a state made from two, a state made from none, redo astray, no
+        // current state.
+        says(refused(&|v| v["states"][2]["children"] = serde_json::json!([1])), "made before it");
+        says(refused(&|v| v["states"][0]["children"].as_array_mut().unwrap().push(2.into())), "two states");
+        let orphan = |v: &mut serde_json::Value| {
+            v["states"][0]["children"] = serde_json::json!([]);
+            v["states"][0].as_object_mut().unwrap().remove("redo");
+        };
+        says(refused(&orphan), "made from no state");
+        says(refused(&|v| v["states"][0]["redo"] = 5.into()), "redo");
+        says(refused(&|v| v["current"] = 99.into()), "not among");
+        // Numbers naming nothing.
+        says(refused(&|v| v["states"][1]["layers"] = serde_json::json!([999])), "layer that is not there");
+        says(refused(&|v| v["layers"][0]["objects"][0]["image"] = 999.into()), "image that is not there");
+        says(refused(&|v| v["images"][0] = serde_json::json!([999])), "chunk that is not there");
+        says(refused(&|v| v["states"][2]["selection"] = 999.into()), "selection that is not there");
+        says(refused(&|v| v["selections"][0]["mask"] = 999.into()), "masks/999.bin");
+        says(refused(&|v| v["chunks"][0][0][2] = 99_999.into()), "tiles/99999.bin");
+        // Things the editor would not make.
+        says(
+            refused(&|v| v["chunks"][0].as_array_mut().unwrap().push(serde_json::json!([4000, 0, 0]))),
+            "not of one chunk",
+        );
+        says(refused(&|v| v["chunks"][0] = serde_json::json!([])), "holds no tiles");
+        says(refused(&|v| v["layers"][0]["children"] = serde_json::json!([])), "both objects and layers");
+        says(refused(&|v| v["states"][3]["saved"][0]["name"] = " ".into()), "empty or given twice");
+        says(refused(&|v| v["states"][1]["carried"] = serde_json::json!([0.0, 0.0, 0.0, 0.0, 0.0, 0.0])), "not usable");
+        says(refused(&|v| v["states"][1]["canvas"]["width"] = 0.into()), "canvas");
+        says(refused(&|v| v["states"][1]["created"] = u64::MAX.into()), "out of range");
+        let twice = |v: &mut serde_json::Value| {
+            let layers = v["states"][1]["layers"].clone();
+            v["states"][1]["layers"].as_array_mut().unwrap().extend(layers.as_array().unwrap().clone());
+        };
+        says(refused(&twice), "used more than once");
+        // Groups each holding the one before, deeper than any document.
+        let deep = |v: &mut serde_json::Value| {
+            let layers = v["layers"].as_array_mut().unwrap();
+            let first = layers.len();
+            for i in 0..=DEEPEST_GROUPS {
+                let children = if i == 0 { serde_json::json!([0]) } else { serde_json::json!([first + i - 1]) };
+                let id = 1000 + i;
+                layers.push(serde_json::json!({"id": id, "name": "g", "visible": true, "locked": false, "opacity": 1.0, "children": children}));
+            }
+            v["states"][0]["layers"] = serde_json::json!([first + DEEPEST_GROUPS]);
+        };
+        says(refused(&deep), "nested more than");
+        // A version 11 file without its history.
+        let path_gone = |name: &str| name == HISTORY_ENTRY;
+        let mut zip = ZipArchive::new(std::fs::File::open(&path).unwrap()).unwrap();
+        let mut w = ZipWriter::new(Cursor::new(Vec::new()));
+        for i in 0..zip.len() {
+            let mut e = zip.by_index(i).unwrap();
+            let name = e.name().unwrap().into_owned();
+            if !path_gone(&name) {
+                w.start_file(name, SimpleFileOptions::default()).unwrap();
+                std::io::copy(&mut e, &mut w).unwrap();
+            }
+        }
+        let mut out = w.finish().unwrap();
+        out.set_position(0);
+        let gone = load_from(out, Path::new("gone.opal"), None, u64::MAX).err().unwrap().to_string();
+        says(gone, "history.json is missing");
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn a_history_opens_within_its_memory_limit_and_what_memory_is_free() {
+        let (h, ids) = kept_history();
+        let path = std::env::temp_dir().join(format!("opal-native-limited-{}.opal", std::process::id()));
+        let tree = h.tree();
+        save_keeping(h.doc(), &ids, &[], KeepHistory::Yes(&tree), &path, &Progress::default()).unwrap();
+        // No history memory at all: the current state, the one before it and the one redo
+        // goes to, as trimming leaves them; the rest never read.
+        let loaded = load_keeping(&path, None, 0).unwrap();
+        let back = loaded.history.unwrap();
+        let mut trimmed = h.clone();
+        trimmed.set_budget(0);
+        assert_eq!(shape_of(&back), shape_of(&trimmed));
+        assert!(back.nodes().count() < h.nodes().count(), "nothing left out");
+        assert_eq!(back.dropped(), h.nodes().count() - back.nodes().count());
+        assert!(loaded.notes.is_empty(), "the limit is no want of memory");
+        // As much as one painted tile beyond the current state's.
+        let one = load_keeping(&path, None, TILE_BYTES as u64).unwrap().history.unwrap();
+        let mut within = h.clone();
+        within.set_budget(TILE_BYTES as u64);
+        assert_eq!(shape_of(&one), shape_of(&within));
+        assert!(one.memory() <= TILE_BYTES as u64);
+        // The least memory it opens in: the document, and of its history what that leaves
+        // room for, said; a byte less, refused, as a file without history is.
+        let opens = |m: u64| load_keeping(&path, Some(Free::memory(m)), u64::MAX);
+        let (mut short, mut enough) = (0u64, 64 << 20);
+        assert!(opens(enough).unwrap().notes.is_empty(), "left out with memory to spare");
+        while enough - short > 1 {
+            let m = short + (enough - short) / 2;
+            if opens(m).is_ok() { enough = m } else { short = m }
+        }
+        let squeezed = opens(enough).unwrap();
+        let kept = squeezed.history.as_ref().unwrap().nodes().count();
+        assert!(kept < h.nodes().count(), "all {kept} states read in the least memory");
+        assert_eq!(squeezed.notes.len(), 1, "{:?}", squeezed.notes);
+        assert!(squeezed.notes[0].contains("not memory enough"), "{:?}", squeezed.notes);
+        assert!(alike(&squeezed.doc, h.doc(), Affine::IDENTITY, h.doc().carried), "not the document");
+        let refused = opens(short).err().unwrap();
+        assert!(matches!(refused, IoError::TooLarge { .. }), "{refused}");
+        std::fs::remove_file(&path).unwrap();
     }
 
     /// A 2048-pixel square mask rising along both ways, so that each of its 64 tiles keeps a
@@ -1548,10 +2770,10 @@ mod tests {
             )
         };
         let ok = doc(object("[1,0,0,1,5,5]"));
-        assert!(load_from(crafted(&ok, &[]), Path::new("ok.opal"), None).is_ok());
+        assert!(load_from(crafted(&ok, &[]), Path::new("ok.opal"), None, u64::MAX).is_ok());
         // The last stretches by a million one way and squashes by far more the other.
         for bad in ["[0,0,0,0,0,0]", "[1e300,0,0,1,0,0]", "[1,0,0,1,1e30,0]", "[1,2,2,4,0,0]", "[1e6,0,0,2e-18,0,0]"] {
-            let err = load_from(crafted(&doc(object(bad)), &[]), Path::new("bad.opal"), None).err();
+            let err = load_from(crafted(&doc(object(bad)), &[]), Path::new("bad.opal"), None, u64::MAX).err();
             assert!(err.is_some_and(|e| e.to_string().contains("transform")), "{bad} accepted");
         }
     }
@@ -1567,11 +2789,11 @@ mod tests {
         assert_eq!(loaded.doc.resolution, 299.5);
 
         let old = doc_json(&[]);
-        let d = load_from(crafted(&old, &[]), Path::new("old.opal"), None).unwrap().doc;
+        let d = load_from(crafted(&old, &[]), Path::new("old.opal"), None, u64::MAX).unwrap().doc;
         assert_eq!(d.resolution, opal_core::units::DEFAULT_PPI);
         for bad in ["0", "-72", "1e7"] {
             let json = old.replace(r#""next_id""#, &format!(r#""resolution":{bad},"next_id""#));
-            let err = load_from(crafted(&json, &[]), Path::new("bad.opal"), None).err();
+            let err = load_from(crafted(&json, &[]), Path::new("bad.opal"), None, u64::MAX).err();
             assert!(err.is_some_and(|e| e.to_string().contains("resolution")), "{bad} accepted");
         }
     }
@@ -1590,7 +2812,7 @@ mod tests {
     #[test]
     fn damaged_files_are_refused_with_a_reason() {
         let path = Path::new("broken.opal");
-        let err = load_from(std::io::Cursor::new(b"not a zip".to_vec()), path, None).err().unwrap();
+        let err = load_from(std::io::Cursor::new(b"not a zip".to_vec()), path, None, u64::MAX).err().unwrap();
         assert!(err.to_string().contains("not a zip"), "{err}");
 
         // A newer format version is refused rather than misread.
@@ -1607,7 +2829,7 @@ mod tests {
             zip.finish().unwrap();
         }
         buf.set_position(0);
-        let err = load_from(buf, path, None).err().unwrap();
+        let err = load_from(buf, path, None, u64::MAX).err().unwrap();
         assert!(err.to_string().contains("newer Opal Studio"), "{err}");
     }
 
@@ -1647,16 +2869,16 @@ mod tests {
     #[test]
     fn duplicate_identifiers_are_refused() {
         let json = doc_json(&[layer_json(3, 4), layer_json(3, 5)]);
-        let err = load_from(crafted(&json, &[]), Path::new("dup.opal"), None).err().expect("refused");
+        let err = load_from(crafted(&json, &[]), Path::new("dup.opal"), None, u64::MAX).err().expect("refused");
         assert!(err.to_string().contains("more than once"), "{err}");
         let json = doc_json(&[layer_json(3, 4), layer_json(5, 4)]);
-        assert!(load_from(crafted(&json, &[]), Path::new("dup.opal"), None).is_err(), "a shared object id");
+        assert!(load_from(crafted(&json, &[]), Path::new("dup.opal"), None, u64::MAX).is_err(), "a shared object id");
     }
 
     #[test]
     fn identifiers_too_large_to_continue_from_are_refused() {
         let json = doc_json(&[layer_json(u64::MAX, 4)]);
-        let err = load_from(crafted(&json, &[]), Path::new("big.opal"), None).err().expect("refused");
+        let err = load_from(crafted(&json, &[]), Path::new("big.opal"), None, u64::MAX).err().expect("refused");
         assert!(err.to_string().contains("identifier"), "{err}");
     }
 
@@ -1664,8 +2886,9 @@ mod tests {
     fn an_oversized_tile_entry_is_refused() {
         let json = r#"{"format":"opal-studio","version":0,"canvas":{"width":1,"height":1},"next_id":10,"layers":[{"id":1,"name":"l","visible":true,"locked":false,"opacity":1.0,"kind":"objects","objects":[{"id":2,"kind":"raster","tiles":[[0,0,0]]}]}]}"#;
         let big = vec![0u8; TILE_BYTES * 3];
-        let err =
-            load_from(crafted(json, &[("tiles/0.bin", &big)]), Path::new("bomb.opal"), None).err().expect("refused");
+        let err = load_from(crafted(json, &[("tiles/0.bin", &big)]), Path::new("bomb.opal"), None, u64::MAX)
+            .err()
+            .expect("refused");
         assert!(err.to_string().contains("tiles/0.bin"), "{err}");
     }
 

@@ -416,7 +416,7 @@ impl AppState {
         &mut self,
         paths: &[std::path::PathBuf],
     ) -> Result<(Vec<LayerId>, Vec<String>), String> {
-        self.layers_read(crate::opening::read_files(paths), self.active_doc)
+        self.layers_read(crate::opening::read_files(paths, u64::MAX), self.active_doc)
     }
 
     /// Open as Layers: each of the image files read already (`files`, each by its path, read

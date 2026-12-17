@@ -2352,6 +2352,12 @@ fn the_history_panel_says_what_history_holds() {
     assert_ne!(expected, "0 KB");
     assert!(h.query_by_label(&expected).is_some(), "the panel does not show {expected}");
     render(&mut h, "history-panel");
+    // Its checkbox is the image's choice of keeping its history in its file.
+    assert!(h.state().state().active().unwrap().keeps_history());
+    h.get_by_label("Save in file").click();
+    h.run();
+    assert!(!h.state().state().active().unwrap().keeps_history(), "the checkbox did not choose");
+    assert_eq!(crate::commands::checked(h.state().state(), Cmd::SaveHistory), Some(false));
 }
 
 #[test]
@@ -2562,8 +2568,14 @@ fn saving_then_closing_closes_once_written_and_asks_again_if_edited_meanwhile() 
         let at = st.active().unwrap().history.current();
         let path = std::env::temp_dir().join("never-saved.opal");
         st.active_mut().unwrap().path = Some(path.clone());
-        let written =
-            crate::writer::Written::Save { doc: id, at, path, before: (None, "Untitled".into()), pinned: Vec::new() };
+        let written = crate::writer::Written::Save {
+            doc: id,
+            at,
+            path,
+            before: (None, "Untitled".into()),
+            pinned: Vec::new(),
+            history: true,
+        };
         st.writer.write(written, crate::writer::Then::Close, job, &ctx);
         if edit {
             st.queue.push(Cmd::NewLayer);
@@ -2602,8 +2614,14 @@ fn saving_all_then_quitting(fails: bool) {
     let at = st.active().unwrap().history.current();
     for job in [first, second] {
         let path = std::env::temp_dir().join("never-saved.opal");
-        let written =
-            crate::writer::Written::Save { doc: id, at, path, before: (None, "Untitled".into()), pinned: Vec::new() };
+        let written = crate::writer::Written::Save {
+            doc: id,
+            at,
+            path,
+            before: (None, "Untitled".into()),
+            pinned: Vec::new(),
+            history: true,
+        };
         st.writer.write(written, crate::writer::Then::Nothing, job, &ctx);
     }
     // As "Save all" in the quit question leaves it.
@@ -2720,6 +2738,7 @@ fn a_write_under_way_shows_how_far_it_has_got_and_can_be_cancelled() {
                 path,
                 before: (Some(before.clone()), title.clone()),
                 pinned: Vec::new(),
+                history: true,
             };
             st.writer.write(written, crate::writer::Then::Close, job, &ctx);
             st.queue.push(Cmd::Exit);
@@ -2875,8 +2894,14 @@ fn a_failure_reported_with_the_last_save_stops_saving_all_then_quitting() {
     for fails in [true, false] {
         let (job, release) = held_result(fails);
         let path = std::env::temp_dir().join("never-saved.opal");
-        let written =
-            crate::writer::Written::Save { doc: id, at, path, before: (None, "Untitled".into()), pinned: Vec::new() };
+        let written = crate::writer::Written::Save {
+            doc: id,
+            at,
+            path,
+            before: (None, "Untitled".into()),
+            pinned: Vec::new(),
+            history: true,
+        };
         st.writer.write(written, crate::writer::Then::Nothing, job, &ctx);
         releases.push(release);
     }
@@ -2944,7 +2969,14 @@ fn closing_waits_its_turn_and_takes_its_question_with_it() {
     let at = st.doc(a).unwrap().history.current();
     let path = std::env::temp_dir().join("never-saved.opal");
     st.doc_mut(a).unwrap().path = Some(path.clone());
-    let written = crate::writer::Written::Save { doc: a, at, path, before: (None, "a".into()), pinned: Vec::new() };
+    let written = crate::writer::Written::Save {
+        doc: a,
+        at,
+        path,
+        before: (None, "a".into()),
+        pinned: Vec::new(),
+        history: true,
+    };
     st.writer.write(written, crate::writer::Then::Close, job, &ctx);
     st.request_close(a);
     assert!(st.confirm.is_none(), "asked again about an image closing once saved");
@@ -2980,8 +3012,14 @@ fn a_close_after_saving_waits_for_the_button_to_be_let_go() {
     let at = st.active().unwrap().history.current();
     let path = std::env::temp_dir().join("never-saved.opal");
     st.active_mut().unwrap().path = Some(path.clone());
-    let written =
-        crate::writer::Written::Save { doc: id, at, path, before: (None, "Untitled".into()), pinned: Vec::new() };
+    let written = crate::writer::Written::Save {
+        doc: id,
+        at,
+        path,
+        before: (None, "Untitled".into()),
+        pinned: Vec::new(),
+        history: true,
+    };
     st.writer.write(written, crate::writer::Then::Close, job, &ctx);
     // Changed while it is written, so closing asks again; meanwhile a drag goes on.
     st.queue.push(Cmd::NewLayer);
@@ -3104,8 +3142,14 @@ fn a_save_as_failing_while_a_later_one_is_written_passes_its_file_on() {
     let (job, release) = held_result(true);
     let at = st.active().unwrap().history.current();
     st.active_mut().unwrap().path = Some(c.clone());
-    let written =
-        crate::writer::Written::Save { doc: id, at, path: c, before: (Some(b), "b".into()), pinned: Vec::new() };
+    let written = crate::writer::Written::Save {
+        doc: id,
+        at,
+        path: c,
+        before: (Some(b), "b".into()),
+        pinned: Vec::new(),
+        history: true,
+    };
     st.writer.write(written, crate::writer::Then::Nothing, job, &ctx);
     for _ in 0..20 {
         std::thread::sleep(std::time::Duration::from_millis(5));

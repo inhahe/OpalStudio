@@ -494,6 +494,13 @@ pub fn history_panel(ui: &mut egui::Ui, st: &mut AppState) {
     ui.horizontal(|ui| {
         icon_command(ui, st, Cmd::Undo);
         icon_command(ui, st, Cmd::Redo);
+        // The image's own choice (Save History), by the history it keeps.
+        let mut keeps = st.active().is_some_and(crate::doc::DocState::keeps_history);
+        let r = ui.checkbox(&mut keeps, "Save in file");
+        let r = r.on_hover_ui(|ui| crate::widgets::command_tooltip(ui, st, Cmd::SaveHistory));
+        if r.changed() {
+            st.queue.push(Cmd::SaveHistory);
+        }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let mut tip = format!(
                 "What the earlier states hold beyond the image as it is now. History may use up to {} \
@@ -560,7 +567,9 @@ pub fn history_panel(ui: &mut egui::Ui, st: &mut AppState) {
             let age = match node.created.elapsed() {
                 Ok(t) if t.as_secs() < 60 => format!("{} seconds ago", t.as_secs()),
                 Ok(t) if t.as_secs() < 3600 => format!("{} minutes ago", t.as_secs() / 60),
-                Ok(t) => format!("{} hours ago", t.as_secs() / 3600),
+                // A history kept in a file may be days old.
+                Ok(t) if t.as_secs() < 2 * 86_400 => format!("{} hours ago", t.as_secs() / 3600),
+                Ok(t) => format!("{} days ago", t.as_secs() / 86_400),
                 Err(_) => String::new(),
             };
             let mut tip = format!("{}\n{age}", node.label);

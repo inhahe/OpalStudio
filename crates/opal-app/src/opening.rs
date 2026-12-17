@@ -24,11 +24,14 @@ pub type Read = Vec<(PathBuf, Result<ReadFile, String>)>;
 /// call, what it answers.
 pub type Then = Box<dyn FnOnce(&mut AppState, Read) -> Result<Value, String>>;
 
-/// Reads the file at `path` as Open reads it: an Opal Studio file by its extension, else an
-/// image file by what it holds. Why not, if it cannot be.
-pub fn read_file(path: &Path) -> Result<ReadFile, String> {
+/// Reads the file at `path` as Open reads it: an Opal Studio file by its extension (of the
+/// history it keeps, if any, as much as `history` bytes beyond its document, as history's
+/// memory limit has it), else an image file by what it holds. Why not, if it cannot be.
+pub fn read_file(path: &Path, history: u64) -> Result<ReadFile, String> {
     if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("opal")) {
-        native::load(path, crate::memory::free()).map(|l| ReadFile::Native(Box::new(l))).map_err(|e| e.to_string())
+        native::load_keeping(path, crate::memory::free(), history)
+            .map(|l| ReadFile::Native(Box::new(l)))
+            .map_err(|e| e.to_string())
     } else {
         image_files::import(path, crate::memory::free())
             .map(|i| ReadFile::Image(Box::new(i)))
@@ -37,8 +40,8 @@ pub fn read_file(path: &Path) -> Result<ReadFile, String> {
 }
 
 /// Reads each of `paths` (see [`read_file`]).
-pub fn read_files(paths: &[PathBuf]) -> Read {
-    read_files_with(paths, read_file)
+pub fn read_files(paths: &[PathBuf], history: u64) -> Read {
+    read_files_with(paths, |p| read_file(p, history))
 }
 
 /// Reads each of `paths` with `read`: one whose reading fails unexpectedly (a decoder's bug
@@ -101,11 +104,12 @@ impl AppState {
         let (tx, rx) = mpsc::channel();
         let waker = ctx.clone();
         let reading = paths.clone();
+        let history = self.history_budget();
         std::thread::Builder::new()
             .name("reading files".into())
             .spawn(move || {
                 // Given up meanwhile (Esc), the receiver is gone, and what was read dropped.
-                let _ = tx.send(read_files(&reading));
+                let _ = tx.send(read_files(&reading, history));
                 waker.request_repaint();
             })
             .expect("starting a thread to read files");
@@ -453,7 +457,7 @@ mod tests {
     fn layers_read_into_an_image_closed_meanwhile_make_a_new_one() {
         let mut st = AppState::new();
         let path = png("closed-into.png");
-        let made = st.layers_read(read_files(std::slice::from_ref(&path)), Some(DocId(999))).unwrap();
+        let made = st.layers_read(read_files(std::slice::from_ref(&path), u64::MAX), Some(DocId(999))).unwrap();
         std::fs::remove_file(&path).ok();
         assert_eq!((st.docs.len(), made.0.len()), (1, 1));
     }

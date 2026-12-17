@@ -14,6 +14,7 @@ pub enum Cmd {
     Open,
     Save,
     SaveAs,
+    SaveHistory,
     Export,
     Close,
     Preferences,
@@ -171,11 +172,12 @@ const fn alt(key: Key) -> KeyboardShortcut {
 }
 
 impl Cmd {
-    pub const ALL: [Cmd; 122] = [
+    pub const ALL: [Cmd; 123] = [
         Cmd::New,
         Cmd::Open,
         Cmd::Save,
         Cmd::SaveAs,
+        Cmd::SaveHistory,
         Cmd::Export,
         Cmd::Close,
         Cmd::Preferences,
@@ -329,6 +331,19 @@ impl Cmd {
                 "Asks for a new .opal file name and saves there; the image then belongs to the \
                  new file.",
                 const { &[ctrl_shift(Key::S)] },
+            ),
+            Cmd::SaveHistory => i(
+                "Save History",
+                icons::HISTORY,
+                "Keep the image's undo history in its file when it is saved.",
+                "On, saving keeps every state of the History panel in the .opal file, branches \
+                 included, so that once it is opened again Undo, Redo and the History panel go on \
+                 from where they were (as far as Preferences › History lets history use memory). \
+                 The file grows only by what the earlier states hold that the image no longer \
+                 does, and needs Opal Studio 0.44 or later. Off, the file keeps the image alone, \
+                 and opens with this off. New images, and files that say neither, start as \
+                 Preferences › History says (on unless changed).",
+                &[],
             ),
             Cmd::Export => i(
                 "Export",
@@ -1766,9 +1781,9 @@ pub fn availability(st: &AppState, cmd: Cmd) -> Result<(), String> {
             }
             Ok(())
         }
-        Save | SaveAs | Export | Close | ZoomIn | ZoomOut | ZoomFit | Zoom100 | NewLayer | NewGroup | CopyMerged
-        | StampVisible | ResizeCanvas | CropToContent | Trim | RevealAll | Place | SelectAll | RotateViewLeft
-        | RotateViewRight => needs_doc(),
+        Save | SaveAs | SaveHistory | Export | Close | ZoomIn | ZoomOut | ZoomFit | Zoom100 | NewLayer | NewGroup
+        | CopyMerged | StampVisible | ResizeCanvas | CropToContent | Trim | RevealAll | Place | SelectAll
+        | RotateViewLeft | RotateViewRight => needs_doc(),
         ResetRotation => {
             if st.active().ok_or("Open or create an image first.")?.view.angle() == 0.0 {
                 return Err("The view is straight already.".into());
@@ -2121,6 +2136,7 @@ pub fn checked(st: &AppState, cmd: Cmd) -> Option<bool> {
         Cmd::ScreenMode => Some(st.screen != crate::state::ScreenMode::Standard),
         Cmd::ToggleVisible => active_layer(st).ok().map(|l| !l.visible),
         Cmd::ToggleLock => active_layer(st).ok().map(|l| l.locked),
+        Cmd::SaveHistory => st.active().map(crate::doc::DocState::keeps_history),
         _ => None,
     }
 }

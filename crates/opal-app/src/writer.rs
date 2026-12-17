@@ -13,13 +13,14 @@ use std::sync::{Arc, mpsc};
 pub enum Written {
     /// Document `doc`, as it was at history state `at`, saved to `path`; `before` is the file
     /// it had before, and its title then (put back if the save fails).
-    /// `pinned`: the color samplers written with it.
+    /// `pinned`: the color samplers written with it; `history`: whether its history was kept.
     Save {
         doc: DocId,
         at: NodeId,
         path: PathBuf,
         before: (Option<PathBuf>, String),
         pinned: Vec<opal_io::native::Pinned>,
+        history: bool,
     },
     Export {
         path: PathBuf,
