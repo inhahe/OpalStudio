@@ -207,7 +207,8 @@ fn looks_like_srgb(profile: &[u8]) -> bool {
 /// How to export the flattened canvas.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ExportFormat {
-    /// PNG, with transparency; 16 bits per channel when `sixteen_bit`.
+    /// PNG, with transparency if a pixel is not opaque (else RGB); 16 bits per channel when
+    /// `sixteen_bit`.
     Png { sixteen_bit: bool },
     /// JPEG at `quality` (1–100). JPEG has no transparency, so transparent areas are filled
     /// with `background` (8-bit sRGB).
@@ -215,16 +216,18 @@ pub enum ExportFormat {
 }
 
 /// `w × h` pixels as a 16-bit PNG file's bytes (for the clipboard), compressed quickly,
-/// recording `ppi` pixels per inch if given.
+/// recording `ppi` pixels per inch if given; with alpha only if a pixel is not opaque, as an
+/// export is.
 pub fn encode_png16(pixels: &[Pixel], w: u32, h: u32, ppi: Option<f64>) -> Vec<u8> {
     let mut out = Vec::new();
     let mut encoder = png::Encoder::new(&mut out, w, h);
-    encoder.set_color(png::ColorType::Rgba);
+    let rgb = opaque_rgb(pixels, true);
+    encoder.set_color(if rgb.is_some() { png::ColorType::Rgb } else { png::ColorType::Rgba });
     encoder.set_depth(png::BitDepth::Sixteen);
     encoder.set_compression(png::Compression::Fast);
     encoder.set_filter(png::Filter::Adaptive);
     encoder.set_pixel_dims(ppi.map(crate::density::png_dims));
-    let bytes: Vec<u8> = pixels_to_rgba16(pixels).iter().flat_map(|v| v.to_be_bytes()).collect();
+    let bytes: Vec<u8> = rgb.unwrap_or_else(|| pixels_to_rgba16(pixels).iter().flat_map(|v| v.to_be_bytes()).collect());
     let mut writer = encoder.write_header().expect("encoding into memory cannot fail");
     writer.write_image_data(&bytes).expect("encoding into memory cannot fail");
     writer.finish().expect("encoding into memory cannot fail");
@@ -708,45 +711,74 @@ fn in_bands<R>(
     progress: &Progress,
     take: impl FnOnce(u32, u32, &mut Bands) -> R,
 ) -> Option<R> {
-    let mut rows = Exported::new(doc, size, progress)?;
+    let rows = Exported::new(doc, size, progress)?;
     let (width, height) = (rows.width, rows.height);
     Some(std::thread::scope(|scope| {
-        let (tx, made) = std::sync::mpsc::sync_channel(1);
+        let (sent, made) = std::sync::mpsc::sync_channel(1);
         let (again, asked) = std::sync::mpsc::channel::<()>();
         scope.spawn(move || {
-            let mut make = move || {
-                let mut round = 0;
-                loop {
-                    // Asked for them again: once for each ask, as the taker counts its rounds.
-                    while asked.try_recv().is_ok() {
-                        round += 1;
-                        rows.rewind();
+            let mut maker = Maker { rows, sent, asked, round: 0 };
+            loop {
+                // A round's bands made in the pool, which does their parallel work.
+                let (back, taken) = match pool {
+                    Some(pool) => pool.install(move || {
+                        let taken = maker.round();
+                        (maker, taken)
+                    }),
+                    None => {
+                        let taken = maker.round();
+                        (maker, taken)
                     }
-                    let band = rows.band();
-                    let last = band.is_none();
-                    if tx.send((round, band)).is_err() {
-                        break;
-                    }
-                    // All made: until asked for them again, or the taker is done.
-                    if last {
-                        match asked.recv() {
-                            Ok(()) => {
-                                round += 1;
-                                rows.rewind();
-                            }
-                            Err(_) => break,
-                        }
-                    }
+                };
+                maker = back;
+                // All made: until asked for them again, or the taker is done; waited for out
+                // of the pool, whose thread it would keep from other work.
+                if !taken || maker.asked.recv().is_err() {
+                    break;
                 }
-            };
-            match pool {
-                Some(pool) => pool.install(make),
-                None => make(),
+                maker.again();
             }
         });
         let mut bands = Bands { made, again, round: 0, ended: false, progress, taken: 0, told: 0 };
         take(width, height, &mut bands)
     }))
+}
+
+/// What makes the [`Bands`] (on a thread of their own: see [`in_bands`]): the canvas they
+/// are made of, where they go, the asks to make them again, and which round of them it is
+/// making.
+struct Maker<'d> {
+    rows: Exported<'d>,
+    sent: std::sync::mpsc::SyncSender<(u32, Option<Vec<Pixel>>)>,
+    asked: std::sync::mpsc::Receiver<()>,
+    round: u32,
+}
+
+impl Maker<'_> {
+    /// Makes a round of bands from the top (from the top again for each ask meanwhile), the
+    /// last followed by none; whether the taker took them all, rather than going.
+    fn round(&mut self) -> bool {
+        loop {
+            // Once for each ask, as the taker counts its rounds.
+            while self.asked.try_recv().is_ok() {
+                self.again();
+            }
+            let band = self.rows.band();
+            let last = band.is_none();
+            if self.sent.send((self.round, band)).is_err() {
+                return false;
+            }
+            if last {
+                return true;
+            }
+        }
+    }
+
+    /// Starts the next round, from the top.
+    fn again(&mut self) {
+        self.round += 1;
+        self.rows.rewind();
+    }
 }
 
 /// Writes a `width × height` PNG at 8 or (`sixteen`) 16 bits a channel, from `bands` of
@@ -929,6 +961,30 @@ mod tests {
         let expect = crate::pixels::to_srgb16(px[0]);
         assert_eq!(crate::pixels::to_srgb16(p), expect);
         assert_eq!(crate::pixels::to_srgb16(back.image.pixel(1, 0))[3], crate::pixels::to_srgb16(px[1])[3]);
+        assert_eq!(png_kind(&bytes), (16, 6));
+        // Opaque, without alpha, as an export is, its 16 bits kept.
+        let bytes = encode_png16(&px[..1], 1, 1, None);
+        assert_eq!(png_kind(&bytes), (16, 2));
+        let back = import_bytes(&bytes, Path::new("clip.png"), None).unwrap();
+        assert_eq!(crate::pixels::to_srgb16(back.image.pixel(0, 0)), expect);
+    }
+
+    #[test]
+    fn the_bands_maker_leaves_the_pool_once_it_has_made_them() {
+        // One thread: were the maker to wait in it for the taker to finish, nothing else
+        // could run there meanwhile (a save's tail, the next export).
+        let pool = rayon::ThreadPoolBuilder::new().num_threads(1).build().unwrap();
+        let d = opaque_but_one(1.0);
+        let free = in_bands(&d, None, Some(&pool), &Progress::default(), |_, _, bands| {
+            assert_eq!(bands.count(), 3, "600 rows in bands of 256");
+            let (tx, rx) = std::sync::mpsc::channel();
+            // (Run late, once its answer is no longer waited for, it is not heard.)
+            pool.spawn(move || {
+                let _ = tx.send(());
+            });
+            rx.recv_timeout(std::time::Duration::from_secs(10)).is_ok()
+        });
+        assert_eq!(free, Some(true), "the pool's thread was kept waiting");
     }
 
     #[test]

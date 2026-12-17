@@ -2149,7 +2149,10 @@ comes out RGB, as it most likely went in, and a quarter smaller: it is written w
 alpha first and, once a pixel needs it, written again from the top with it
 (`image_files::png_of`), the bands made again from what they are drawn from
 (`Exported::rewind`; a transparent picture usually shows it in its first band), the
-progress counting each pixel once. So too the PNGs the `image` query answers with. A
+progress counting each pixel once; the bands' maker makes a round in the pool and waits
+for the next ask out of it (`Maker`), so that no pool thread sleeps through the encoder's
+tail. So too the PNGs the `image` query answers with, and the 16-bit PNG a copy puts on the
+clipboard. A
 JPEG is at most
 65,535 pixels a side (the format's limit): the dialog says so and offers no export past
 it.
