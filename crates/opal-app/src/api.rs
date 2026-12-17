@@ -153,7 +153,7 @@ const DOCUMENT: Param = Param {
 const LAYERS: Param = Param {
     name: "layers",
     kind: Kind::Layers,
-    help: "The layers, by id.",
+    help: "The layers, by id: what it acts on, which leaves the layers the user has selected as they are.",
     otherwise: Otherwise::Now("the selected layers"),
 };
 const COMBINE: Param = Param {
@@ -166,7 +166,7 @@ const COMBINE: Param = Param {
 const LAYER: Param = Param {
     name: "layer",
     kind: Kind::Layer,
-    help: "The layer, by id.",
+    help: "The layer, by id: what it acts on, which leaves the layers the user has selected as they are.",
     otherwise: Otherwise::Now("the active layer"),
 };
 /// How a color sampler shows its colour.
@@ -621,8 +621,9 @@ pub fn params(cmd: Cmd) -> Option<&'static [Param]> {
             Param {
                 name: "layers",
                 kind: Kind::Layers,
-                help: "The layers, by id: the first the active one, which they line up to with `to` key.",
-                otherwise: Otherwise::Now("the selected layers"),
+                help: "The layers, by id, the first the key they line up to with `to` key: what it acts on, which \
+                       leaves the layers the user has selected as they are.",
+                otherwise: Otherwise::Now("the selected layers, the active one the key"),
             },
             Param {
                 name: "to",
@@ -874,6 +875,10 @@ pub struct Calling {
     pub name: String,
     pub heard: bool,
     pub view: Option<View>,
+    /// The image whose layers the call named, to act on them: once its change is made (now,
+    /// or once the edit it began is applied), the layers the user had selected there are
+    /// selected again (see [`AppState::layers_back`]).
+    pub layers_back: Option<DocId>,
 }
 
 /// The queries: what the API tells of the editor and its images.
@@ -2147,6 +2152,15 @@ fn api_help(cmd: Cmd) -> Option<String> {
              went onto (layer) and {box_answer}."
         ),
         Cmd::Transform => format!("The box is applied at once. Answers with the layers (layers) and {box_answer}."),
+        Cmd::ToggleVisible | Cmd::ToggleLock => {
+            let (does, flag) =
+                if cmd == Cmd::ToggleVisible { ("shown or hidden", "visible") } else { ("locked or not", "locked") };
+            format!(
+                "Here it acts on the layers given, or else on the selected ones: each {does} as {flag} says, or \
+                 else the opposite of what it is, all as one step of history (none if nothing changes). Answers \
+                 with the layers it acted on (layers)."
+            )
+        }
         _ => return None,
     })
 }
@@ -2833,7 +2847,7 @@ impl AppState {
         let view = (method.role == Role::Command).then(|| {
             (self.active_doc, self.docs.iter().map(|d| (d.id, d.layer_selection_state())).collect::<Vec<_>>())
         });
-        self.calling = Some(Calling { name: name.to_owned(), heard, view });
+        self.calling = Some(Calling { name: name.to_owned(), heard, view, layers_back: None });
         let reply = match method.cmd {
             Some(cmd) => self.carry_out(cmd, method.params, &args, ctx),
             None if method.name == "image" => self.image_by_args(&args, ctx),
@@ -2871,17 +2885,42 @@ impl AppState {
             None if method.name == "delete_model" => Reply::Now(self.delete_model_by_args(&args)),
             None => Reply::Now(self.answer(&method.name, &args)),
         };
-        let view = self.calling.take().expect("set above").view;
+        let calling = self.calling.take().expect("set above");
         let (refusals, notes) = self.told_since(told, notice);
         let reply = match reply {
             Reply::Now(Ok(_)) if !refusals.is_empty() => Reply::Now(Err(refusals.join("\n"))),
             Reply::Now(Ok(value)) if !notes.is_empty() => Reply::Now(Ok(with_notes(value, notes))),
             other => other,
         };
-        if let (Some(view), Reply::Now(Err(_))) = (view, &reply) {
-            self.restore_view(view);
+        match (&calling.view, &reply) {
+            (Some(view), Reply::Now(Err(_))) => self.restore_view(view.clone()),
+            _ => self.layers_back(&calling),
         }
         reply
+    }
+
+    /// Selects again the layers the user had selected in the image whose layers `call`
+    /// named (and makes their active layer active again), as the call found them, once its
+    /// change is made: naming layers chooses what a call acts on, not what the user has
+    /// selected. Those the change removed are left out; if it removed every one of them,
+    /// the layers stay as the change left them (a merge's result selected, say).
+    pub(crate) fn layers_back(&mut self, call: &Calling) {
+        let (Some(id), Some((_, views))) = (call.layers_back, &call.view) else { return };
+        let Some((_, (active, selected))) = views.iter().find(|(d, _)| *d == id) else { return };
+        let Some(d) = self.doc_mut(id) else { return };
+        let there = |l: &LayerId| d.doc().layer(*l).is_some();
+        let kept: std::collections::HashSet<LayerId> = selected.iter().copied().filter(there).collect();
+        if kept.is_empty() && !selected.is_empty() {
+            return;
+        }
+        let active = active.filter(there);
+        d.set_layer_selection_state((active, kept));
+        // Its active layer gone, the topmost of those left is.
+        if active.is_none()
+            && let Some(&top) = d.selected_layers().last()
+        {
+            d.make_active(top);
+        }
     }
 
     /// Puts the user back on image `id`, if it is open still, as a call refused after the
@@ -2974,6 +3013,8 @@ impl AppState {
         self.next_answer += 1;
         let n = self.next_answer;
         let call = self.calling.clone().expect("a call's reply");
+        // The user's layers are selected again once the edit is applied, not now.
+        self.calling.as_mut().expect("a call's reply").layers_back = None;
         let b = self.doc_mut(id).and_then(|d| d.busy.as_mut()).expect("checked above");
         b.answer = Some(crate::edits::Answer { n, call, with: Box::new(answer) });
         Reply::Later(n)
@@ -3473,7 +3514,9 @@ impl AppState {
     }
 
     /// Makes the layers `args` names the selected ones (the first named the active one, or
-    /// the one `layer` names): each must be in the active image.
+    /// the one `layer` names), so that the command acts on them: each must be in the active
+    /// image. The user's are selected again once the change is made (see
+    /// [`layers_back`](Self::layers_back)).
     fn target(&mut self, args: &Args) -> Result<(), String> {
         let ids = match (args.layer(), args.layers()) {
             (Some(one), _) => vec![one],
@@ -3485,6 +3528,10 @@ impl AppState {
             return Err(format!("There is no layer {} in the image.", missing.0));
         }
         d.select_layers(&ids, ids[0]);
+        let id = d.id;
+        if let Some(c) = self.calling.as_mut() {
+            c.layers_back = Some(id);
+        }
         Ok(())
     }
 
@@ -6046,6 +6093,71 @@ mod tests {
     }
 
     #[test]
+    fn layers_a_call_names_are_what_it_acts_on_and_the_user_s_selection_stays() {
+        let _turn = crate::background::testing::turn();
+        let mut st = AppState::new();
+        now(&mut st, "new", json!({ "width": 30, "height": 30 })).unwrap();
+        let bg = now(&mut st, "layers", json!({})).unwrap()[0]["layer"].as_u64().unwrap();
+        let new = |st: &mut AppState, name: &str| {
+            now(st, "new_layer", json!({ "name": name })).unwrap()["layer"].as_u64().unwrap()
+        };
+        let (a, b, c) = (new(&mut st, "a"), new(&mut st, "b"), new(&mut st, "c"));
+        st.active_mut().unwrap().select_only(LayerId(b));
+        let chosen = |st: &AppState| {
+            let d = st.active().unwrap();
+            (d.selected_layers().iter().map(|l| l.0).collect::<Vec<_>>(), d.active_layer().map(|l| l.0))
+        };
+        let user = (vec![b], Some(b));
+        // Shown, hidden, locked, renamed: acted on, and answered with, but not selected.
+        let hidden = now(&mut st, "toggle_visible", json!({ "layers": [a], "visible": false })).unwrap();
+        assert_eq!(hidden["layers"], json!([a]));
+        assert_eq!(now(&mut st, "layers", json!({})).unwrap()[2]["visible"], json!(false));
+        assert_eq!(chosen(&st), user, "hiding a layer moved the user's selection");
+        now(&mut st, "toggle_lock", json!({ "layers": [c, a], "locked": true })).unwrap();
+        now(&mut st, "toggle_lock", json!({ "layers": [c, a] })).unwrap();
+        now(&mut st, "rename", json!({ "layer": a, "name": "A" })).unwrap();
+        assert_eq!(chosen(&st), user, "locking or renaming moved it");
+        // A copy made is answered with, and not selected either.
+        let copied = call(&mut st, "duplicate", json!({ "layers": [a] })).unwrap();
+        let copy = copied["layers"][0].as_u64().unwrap();
+        assert!(![a, b, c, bg].contains(&copy), "{copied}");
+        assert_eq!(chosen(&st), user, "a copy made moved it");
+        // An edit carried out off the interface thread, once applied (not waited for as it
+        // begins, so answered later).
+        st.edit_wait = std::time::Duration::ZERO;
+        let defringe = st.call("defringe", &args(json!({ "layers": [bg] })), &egui::Context::default());
+        let Reply::Later(n) = defringe else { panic!("answered before its edit was applied: {defringe:?}") };
+        let matted = later(&mut st, n).unwrap();
+        assert_eq!(matted["layers"], json!([bg]));
+        assert_eq!(chosen(&st), user, "an edit applied later moved it");
+        // A layer removed that the user had not selected leaves theirs.
+        call(&mut st, "delete_layer", json!({ "layers": [copy] })).unwrap();
+        assert_eq!(chosen(&st), user, "deleting another layer moved it");
+        // Of the user's several, one removed: the others stay, the topmost active.
+        st.active_mut().unwrap().select_layers(&[LayerId(a), LayerId(c)], LayerId(c));
+        call(&mut st, "delete_layer", json!({ "layers": [c] })).unwrap();
+        assert_eq!(chosen(&st), (vec![a], Some(a)));
+        // None selected stays none.
+        st.active_mut().unwrap().deselect_layers();
+        now(&mut st, "toggle_visible", json!({ "layers": [b] })).unwrap();
+        assert_eq!(chosen(&st).0, Vec::<u64>::new(), "a layer was selected");
+        // All the user's removed: the layers as the command leaves them, as in the window.
+        st.active_mut().unwrap().select_only(LayerId(b));
+        call(&mut st, "delete_layer", json!({ "layers": [b] })).unwrap();
+        let (left, active) = chosen(&st);
+        assert!(!left.is_empty() && !left.contains(&b) && active.is_some(), "{left:?}");
+        // Given no layers, a command acts on the user's, and selects what it makes, as in the
+        // window.
+        st.active_mut().unwrap().select_only(LayerId(a));
+        let copied = call(&mut st, "duplicate", json!({})).unwrap();
+        assert_eq!(chosen(&st).0, vec![copied["layers"][0].as_u64().unwrap()]);
+        // Refused, a call puts the user's back too.
+        st.active_mut().unwrap().select_only(LayerId(a));
+        assert!(now(&mut st, "merge_down", json!({ "layer": bg })).is_err());
+        assert_eq!(chosen(&st), (vec![a], Some(a)));
+    }
+
+    #[test]
     fn what_cannot_be_done_as_asked_is_refused() {
         let mut st = AppState::new();
         now(&mut st, "new", json!({ "width": 10, "height": 30000 })).unwrap();
@@ -6228,7 +6340,7 @@ mod tests {
         let first = first["document"].as_u64().unwrap();
         let a = now(&mut st, "new_layer", json!({ "name": "a" })).unwrap()["layer"].as_u64().unwrap();
         let b = now(&mut st, "new_layer", json!({ "name": "b" })).unwrap()["layer"].as_u64().unwrap();
-        now(&mut st, "toggle_visible", json!({ "layers": [a, b], "visible": true })).unwrap();
+        st.active_mut().unwrap().select_layers(&[LayerId(a), LayerId(b)], LayerId(a));
         let second = now(&mut st, "new", json!({ "width": 10, "height": 10 })).unwrap()["document"].as_u64().unwrap();
         // The user is on the second image; a script's call on the first is refused (its
         // layers are all empty: told as information, a refusal).
@@ -7008,8 +7120,8 @@ mod tests {
         call(&mut st, "open", json!({ "path": file.display().to_string() })).unwrap();
         assert_eq!(placed(&st, mark), Some(p.clone()), "the placement was not saved");
         // A copy has not been placed.
-        now(&mut st, "duplicate", json!({ "layers": [mark.0] })).unwrap();
-        let copy = st.active().unwrap().active_layer().unwrap();
+        let copied = now(&mut st, "duplicate", json!({ "layers": [mark.0] })).unwrap();
+        let copy = LayerId(copied["layers"][0].as_u64().unwrap());
         assert_ne!(copy, mark);
         assert_eq!(placed(&st, copy), None, "a copy kept a placement");
         // Placed by the box again, by numbers that name the box itself or nothing of the
@@ -7099,8 +7211,8 @@ mod tests {
         let apart = now(&mut st, "reapply_placement", json!({ "layer": mark.0 })).unwrap_err();
         assert!(apart.contains("placed again since"), "{apart}");
         // A group transformed keeps its placement itself.
-        now(&mut st, "group_layers", json!({ "layers": [mark.0, other.0] })).unwrap();
-        let group = st.active().unwrap().active_layer().unwrap();
+        let grouped = now(&mut st, "group_layers", json!({ "layers": [mark.0, other.0] })).unwrap();
+        let group = LayerId(grouped["active"].as_u64().unwrap());
         assert!(st.active().unwrap().doc().layer(group).unwrap().is_group());
         now(&mut st, "transform", json!({ "layers": [group.0], "x": "Logo.right" })).unwrap();
         assert!(placed(&st, group).is_some(), "the group has no placement of its own");
@@ -7168,8 +7280,8 @@ mod tests {
         // refused, not re-applied.
         let pic = place(&mut st, "Pic", "0");
         let row = place(&mut st, "Row", "Pic.right + 10");
-        now(&mut st, "group_layers", json!({ "layers": [row.0] })).unwrap();
-        let group = st.active().unwrap().active_layer().unwrap();
+        let grouped = now(&mut st, "group_layers", json!({ "layers": [row.0] })).unwrap();
+        let group = LayerId(grouped["active"].as_u64().unwrap());
         now(&mut st, "transform", json!({ "layers": [group.0], "x": "Pic.right + 10" })).unwrap();
         let d = st.active_mut().unwrap();
         d.apply("Move", |doc, _| doc.move_layer(pic, opal_core::document::Position { parent: Some(group), index: 0 }))

@@ -92,7 +92,7 @@ class Editor:
         """Copy what is selected on the selected layers, then erase it.
 
         document: The image, by id. Default: the active image.
-        layers: The layers, by id. Default: the selected layers.
+        layers: The layers, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers.
         """
     def copy(self, *, document: int | None = None) -> Any:
         """Copy the selected layers, as they look, to the clipboard.
@@ -164,7 +164,7 @@ class Editor:
         """Move, scale and rotate the selected layers with a box. The box is applied at once. Answers with the layers (layers) and where its box ended (box: x and y of its anchor point, from the point x and y count from; its width and height; its angle, in degrees clockwise).
 
         document: The image, by id. Default: the active image.
-        layers: The layers, by id. Default: the selected layers.
+        layers: The layers, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers.
         x: Where the box's anchor point (its top-left corner, unless anchor says) goes, across from the point from_layer and from_anchor give (the canvas's top-left corner, unless they say). From -10000000.0 to 10000000.0 pixels. Default: where the box is.
         y: Where the box's anchor point (its top-left corner, unless anchor says) goes, down from the point from_layer and from_anchor give (the canvas's top-left corner, unless they say). From -10000000.0 to 10000000.0 pixels. Default: where the box is.
         width: The box's width. From 0.01 to 1000000.0 pixels. Default: in proportion to the height given, or as it is.
@@ -180,19 +180,19 @@ class Editor:
         """Do to the selected layers what the last Transform did.
 
         document: The image, by id. Default: the active image.
-        layers: The layers, by id. Default: the selected layers.
+        layers: The layers, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers.
         """
     def transform_again_copy(self, *, document: int | None = None, layers: list[int] | None = None) -> Any:
         """Copy the selected layers and do to the copies what the last Transform did.
 
         document: The image, by id. Default: the active image.
-        layers: The layers, by id. Default: the selected layers.
+        layers: The layers, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers.
         """
     def reapply_placement(self, *, document: int | None = None, layer: int | None = None) -> Any:
         """Place the active layer again as what it was placed by says, now.
 
         document: The image, by id. Default: the active image.
-        layer: The layer, by id. Default: the active layer.
+        layer: The layer, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the active layer.
         """
     def reapply_all_placements(self, *, document: int | None = None) -> Any:
         """Place every layer placed by expressions, or from another layer, again, as they say now.
@@ -215,61 +215,61 @@ class Editor:
         """Copy the selected layers.
 
         document: The image, by id. Default: the active image.
-        layers: The layers, by id. Default: the selected layers.
+        layers: The layers, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers.
         """
     def layer_via_copy(self, *, document: int | None = None, layers: list[int] | None = None) -> Any:
         """Put what is selected on the selected layers on a layer of its own (Ctrl+J).
 
         document: The image, by id. Default: the active image.
-        layers: The layers, by id. Default: the selected layers.
+        layers: The layers, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers.
         """
     def layer_via_cut(self, *, document: int | None = None, layers: list[int] | None = None) -> Any:
         """Move what is selected on the selected layers onto a layer of its own.
 
         document: The image, by id. Default: the active image.
-        layers: The layers, by id. Default: the selected layers.
+        layers: The layers, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers.
         """
     def group_layers(self, *, document: int | None = None, layers: list[int] | None = None) -> Any:
         """Put the selected layers into a new group.
 
         document: The image, by id. Default: the active image.
-        layers: The layers, by id. Default: the selected layers.
+        layers: The layers, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers.
         """
     def delete_layer(self, *, document: int | None = None, layers: list[int] | None = None) -> Any:
         """Remove the selected layers.
 
         document: The image, by id. Default: the active image.
-        layers: The layers, by id. Default: the selected layers.
+        layers: The layers, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers.
         """
     def move_up(self, *, document: int | None = None, layer: int | None = None) -> Any:
         """Move the active layer one place up.
 
         document: The image, by id. Default: the active image.
-        layer: The layer, by id. Default: the active layer.
+        layer: The layer, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the active layer.
         """
     def move_down(self, *, document: int | None = None, layer: int | None = None) -> Any:
         """Move the active layer one place down.
 
         document: The image, by id. Default: the active image.
-        layer: The layer, by id. Default: the active layer.
+        layer: The layer, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the active layer.
         """
     def bring_to_front(self, *, document: int | None = None, layers: list[int] | None = None) -> Any:
         """Move the selected layers to the top of their group.
 
         document: The image, by id. Default: the active image.
-        layers: The layers, by id. Default: the selected layers.
+        layers: The layers, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers.
         """
     def send_to_back(self, *, document: int | None = None, layers: list[int] | None = None) -> Any:
         """Move the selected layers to the bottom of their group.
 
         document: The image, by id. Default: the active image.
-        layers: The layers, by id. Default: the selected layers.
+        layers: The layers, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers.
         """
     def reverse_layers(self, *, document: int | None = None, layers: list[int] | None = None) -> Any:
         """Turn the selected layers' order round.
 
         document: The image, by id. Default: the active image.
-        layers: The layers, by id. Default: the selected layers.
+        layers: The layers, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers.
         """
     def select_all_layers(self, *, document: int | None = None) -> Any:
         """Select every layer.
@@ -285,83 +285,83 @@ class Editor:
         """Line the selected layers' left edges up.
 
         document: The image, by id. Default: the active image.
-        layers: The layers, by id: the first the active one, which they line up to with `to` key. Default: the selected layers.
+        layers: The layers, by id, the first the key they line up to with `to` key: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers, the active one the key.
         to: What they line up with, or spread across: the box round them (aligning one, the canvas; distributing, among themselves, the outermost two staying), the canvas, the box round what is selected, or the active layer (the first given), which stays. Default: "layers".
         """
     def align_horizontal_centers(self, *, document: int | None = None, layers: list[int] | None = None, to: Literal["layers", "canvas", "selection", "key"] = "layers") -> Any:
         """Line the selected layers' centers up on a vertical line.
 
         document: The image, by id. Default: the active image.
-        layers: The layers, by id: the first the active one, which they line up to with `to` key. Default: the selected layers.
+        layers: The layers, by id, the first the key they line up to with `to` key: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers, the active one the key.
         to: What they line up with, or spread across: the box round them (aligning one, the canvas; distributing, among themselves, the outermost two staying), the canvas, the box round what is selected, or the active layer (the first given), which stays. Default: "layers".
         """
     def align_right(self, *, document: int | None = None, layers: list[int] | None = None, to: Literal["layers", "canvas", "selection", "key"] = "layers") -> Any:
         """Line the selected layers' right edges up.
 
         document: The image, by id. Default: the active image.
-        layers: The layers, by id: the first the active one, which they line up to with `to` key. Default: the selected layers.
+        layers: The layers, by id, the first the key they line up to with `to` key: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers, the active one the key.
         to: What they line up with, or spread across: the box round them (aligning one, the canvas; distributing, among themselves, the outermost two staying), the canvas, the box round what is selected, or the active layer (the first given), which stays. Default: "layers".
         """
     def align_top(self, *, document: int | None = None, layers: list[int] | None = None, to: Literal["layers", "canvas", "selection", "key"] = "layers") -> Any:
         """Line the selected layers' top edges up.
 
         document: The image, by id. Default: the active image.
-        layers: The layers, by id: the first the active one, which they line up to with `to` key. Default: the selected layers.
+        layers: The layers, by id, the first the key they line up to with `to` key: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers, the active one the key.
         to: What they line up with, or spread across: the box round them (aligning one, the canvas; distributing, among themselves, the outermost two staying), the canvas, the box round what is selected, or the active layer (the first given), which stays. Default: "layers".
         """
     def align_vertical_centers(self, *, document: int | None = None, layers: list[int] | None = None, to: Literal["layers", "canvas", "selection", "key"] = "layers") -> Any:
         """Line the selected layers' centers up on a horizontal line.
 
         document: The image, by id. Default: the active image.
-        layers: The layers, by id: the first the active one, which they line up to with `to` key. Default: the selected layers.
+        layers: The layers, by id, the first the key they line up to with `to` key: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers, the active one the key.
         to: What they line up with, or spread across: the box round them (aligning one, the canvas; distributing, among themselves, the outermost two staying), the canvas, the box round what is selected, or the active layer (the first given), which stays. Default: "layers".
         """
     def align_bottom(self, *, document: int | None = None, layers: list[int] | None = None, to: Literal["layers", "canvas", "selection", "key"] = "layers") -> Any:
         """Line the selected layers' bottom edges up.
 
         document: The image, by id. Default: the active image.
-        layers: The layers, by id: the first the active one, which they line up to with `to` key. Default: the selected layers.
+        layers: The layers, by id, the first the key they line up to with `to` key: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers, the active one the key.
         to: What they line up with, or spread across: the box round them (aligning one, the canvas; distributing, among themselves, the outermost two staying), the canvas, the box round what is selected, or the active layer (the first given), which stays. Default: "layers".
         """
     def distribute_horizontal_centers(self, *, document: int | None = None, layers: list[int] | None = None, to: Literal["layers", "canvas", "selection", "key"] = "layers") -> Any:
         """Space the selected layers' centers evenly from side to side.
 
         document: The image, by id. Default: the active image.
-        layers: The layers, by id: the first the active one, which they line up to with `to` key. Default: the selected layers.
+        layers: The layers, by id, the first the key they line up to with `to` key: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers, the active one the key.
         to: What they line up with, or spread across: the box round them (aligning one, the canvas; distributing, among themselves, the outermost two staying), the canvas, the box round what is selected, or the active layer (the first given), which stays. Default: "layers".
         """
     def distribute_vertical_centers(self, *, document: int | None = None, layers: list[int] | None = None, to: Literal["layers", "canvas", "selection", "key"] = "layers") -> Any:
         """Space the selected layers' centers evenly from top to bottom.
 
         document: The image, by id. Default: the active image.
-        layers: The layers, by id: the first the active one, which they line up to with `to` key. Default: the selected layers.
+        layers: The layers, by id, the first the key they line up to with `to` key: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers, the active one the key.
         to: What they line up with, or spread across: the box round them (aligning one, the canvas; distributing, among themselves, the outermost two staying), the canvas, the box round what is selected, or the active layer (the first given), which stays. Default: "layers".
         """
     def distribute_horizontal_space(self, *, document: int | None = None, layers: list[int] | None = None, to: Literal["layers", "canvas", "selection", "key"] = "layers") -> Any:
         """Make the gaps between the selected layers, side to side, all alike.
 
         document: The image, by id. Default: the active image.
-        layers: The layers, by id: the first the active one, which they line up to with `to` key. Default: the selected layers.
+        layers: The layers, by id, the first the key they line up to with `to` key: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers, the active one the key.
         to: What they line up with, or spread across: the box round them (aligning one, the canvas; distributing, among themselves, the outermost two staying), the canvas, the box round what is selected, or the active layer (the first given), which stays. Default: "layers".
         """
     def distribute_vertical_space(self, *, document: int | None = None, layers: list[int] | None = None, to: Literal["layers", "canvas", "selection", "key"] = "layers") -> Any:
         """Make the gaps between the selected layers, top to bottom, all alike.
 
         document: The image, by id. Default: the active image.
-        layers: The layers, by id: the first the active one, which they line up to with `to` key. Default: the selected layers.
+        layers: The layers, by id, the first the key they line up to with `to` key: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers, the active one the key.
         to: What they line up with, or spread across: the box round them (aligning one, the canvas; distributing, among themselves, the outermost two staying), the canvas, the box round what is selected, or the active layer (the first given), which stays. Default: "layers".
         """
     def merge_down(self, *, document: int | None = None, layer: int | None = None) -> Any:
         """Combine the active layer with the layer below it.
 
         document: The image, by id. Default: the active image.
-        layer: The layer, by id. Default: the active layer.
+        layer: The layer, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the active layer.
         """
     def merge_selected(self, *, document: int | None = None, layers: list[int] | None = None) -> Any:
         """Combine the selected layers into one.
 
         document: The image, by id. Default: the active image.
-        layers: The layers, by id. Default: the selected layers.
+        layers: The layers, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers.
         """
     def merge_visible(self, *, document: int | None = None) -> Any:
         """Combine every visible layer into one.
@@ -372,7 +372,7 @@ class Editor:
         """Turn the active group into one pixel layer.
 
         document: The image, by id. Default: the active image.
-        layer: The layer, by id. Default: the active layer.
+        layer: The layer, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the active layer.
         """
     def stamp_visible(self, *, document: int | None = None) -> Any:
         """Add a layer holding everything visible, combined.
@@ -388,26 +388,26 @@ class Editor:
         """Turn the selected layers' images into plain pixels.
 
         document: The image, by id. Default: the active image.
-        layers: The layers, by id. Default: the selected layers.
+        layers: The layers, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers.
         """
     def defringe(self, *, document: int | None = None, layers: list[int] | None = None, width: int | str | Expr = 1) -> Any:
         """Give the selected layers' edge pixels the colour of the pixels further in.
 
         document: The image, by id. Default: the active image.
-        layers: The layers, by id. Default: the selected layers.
+        layers: The layers, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers.
         width: How close to transparency (in pixels, diagonals one) an edge pixel is to be given the colour of those further in. From 1 to 200. Default: 1.
         """
     def remove_black_matte(self, *, document: int | None = None, layers: list[int] | None = None) -> Any:
         """Take black back out of the selected layers' partly transparent edge pixels.
 
         document: The image, by id. Default: the active image.
-        layers: The layers, by id. Default: the selected layers.
+        layers: The layers, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers.
         """
     def remove_white_matte(self, *, document: int | None = None, layers: list[int] | None = None) -> Any:
         """Take white back out of the selected layers' partly transparent edge pixels.
 
         document: The image, by id. Default: the active image.
-        layers: The layers, by id. Default: the selected layers.
+        layers: The layers, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers.
         """
     def select_all(self, *, document: int | None = None) -> Any:
         """Select the whole canvas.
@@ -433,7 +433,7 @@ class Editor:
         """Select the active layer's pixels, each as much as it is opaque.
 
         document: The image, by id. Default: the active image.
-        layer: The layer, by id. Default: the active layer.
+        layer: The layer, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the active layer.
         combine: How it combines with what is selected: in its place, added to it, taken away from it, or keeping only what is in both. Default: "replace".
         """
     def select_subject(self, *, document: int | None = None, combine: Literal["replace", "add", "subtract", "intersect"] = "replace") -> Any:
@@ -446,7 +446,7 @@ class Editor:
         """Erase what is selected on the selected layers.
 
         document: The image, by id. Default: the active image.
-        layers: The layers, by id. Default: the selected layers.
+        layers: The layers, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers.
         """
     def crop_to_selection(self, *, document: int | None = None) -> Any:
         """Make the canvas the rectangle round the selection.
@@ -590,7 +590,7 @@ class Editor:
         """Turn the selected layers so the line measured is level, or plumb.
 
         document: The image, by id. Default: the active image.
-        layers: The layers, by id. Default: the selected layers.
+        layers: The layers, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers.
         """
     def clear_measurement(self, *, document: int | None = None) -> Any:
         """Remove the line the Measure tool measured.
@@ -627,24 +627,24 @@ class Editor:
         document: The image, by id. Default: the active image.
         """
     def toggle_visible(self, *, document: int | None = None, layers: list[int] | None = None, visible: bool | None = None) -> Any:
-        """Show or hide the active layer.
+        """Show or hide the active layer. Here it acts on the layers given, or else on the selected ones: each shown or hidden as visible says, or else the opposite of what it is, all as one step of history (none if nothing changes). Answers with the layers it acted on (layers).
 
         document: The image, by id. Default: the active image.
-        layers: The layers, by id. Default: the selected layers.
+        layers: The layers, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers.
         visible: Shown, or hidden. Default: each the opposite of what it is.
         """
     def toggle_lock(self, *, document: int | None = None, layers: list[int] | None = None, locked: bool | None = None) -> Any:
-        """Protect the active layer from changes.
+        """Protect the active layer from changes. Here it acts on the layers given, or else on the selected ones: each locked or not as locked says, or else the opposite of what it is, all as one step of history (none if nothing changes). Answers with the layers it acted on (layers).
 
         document: The image, by id. Default: the active image.
-        layers: The layers, by id. Default: the selected layers.
+        layers: The layers, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers.
         locked: Locked, or not. Default: each the opposite of what it is.
         """
     def rename(self, *, document: int | None = None, layer: int | None = None, name: str) -> Any:
         """Give the active layer a new name.
 
         document: The image, by id. Default: the active image.
-        layer: The layer, by id. Default: the active layer.
+        layer: The layer, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the active layer.
         name: Its new name.
         """
     def metadata(self, *, document: int | None = None) -> Any:

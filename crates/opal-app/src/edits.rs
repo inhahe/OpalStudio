@@ -237,10 +237,13 @@ impl AppState {
             // A notification's answer nobody reads: what was told stays for the user.
             (Some(a), Ok(())) if !a.call.heard => {
                 let value = (a.with)(self, id);
+                self.layers_back(&a.call);
                 self.answered.push((a.n, Ok(value)));
             }
             (Some(a), Ok(())) => {
+                // Answered with the layers it made or acted on, before the user's are put back.
                 let value = (a.with)(self, id);
+                self.layers_back(&a.call);
                 let (refusals, notes) = self.told_since(told, notice);
                 let answer = if refusals.is_empty() {
                     Ok(crate::api::with_notes(value, notes))
@@ -562,7 +565,7 @@ mod tests {
         let doc = st.active_doc.unwrap();
         let memory = crate::memory::Allowance::now();
         st.edit_later(doc, "Refuse", memory, |_, _, _| Err::<u32, String>("Not this time".into()), |_, _, _| {});
-        let call = crate::api::Calling { name: "refuse".into(), heard: false, view: None };
+        let call = crate::api::Calling { name: "refuse".into(), heard: false, view: None, layers_back: None };
         let answer = Answer { n: 9, call, with: Box::new(|_, _| serde_json::json!({})) };
         st.doc_mut(doc).unwrap().busy.as_mut().unwrap().answer = Some(answer);
         st.finish_edits();
@@ -589,7 +592,7 @@ mod tests {
                 st.message(crate::state::MessageKind::Warning, "Tell", "Worth knowing".to_owned());
             },
         );
-        let call = crate::api::Calling { name: "tell".into(), heard: false, view: None };
+        let call = crate::api::Calling { name: "tell".into(), heard: false, view: None, layers_back: None };
         let answer = Answer { n: 5, call, with: Box::new(|_, _| serde_json::json!({})) };
         st.doc_mut(doc).unwrap().busy.as_mut().unwrap().answer = Some(answer);
         st.finish_edits();
@@ -634,7 +637,7 @@ mod tests {
             |_, _, _| Err::<u32, String>("No".into()),
             |_, _, _| {},
         );
-        let call = crate::api::Calling { name: "refuse".into(), heard: true, view: Some(view) };
+        let call = crate::api::Calling { name: "refuse".into(), heard: true, view: Some(view), layers_back: None };
         st.doc_mut(first).unwrap().busy.as_mut().unwrap().answer =
             Some(Answer { n: 4, call, with: Box::new(|_, _| serde_json::json!({})) });
         st.doc_mut(other).unwrap().select_only(lower);
@@ -653,7 +656,7 @@ mod tests {
             |_, _, _| Err::<u32, String>("No".into()),
             |_, _, _| {},
         );
-        let call = crate::api::Calling { name: "refuse".into(), heard: true, view: Some(view) };
+        let call = crate::api::Calling { name: "refuse".into(), heard: true, view: Some(view), layers_back: None };
         st.doc_mut(first).unwrap().busy.as_mut().unwrap().answer =
             Some(Answer { n: 5, call, with: Box::new(|_, _| serde_json::json!({})) });
         st.show_doc(other);

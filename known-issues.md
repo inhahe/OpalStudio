@@ -129,15 +129,6 @@ bounds alone, which gives much finer edges on a large picture; `API.md` does not
 without), and say in the method's help that within a selection the model sees only its
 bounds.
 
-## `toggle_visible` with `layers` given changes which layers are selected
-
-`crates/opal-app/src/api.rs` (where a command given `layers` acts on them; the exact place
-not yet looked at). Hiding and showing layers by id from a script left a different layer
-selected afterwards (`Fill`, of `Alice`/`Fill`/`Background`). Showing or hiding a layer
-from a script must not move the user's layer selection. **Fix:** act on the layers given
-without selecting them (or put the selection back), with a test that the selection is
-unchanged.
-
 ## The `image` query shows no region, and nothing shows the selection
 
 `crates/opal-app/src/api.rs` (`image`, ~line 4037: the whole canvas or a layer, scaled to

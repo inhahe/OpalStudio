@@ -124,7 +124,7 @@ Copy what is selected on the selected layers, then erase it.
 | Parameter | Kind | |
 |---|---|---|
 | `document` | document | The image, by id. Default: the active image. |
-| `layers` | layers | The layers, by id. Default: the selected layers. |
+| `layers` | layers | The layers, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers. |
 
 ### `copy`
 
@@ -217,7 +217,7 @@ Move, scale and rotate the selected layers with a box. The box is applied at onc
 | Parameter | Kind | |
 |---|---|---|
 | `document` | document | The image, by id. Default: the active image. |
-| `layers` | layers | The layers, by id. Default: the selected layers. |
+| `layers` | layers | The layers, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers. |
 | `x` | length | Where the box's anchor point (its top-left corner, unless anchor says) goes, across from the point from_layer and from_anchor give (the canvas's top-left corner, unless they say). From -10000000.0 to 10000000.0 pixels. Default: where the box is. |
 | `y` | length | Where the box's anchor point (its top-left corner, unless anchor says) goes, down from the point from_layer and from_anchor give (the canvas's top-left corner, unless they say). From -10000000.0 to 10000000.0 pixels. Default: where the box is. |
 | `width` | length | The box's width. From 0.01 to 1000000.0 pixels. Default: in proportion to the height given, or as it is. |
@@ -236,7 +236,7 @@ Do to the selected layers what the last Transform did.
 | Parameter | Kind | |
 |---|---|---|
 | `document` | document | The image, by id. Default: the active image. |
-| `layers` | layers | The layers, by id. Default: the selected layers. |
+| `layers` | layers | The layers, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers. |
 
 ### `transform_again_copy`
 
@@ -245,7 +245,7 @@ Copy the selected layers and do to the copies what the last Transform did.
 | Parameter | Kind | |
 |---|---|---|
 | `document` | document | The image, by id. Default: the active image. |
-| `layers` | layers | The layers, by id. Default: the selected layers. |
+| `layers` | layers | The layers, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers. |
 
 ### `reapply_placement`
 
@@ -254,7 +254,7 @@ Place the active layer again as what it was placed by says, now.
 | Parameter | Kind | |
 |---|---|---|
 | `document` | document | The image, by id. Default: the active image. |
-| `layer` | layer | The layer, by id. Default: the active layer. |
+| `layer` | layer | The layer, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the active layer. |
 
 ### `reapply_all_placements`
 
@@ -289,7 +289,7 @@ Copy the selected layers.
 | Parameter | Kind | |
 |---|---|---|
 | `document` | document | The image, by id. Default: the active image. |
-| `layers` | layers | The layers, by id. Default: the selected layers. |
+| `layers` | layers | The layers, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers. |
 
 ### `layer_via_copy`
 
@@ -298,7 +298,7 @@ Put what is selected on the selected layers on a layer of its own (Ctrl+J).
 | Parameter | Kind | |
 |---|---|---|
 | `document` | document | The image, by id. Default: the active image. |
-| `layers` | layers | The layers, by id. Default: the selected layers. |
+| `layers` | layers | The layers, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers. |
 
 ### `layer_via_cut`
 
@@ -307,7 +307,7 @@ Move what is selected on the selected layers onto a layer of its own.
 | Parameter | Kind | |
 |---|---|---|
 | `document` | document | The image, by id. Default: the active image. |
-| `layers` | layers | The layers, by id. Default: the selected layers. |
+| `layers` | layers | The layers, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers. |
 
 ### `group_layers`
 
@@ -316,7 +316,7 @@ Put the selected layers into a new group.
 | Parameter | Kind | |
 |---|---|---|
 | `document` | document | The image, by id. Default: the active image. |
-| `layers` | layers | The layers, by id. Default: the selected layers. |
+| `layers` | layers | The layers, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers. |
 
 ### `delete_layer`
 
@@ -325,7 +325,7 @@ Remove the selected layers.
 | Parameter | Kind | |
 |---|---|---|
 | `document` | document | The image, by id. Default: the active image. |
-| `layers` | layers | The layers, by id. Default: the selected layers. |
+| `layers` | layers | The layers, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers. |
 
 ### `move_up`
 
@@ -334,7 +334,7 @@ Move the active layer one place up.
 | Parameter | Kind | |
 |---|---|---|
 | `document` | document | The image, by id. Default: the active image. |
-| `layer` | layer | The layer, by id. Default: the active layer. |
+| `layer` | layer | The layer, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the active layer. |
 
 ### `move_down`
 
@@ -343,7 +343,7 @@ Move the active layer one place down.
 | Parameter | Kind | |
 |---|---|---|
 | `document` | document | The image, by id. Default: the active image. |
-| `layer` | layer | The layer, by id. Default: the active layer. |
+| `layer` | layer | The layer, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the active layer. |
 
 ### `bring_to_front`
 
@@ -352,7 +352,7 @@ Move the selected layers to the top of their group.
 | Parameter | Kind | |
 |---|---|---|
 | `document` | document | The image, by id. Default: the active image. |
-| `layers` | layers | The layers, by id. Default: the selected layers. |
+| `layers` | layers | The layers, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers. |
 
 ### `send_to_back`
 
@@ -361,7 +361,7 @@ Move the selected layers to the bottom of their group.
 | Parameter | Kind | |
 |---|---|---|
 | `document` | document | The image, by id. Default: the active image. |
-| `layers` | layers | The layers, by id. Default: the selected layers. |
+| `layers` | layers | The layers, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers. |
 
 ### `reverse_layers`
 
@@ -370,7 +370,7 @@ Turn the selected layers' order round.
 | Parameter | Kind | |
 |---|---|---|
 | `document` | document | The image, by id. Default: the active image. |
-| `layers` | layers | The layers, by id. Default: the selected layers. |
+| `layers` | layers | The layers, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers. |
 
 ### `select_all_layers`
 
@@ -395,7 +395,7 @@ Line the selected layers' left edges up.
 | Parameter | Kind | |
 |---|---|---|
 | `document` | document | The image, by id. Default: the active image. |
-| `layers` | layers | The layers, by id: the first the active one, which they line up to with `to` key. Default: the selected layers. |
+| `layers` | layers | The layers, by id, the first the key they line up to with `to` key: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers, the active one the key. |
 | `to` | `layers`, `canvas`, `selection`, `key` | What they line up with, or spread across: the box round them (aligning one, the canvas; distributing, among themselves, the outermost two staying), the canvas, the box round what is selected, or the active layer (the first given), which stays. Default: "layers". |
 
 ### `align_horizontal_centers`
@@ -405,7 +405,7 @@ Line the selected layers' centers up on a vertical line.
 | Parameter | Kind | |
 |---|---|---|
 | `document` | document | The image, by id. Default: the active image. |
-| `layers` | layers | The layers, by id: the first the active one, which they line up to with `to` key. Default: the selected layers. |
+| `layers` | layers | The layers, by id, the first the key they line up to with `to` key: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers, the active one the key. |
 | `to` | `layers`, `canvas`, `selection`, `key` | What they line up with, or spread across: the box round them (aligning one, the canvas; distributing, among themselves, the outermost two staying), the canvas, the box round what is selected, or the active layer (the first given), which stays. Default: "layers". |
 
 ### `align_right`
@@ -415,7 +415,7 @@ Line the selected layers' right edges up.
 | Parameter | Kind | |
 |---|---|---|
 | `document` | document | The image, by id. Default: the active image. |
-| `layers` | layers | The layers, by id: the first the active one, which they line up to with `to` key. Default: the selected layers. |
+| `layers` | layers | The layers, by id, the first the key they line up to with `to` key: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers, the active one the key. |
 | `to` | `layers`, `canvas`, `selection`, `key` | What they line up with, or spread across: the box round them (aligning one, the canvas; distributing, among themselves, the outermost two staying), the canvas, the box round what is selected, or the active layer (the first given), which stays. Default: "layers". |
 
 ### `align_top`
@@ -425,7 +425,7 @@ Line the selected layers' top edges up.
 | Parameter | Kind | |
 |---|---|---|
 | `document` | document | The image, by id. Default: the active image. |
-| `layers` | layers | The layers, by id: the first the active one, which they line up to with `to` key. Default: the selected layers. |
+| `layers` | layers | The layers, by id, the first the key they line up to with `to` key: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers, the active one the key. |
 | `to` | `layers`, `canvas`, `selection`, `key` | What they line up with, or spread across: the box round them (aligning one, the canvas; distributing, among themselves, the outermost two staying), the canvas, the box round what is selected, or the active layer (the first given), which stays. Default: "layers". |
 
 ### `align_vertical_centers`
@@ -435,7 +435,7 @@ Line the selected layers' centers up on a horizontal line.
 | Parameter | Kind | |
 |---|---|---|
 | `document` | document | The image, by id. Default: the active image. |
-| `layers` | layers | The layers, by id: the first the active one, which they line up to with `to` key. Default: the selected layers. |
+| `layers` | layers | The layers, by id, the first the key they line up to with `to` key: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers, the active one the key. |
 | `to` | `layers`, `canvas`, `selection`, `key` | What they line up with, or spread across: the box round them (aligning one, the canvas; distributing, among themselves, the outermost two staying), the canvas, the box round what is selected, or the active layer (the first given), which stays. Default: "layers". |
 
 ### `align_bottom`
@@ -445,7 +445,7 @@ Line the selected layers' bottom edges up.
 | Parameter | Kind | |
 |---|---|---|
 | `document` | document | The image, by id. Default: the active image. |
-| `layers` | layers | The layers, by id: the first the active one, which they line up to with `to` key. Default: the selected layers. |
+| `layers` | layers | The layers, by id, the first the key they line up to with `to` key: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers, the active one the key. |
 | `to` | `layers`, `canvas`, `selection`, `key` | What they line up with, or spread across: the box round them (aligning one, the canvas; distributing, among themselves, the outermost two staying), the canvas, the box round what is selected, or the active layer (the first given), which stays. Default: "layers". |
 
 ### `distribute_horizontal_centers`
@@ -455,7 +455,7 @@ Space the selected layers' centers evenly from side to side.
 | Parameter | Kind | |
 |---|---|---|
 | `document` | document | The image, by id. Default: the active image. |
-| `layers` | layers | The layers, by id: the first the active one, which they line up to with `to` key. Default: the selected layers. |
+| `layers` | layers | The layers, by id, the first the key they line up to with `to` key: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers, the active one the key. |
 | `to` | `layers`, `canvas`, `selection`, `key` | What they line up with, or spread across: the box round them (aligning one, the canvas; distributing, among themselves, the outermost two staying), the canvas, the box round what is selected, or the active layer (the first given), which stays. Default: "layers". |
 
 ### `distribute_vertical_centers`
@@ -465,7 +465,7 @@ Space the selected layers' centers evenly from top to bottom.
 | Parameter | Kind | |
 |---|---|---|
 | `document` | document | The image, by id. Default: the active image. |
-| `layers` | layers | The layers, by id: the first the active one, which they line up to with `to` key. Default: the selected layers. |
+| `layers` | layers | The layers, by id, the first the key they line up to with `to` key: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers, the active one the key. |
 | `to` | `layers`, `canvas`, `selection`, `key` | What they line up with, or spread across: the box round them (aligning one, the canvas; distributing, among themselves, the outermost two staying), the canvas, the box round what is selected, or the active layer (the first given), which stays. Default: "layers". |
 
 ### `distribute_horizontal_space`
@@ -475,7 +475,7 @@ Make the gaps between the selected layers, side to side, all alike.
 | Parameter | Kind | |
 |---|---|---|
 | `document` | document | The image, by id. Default: the active image. |
-| `layers` | layers | The layers, by id: the first the active one, which they line up to with `to` key. Default: the selected layers. |
+| `layers` | layers | The layers, by id, the first the key they line up to with `to` key: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers, the active one the key. |
 | `to` | `layers`, `canvas`, `selection`, `key` | What they line up with, or spread across: the box round them (aligning one, the canvas; distributing, among themselves, the outermost two staying), the canvas, the box round what is selected, or the active layer (the first given), which stays. Default: "layers". |
 
 ### `distribute_vertical_space`
@@ -485,7 +485,7 @@ Make the gaps between the selected layers, top to bottom, all alike.
 | Parameter | Kind | |
 |---|---|---|
 | `document` | document | The image, by id. Default: the active image. |
-| `layers` | layers | The layers, by id: the first the active one, which they line up to with `to` key. Default: the selected layers. |
+| `layers` | layers | The layers, by id, the first the key they line up to with `to` key: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers, the active one the key. |
 | `to` | `layers`, `canvas`, `selection`, `key` | What they line up with, or spread across: the box round them (aligning one, the canvas; distributing, among themselves, the outermost two staying), the canvas, the box round what is selected, or the active layer (the first given), which stays. Default: "layers". |
 
 ### `merge_down`
@@ -495,7 +495,7 @@ Combine the active layer with the layer below it.
 | Parameter | Kind | |
 |---|---|---|
 | `document` | document | The image, by id. Default: the active image. |
-| `layer` | layer | The layer, by id. Default: the active layer. |
+| `layer` | layer | The layer, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the active layer. |
 
 ### `merge_selected`
 
@@ -504,7 +504,7 @@ Combine the selected layers into one.
 | Parameter | Kind | |
 |---|---|---|
 | `document` | document | The image, by id. Default: the active image. |
-| `layers` | layers | The layers, by id. Default: the selected layers. |
+| `layers` | layers | The layers, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers. |
 
 ### `merge_visible`
 
@@ -521,7 +521,7 @@ Turn the active group into one pixel layer.
 | Parameter | Kind | |
 |---|---|---|
 | `document` | document | The image, by id. Default: the active image. |
-| `layer` | layer | The layer, by id. Default: the active layer. |
+| `layer` | layer | The layer, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the active layer. |
 
 ### `stamp_visible`
 
@@ -546,7 +546,7 @@ Turn the selected layers' images into plain pixels.
 | Parameter | Kind | |
 |---|---|---|
 | `document` | document | The image, by id. Default: the active image. |
-| `layers` | layers | The layers, by id. Default: the selected layers. |
+| `layers` | layers | The layers, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers. |
 
 ### `defringe`
 
@@ -555,7 +555,7 @@ Give the selected layers' edge pixels the colour of the pixels further in.
 | Parameter | Kind | |
 |---|---|---|
 | `document` | document | The image, by id. Default: the active image. |
-| `layers` | layers | The layers, by id. Default: the selected layers. |
+| `layers` | layers | The layers, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers. |
 | `width` | int | How close to transparency (in pixels, diagonals one) an edge pixel is to be given the colour of those further in. From 1 to 200. Default: 1. |
 
 ### `remove_black_matte`
@@ -565,7 +565,7 @@ Take black back out of the selected layers' partly transparent edge pixels.
 | Parameter | Kind | |
 |---|---|---|
 | `document` | document | The image, by id. Default: the active image. |
-| `layers` | layers | The layers, by id. Default: the selected layers. |
+| `layers` | layers | The layers, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers. |
 
 ### `remove_white_matte`
 
@@ -574,7 +574,7 @@ Take white back out of the selected layers' partly transparent edge pixels.
 | Parameter | Kind | |
 |---|---|---|
 | `document` | document | The image, by id. Default: the active image. |
-| `layers` | layers | The layers, by id. Default: the selected layers. |
+| `layers` | layers | The layers, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers. |
 
 ### `select_all`
 
@@ -615,7 +615,7 @@ Select the active layer's pixels, each as much as it is opaque.
 | Parameter | Kind | |
 |---|---|---|
 | `document` | document | The image, by id. Default: the active image. |
-| `layer` | layer | The layer, by id. Default: the active layer. |
+| `layer` | layer | The layer, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the active layer. |
 | `combine` | `replace`, `add`, `subtract`, `intersect` | How it combines with what is selected: in its place, added to it, taken away from it, or keeping only what is in both. Default: "replace". |
 
 ### `select_subject`
@@ -634,7 +634,7 @@ Erase what is selected on the selected layers.
 | Parameter | Kind | |
 |---|---|---|
 | `document` | document | The image, by id. Default: the active image. |
-| `layers` | layers | The layers, by id. Default: the selected layers. |
+| `layers` | layers | The layers, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers. |
 
 ### `crop_to_selection`
 
@@ -835,7 +835,7 @@ Turn the selected layers so the line measured is level, or plumb.
 | Parameter | Kind | |
 |---|---|---|
 | `document` | document | The image, by id. Default: the active image. |
-| `layers` | layers | The layers, by id. Default: the selected layers. |
+| `layers` | layers | The layers, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers. |
 
 ### `clear_measurement`
 
@@ -895,22 +895,22 @@ Mirror the whole image top to bottom.
 
 ### `toggle_visible`
 
-Show or hide the active layer.
+Show or hide the active layer. Here it acts on the layers given, or else on the selected ones: each shown or hidden as visible says, or else the opposite of what it is, all as one step of history (none if nothing changes). Answers with the layers it acted on (layers).
 
 | Parameter | Kind | |
 |---|---|---|
 | `document` | document | The image, by id. Default: the active image. |
-| `layers` | layers | The layers, by id. Default: the selected layers. |
+| `layers` | layers | The layers, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers. |
 | `visible` | bool | Shown, or hidden. Default: each the opposite of what it is. |
 
 ### `toggle_lock`
 
-Protect the active layer from changes.
+Protect the active layer from changes. Here it acts on the layers given, or else on the selected ones: each locked or not as locked says, or else the opposite of what it is, all as one step of history (none if nothing changes). Answers with the layers it acted on (layers).
 
 | Parameter | Kind | |
 |---|---|---|
 | `document` | document | The image, by id. Default: the active image. |
-| `layers` | layers | The layers, by id. Default: the selected layers. |
+| `layers` | layers | The layers, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers. |
 | `locked` | bool | Locked, or not. Default: each the opposite of what it is. |
 
 ### `rename`
@@ -920,7 +920,7 @@ Give the active layer a new name.
 | Parameter | Kind | |
 |---|---|---|
 | `document` | document | The image, by id. Default: the active image. |
-| `layer` | layer | The layer, by id. Default: the active layer. |
+| `layer` | layer | The layer, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the active layer. |
 | `name` (required) | text | Its new name. |
 
 ### `set_metadata`
