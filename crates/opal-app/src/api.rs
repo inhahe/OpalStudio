@@ -3426,7 +3426,7 @@ impl AppState {
                 }
                 let n = self.later_answer();
                 let groups = self.active().map(|d| d.groups.clone()).unwrap_or_default();
-                self.open_as_layers_later(paths, Some((n, groups)), args.above(), ctx);
+                self.open_as_layers_later(paths, self.active_doc, Some((n, groups)), args.above(), ctx);
                 Reply::Later(n)
             }
             Cmd::Open => {
@@ -3653,7 +3653,7 @@ impl AppState {
                 let n = self.later_answer();
                 let groups = self.active().map(|d| d.groups.clone()).unwrap_or_default();
                 let apply = crate::state::PasteAnswer { n, place, into_active: into, layer, groups };
-                self.place_later(args.path("path"), name, print_size, Some(apply), ctx);
+                self.place_later(args.path("path"), self.active_doc, name, print_size, Some(apply), ctx);
                 Reply::Later(n)
             }
             Cmd::Transform => {

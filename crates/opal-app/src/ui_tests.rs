@@ -3589,6 +3589,47 @@ fn place_puts_the_file_into_the_image_it_was_asked_from() {
 }
 
 #[test]
+fn files_chosen_for_an_image_go_where_they_were_asked_for_or_the_user_is_told_why_not() {
+    let _gpu = gpu_lock();
+    let mut h = harness();
+    let folder = crate::state::testing::folder();
+    let photo = folder.path().join("photo.png");
+    image::RgbaImage::from_pixel(6, 4, image::Rgba([9, 99, 199, 255])).save(&photo).unwrap();
+    let read = |h: &mut Harness<'static, OpalApp>| {
+        h.run();
+        for _ in 0..500 {
+            if !h.state().state().reading_files() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            h.run();
+        }
+    };
+    // Open as Layers with no image open: of a new image, though one is made active while the
+    // dialog is open (a file read meanwhile, say).
+    h.state_mut().state_mut().hold_file_dialogs = true;
+    command(&mut h, Cmd::OpenAsLayers);
+    new_image(&mut h, 32, 32, opal_core::units::DEFAULT_PPI);
+    let st = h.state_mut().state_mut();
+    let meanwhile = st.active_doc.unwrap();
+    crate::file_dialog::testing::answer_now(st, vec![photo.clone()]);
+    read(&mut h);
+    let st = h.state().state();
+    assert_eq!(st.docs.len(), 2, "the files chosen were opened nowhere");
+    assert_eq!(st.doc(meanwhile).unwrap().doc().layers.len(), 1, "opened as layers of the image made meanwhile");
+    // Place into an image closed while its dialog was open (nothing should close it): the
+    // user is told.
+    command(&mut h, Cmd::Place);
+    let st = h.state_mut().state_mut();
+    let into = st.active_doc.unwrap();
+    st.close_now(into);
+    crate::file_dialog::testing::answer_now(st, vec![photo]);
+    read(&mut h);
+    let st = h.state().state();
+    assert!(st.messages.iter().any(|m| m.body.contains("closed")), "nothing said: {:?}", st.messages);
+}
+
+#[test]
 fn a_button_held_as_a_file_dialog_opened_is_let_go_once_it_closes() {
     let _gpu = gpu_lock();
     let mut h = harness();

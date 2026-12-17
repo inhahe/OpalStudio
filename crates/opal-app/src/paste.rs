@@ -531,17 +531,18 @@ impl AppState {
     }
 
     /// [`layers_read`](Self::layers_read), the files read on a worker thread (see
-    /// [`read_then`](Self::read_then)), into the image active now (or a new one, if none is
-    /// open now, whatever is active once they are read). For call `answer`, answers with the image, the layers and what reading said;
-    /// else tells the user what should be said.
+    /// [`read_then`](Self::read_then)), into image `target` (none: a new one, whatever is
+    /// active once they are read), made the active one again then; if it is closed before,
+    /// nowhere, saying so. For call `answer`, answers with the image, the layers and what
+    /// reading said; else tells the user what should be said.
     pub(crate) fn open_as_layers_later(
         &mut self,
         paths: Vec<std::path::PathBuf>,
+        target: Option<DocId>,
         answer: Option<(u64, Vec<u64>)>,
         above: Option<LayerId>,
         ctx: &egui::Context,
     ) {
-        let target = self.active_doc;
         // A notification's answer nobody reads: what reading says goes to the user.
         let scripted = answer.is_some() && self.calling.as_ref().is_none_or(|c| c.heard);
         let then: crate::opening::Then = Box::new(move |st: &mut AppState, read| {
@@ -588,11 +589,13 @@ impl AppState {
     }
 
     /// [`place_imported`](Self::place_imported), the file read on a worker thread (see
-    /// [`read_then`](Self::read_then)), into the image active now; then `apply` (a script's
-    /// call, answered with what applying gives), or telling the user what should be said.
+    /// [`read_then`](Self::read_then)), into image `into`, made the active one again then (if
+    /// it is closed before, nowhere, saying so); then `apply` (a script's call, answered with
+    /// what applying gives), or telling the user what should be said.
     pub(crate) fn place_later(
         &mut self,
         path: std::path::PathBuf,
+        into: Option<DocId>,
         name: Option<String>,
         print_size: bool,
         apply: Option<PasteAnswer>,
@@ -601,7 +604,7 @@ impl AppState {
         let answer = apply.as_ref().map(|a| (a.n, a.groups.clone()));
         let heard = self.calling.as_ref().is_none_or(|c| c.heard);
         // (Place needs an image, which its availability sees to; a call is answered still.)
-        let Some(target) = self.active_doc else {
+        let Some(target) = into else {
             if let Some((n, _)) = answer {
                 self.answered.push((n, Err("place: no image is open to place it in.".into())));
             }

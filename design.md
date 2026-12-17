@@ -3811,7 +3811,10 @@ dialog owned by a window is modal to it: the system keeps it in front of the win
 disables the window while it is open. Its answer is taken in a later frame
 (`poll_file_dialog`, from `logic`, which the dialog's end wakes) and acted on as its purpose
 says (an export as the Export dialog was left; Place and Open as Layers into the image they
-were asked from, made the active one again should anything have changed it). One is open at a
+were asked from, which their purpose carries to the read (`place_later`,
+`open_as_layers_later`), made the active one again once the file is read should anything
+have changed it, the user told if it was closed meanwhile; Open as Layers asked with no
+image open, into a new one, whatever is active by then). One is open at a
 time: commands queued in a frame after one that opened a dialog of any kind (a file dialog,
 Resize Image, a message saying why a command could not run) wait for it to close, as what
 they do could change what it acts on (Close, the image the dialog resizes) or ask for a

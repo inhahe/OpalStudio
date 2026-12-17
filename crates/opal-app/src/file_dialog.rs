@@ -31,7 +31,7 @@ pub enum Purpose {
     /// An image to open as a reference.
     OpenReference,
     /// Images to open as layers of image `into`, the active one when asked (none: of a new
-    /// image).
+    /// image, whatever is active once they are chosen).
     OpenAsLayers { into: Option<DocId> },
     /// An image to place in image `into`, the active one when asked.
     Place { into: DocId },
@@ -126,16 +126,14 @@ impl AppState {
                 }
             }
             Purpose::OpenAsLayers { into } => {
-                if !paths.is_empty() && self.back_on(into) {
-                    self.open_as_layers_later(paths, None, None, ctx);
+                if !paths.is_empty() {
+                    self.open_as_layers_later(paths, into, None, None, ctx);
                 }
             }
             Purpose::Place { into } => {
-                if let Some(path) = first
-                    && self.back_on(Some(into))
-                {
+                if let Some(path) = first {
                     let print_size = self.prefs.bool("transform.place_print_size");
-                    self.place_later(path, None, print_size, None, ctx);
+                    self.place_later(path, Some(into), None, print_size, None, ctx);
                 }
             }
             Purpose::RunScript => {
@@ -155,24 +153,6 @@ impl AppState {
                     self.export_chosen(&spec, path, ctx);
                 }
             }
-        }
-    }
-}
-
-impl AppState {
-    /// Makes image `into` the active one again, if it is not (nothing should have changed it
-    /// while a dialog acting on it was open: see `dialog_open`); whether it is still open.
-    /// (None, no image: whether none is active still.)
-    fn back_on(&mut self, into: Option<DocId>) -> bool {
-        match into {
-            Some(id) if self.doc(id).is_none() => false,
-            Some(id) => {
-                if self.active_doc != Some(id) {
-                    self.show_doc(id);
-                }
-                true
-            }
-            None => self.active_doc.is_none(),
         }
     }
 }

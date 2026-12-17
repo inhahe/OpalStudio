@@ -339,7 +339,7 @@ mod tests {
         let mut st = image();
         let ctx = egui::Context::default();
         let path = png("closed.png");
-        st.place_later(path.clone(), None, false, None, &ctx);
+        st.place_later(path.clone(), st.active_doc, None, false, None, &ctx);
         let id = st.active_doc.unwrap();
         st.close_now(id);
         read(&mut st);
@@ -379,7 +379,7 @@ mod tests {
         let mut st = AppState::new();
         let ctx = egui::Context::default();
         let path = png("layers-new.png");
-        st.open_as_layers_later(vec![path.clone()], None, None, &ctx);
+        st.open_as_layers_later(vec![path.clone()], st.active_doc, None, None, &ctx);
         // An image made meanwhile: the user's work, which the layers stay out of.
         st.create_image(&NewImage { width: 40, height: 30, background: Background::White, resolution: 72.0 });
         let made = st.active_doc.unwrap();
@@ -453,7 +453,7 @@ mod tests {
             groups: Vec::new(),
         });
         let path = png("nowhere.png");
-        st.place_later(path.clone(), None, false, apply, &ctx);
+        st.place_later(path.clone(), st.active_doc, None, false, apply, &ctx);
         std::fs::remove_file(&path).ok();
         assert!(matches!(st.answered.last(), Some((3, Err(_)))), "{:?}", st.answered);
         assert!(!st.reading_files());
