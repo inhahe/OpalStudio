@@ -311,8 +311,9 @@ pub mod testing {
 
     /// How much memory the computer is to seem to have free when measured: what a test set
     /// ([`computer_short`]), else `OPAL_TEST_COMPUTER_FREE` (bytes), which runs every test as
-    /// if the computer were short of memory (none may depend on what it has); else the
-    /// system's own figure (`None`).
+    /// if the computer were short of memory; else the system's own figure (`None`). Tests take
+    /// their figures from `SYSTEM`, not from this (only the test of measuring reads it): both
+    /// are how that is checked, every test passing with the computer seeming short.
     pub(super) fn computer_free() -> Option<u64> {
         let set = *COMPUTER_FREE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         set.or_else(|| std::env::var("OPAL_TEST_COMPUTER_FREE").ok()?.trim().parse().ok())
@@ -368,8 +369,8 @@ mod tests {
 
     #[test]
     fn what_a_test_is_let_do_does_not_hang_on_what_the_computer_has_free() {
-        // The computer short of memory, as on 2026-12-16 with other programs holding most of
-        // it: work a test asks for is let in all the same, as the tests' own figures say.
+        // The computer short of memory: work a test asks for is let in all the same, as the
+        // tests' own figures say, not the computer's.
         let short = testing::computer_short(512 << 10);
         let mut work = Allowance::now();
         let admitted = work.take(Need::at_once(64 << 20)).and_then(|()| Measure::here().check(64 << 20));

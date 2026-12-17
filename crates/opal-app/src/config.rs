@@ -58,10 +58,14 @@ pub fn note_program() {
 /// apart from the user's), else the per-user configuration folder. Beside the settings it
 /// holds what scripts find the editor by (`api.json`) and the rest the editor keeps there.
 pub fn settings_dir() -> Option<PathBuf> {
-    match std::env::var_os("OPAL_STUDIO_SETTINGS").filter(|d| !d.is_empty()) {
-        Some(dir) => Some(std::path::absolute(&dir).unwrap_or_else(|_| dir.into())),
-        None => directories::ProjectDirs::from("", "", "Opal Studio").map(|d| d.config_dir().to_path_buf()),
-    }
+    settings_dir_given()
+        .or_else(|| directories::ProjectDirs::from("", "", "Opal Studio").map(|d| d.config_dir().to_path_buf()))
+}
+
+/// The settings folder `OPAL_STUDIO_SETTINGS` names, if it names one (made absolute).
+pub fn settings_dir_given() -> Option<PathBuf> {
+    let dir = std::env::var_os("OPAL_STUDIO_SETTINGS").filter(|d| !d.is_empty())?;
+    Some(std::path::absolute(&dir).unwrap_or_else(|_| dir.into()))
 }
 
 /// Where the settings are kept: `settings.json` in the settings folder.

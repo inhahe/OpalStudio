@@ -15,8 +15,8 @@ use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GW_OWNER, GetWindow, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, PostMessageW,
-    SW_MINIMIZE, ShowWindow, WM_CLOSE,
+    EnumWindows, GW_OWNER, GetWindow, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible,
+    PostMessageW, SW_MINIMIZE, ShowWindow, WM_CLOSE,
 };
 
 /// The editor started, stopped when dropped (whether the test passed or not).
@@ -92,6 +92,13 @@ impl Client {
         let hello = client.ask("hello", json!({ "token": info["token"] }));
         assert!(hello.get("result").is_some(), "{hello}");
         client
+    }
+
+    /// Sends `method` with `params` as a notification, which is not answered.
+    fn notify(&mut self, method: &str, params: Value) {
+        let line = json!({ "jsonrpc": "2.0", "method": method, "params": params }).to_string();
+        let conn = self.conn.as_mut().expect("a call before was never answered");
+        conn.get_mut().write_all(format!("{line}\n").as_bytes()).expect("sent");
     }
 
     /// Calls `method` with `params`, and waits for its answer, a few seconds at most: what a
@@ -178,8 +185,15 @@ fn a_minimized_editor_answers_calls_and_opens_files_handed_to_it() {
     assert_eq!(docs["result"].as_array().map(Vec::len), Some(2), "{docs}");
     assert!(minimized(window), "the window had to be shown for the calls to be answered");
     // Another editor started with a file hands it to this one, which opens it and comes back.
-    let mut second = start(settings.path(), &[&handed]);
-    let ended = second.wait().expect("ended");
+    let mut second = Editor(start(settings.path(), &[&handed]));
+    let until = Instant::now() + Duration::from_secs(30);
+    let ended = loop {
+        if let Some(status) = second.0.try_wait().unwrap() {
+            break status;
+        }
+        assert!(Instant::now() < until, "the editor started with a file did not hand it over and end");
+        std::thread::sleep(Duration::from_millis(50));
+    };
     assert!(ended.success(), "the editor handed the file ended with {ended}");
     wait_for(&mut editor, Duration::from_secs(10), "the file handed over was opened", || {
         let docs = client.ask("documents", json!({}));
@@ -197,9 +211,27 @@ fn closing_a_minimized_editor_with_unsaved_images_asks_first() {
     // As the taskbar's Close window does.
     // SAFETY: a window handle the system gave, of a process this test started.
     unsafe { PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0)) }.expect("posted");
+    // (A window closed is not minimized either: wait_for fails once the editor has ended.)
+    std::thread::sleep(Duration::from_secs(1));
     wait_for(&mut editor, Duration::from_secs(5), "the window came back to ask", || {
-        (!minimized(window)).then_some(())
+        // SAFETY: a plain query of a window handle the system gave; false once it has gone.
+        let there = unsafe { IsWindow(Some(window)) }.as_bool();
+        (there && !minimized(window)).then_some(())
     });
     std::thread::sleep(Duration::from_secs(1));
     assert!(editor.0.try_wait().unwrap().is_none(), "it closed, the unsaved image lost");
+}
+
+#[test]
+fn a_dialog_opened_while_minimized_brings_the_window_up() {
+    let settings = tempfile::Builder::new().prefix("opal-window-test-").tempdir().unwrap();
+    let (mut editor, window, mut client) = minimized_editor(settings.path());
+    let blank = json!({ "width": 20, "height": 10, "background": "transparent" });
+    assert!(client.ask("new", blank).get("result").is_some());
+    // What a notification has to say (here, that there is nothing to crop to) is told in a
+    // dialog, which holds every call after it up till answered: the window comes up to show it.
+    client.notify("crop_to_content", json!({}));
+    wait_for(&mut editor, Duration::from_secs(5), "the window came up for the dialog", || {
+        (!minimized(window)).then_some(())
+    });
 }

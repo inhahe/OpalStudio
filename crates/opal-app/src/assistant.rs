@@ -42,11 +42,17 @@ fn contents(ui: &mut egui::Ui, st: &mut AppState) {
     ui.add_space(8.0);
     ui.label(RichText::new("Clients that start their servers").strong());
     let exe = std::env::current_exe().map_or_else(|_| "opal-studio.exe".to_owned(), |p| p.display().to_string());
+    // An editor started with a settings folder of its own: the shim told to find it there.
+    let own = crate::config::settings_dir_given().map(|d| d.display().to_string());
+    let env = own.as_ref().map_or_else(String::new, |d| format!("-e OPAL_STUDIO_SETTINGS=\"{d}\" "));
     ui.label(RichText::new("Claude Code:").color(weak));
-    copyable(ui, &format!("claude mcp add opal-studio -- \"{exe}\" --mcp"));
+    copyable(ui, &format!("claude mcp add opal-studio {env}-- \"{exe}\" --mcp"));
     ui.label(RichText::new("Others, in their MCP settings:").color(weak));
-    let config = serde_json::json!({ "mcpServers": { "opal-studio": { "command": exe, "args": ["--mcp"] } } });
-    copyable(ui, &config.to_string());
+    let mut server = serde_json::json!({ "command": exe, "args": ["--mcp"] });
+    if let Some(d) = own {
+        server["env"] = serde_json::json!({ "OPAL_STUDIO_SETTINGS": d });
+    }
+    copyable(ui, &serde_json::json!({ "mcpServers": { "opal-studio": server } }).to_string());
     ui.add_space(8.0);
     ui.label(RichText::new("Clients that connect by URL").strong());
     let mut serve = st.prefs.bool("scripting.mcp_http");

@@ -449,12 +449,12 @@ mod tests {
     fn a_place_asked_for_with_no_image_open_is_answered() {
         let mut st = AppState::new();
         let ctx = egui::Context::default();
-        let apply = Some(crate::paste::PlaceAnswer {
+        let apply = Some(crate::state::PasteAnswer {
             n: 3,
-            groups: Vec::new(),
             place: crate::api::BoxArgs::default(),
-            into: false,
+            into_active: false,
             layer: None,
+            groups: Vec::new(),
         });
         let path = png("nowhere.png");
         st.place_later(path.clone(), None, false, apply, &ctx);

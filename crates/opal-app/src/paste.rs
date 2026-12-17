@@ -307,7 +307,6 @@ impl AppState {
             }
             placed
         });
-        let placed = placed.map_err(|why| format!("Paste: {why}")).and_then(|placed| placed);
         self.answered.push((a.n, placed.map(|v| crate::api::with_notes(v, notes))));
     }
 
@@ -551,8 +550,8 @@ impl AppState {
                 st.show_doc(t);
             }
             // Above the layer the call named, if it did (and that image is still open).
-            let read = match target.filter(|&t| above.is_some() && st.doc(t).is_some()) {
-                Some(t) => st.standing_in(t, above, |st| st.layers_read(read, target)).and_then(|read| read),
+            let read = match target {
+                Some(t) => st.standing_in(t, above, |st| st.layers_read(read, target)),
                 None => st.layers_read(read, target),
             };
             match read {
@@ -598,7 +597,7 @@ impl AppState {
         path: std::path::PathBuf,
         name: Option<String>,
         print_size: bool,
-        apply: Option<PlaceAnswer>,
+        apply: Option<PasteAnswer>,
         ctx: &egui::Context,
     ) {
         let answer = apply.as_ref().map(|a| (a.n, a.groups.clone()));
@@ -614,8 +613,7 @@ impl AppState {
             st.show_doc(target);
             let layer = apply.as_ref().and_then(|a| a.layer);
             // Drawn into, or put above, the layer the call named, if it did.
-            let placed = st.standing_in(target, layer, |st| st.place_read(read, name, print_size, apply, heard));
-            placed.map_err(|why| format!("place: {why}")).and_then(|placed| placed)
+            st.standing_in(target, layer, |st| st.place_read(read, name, print_size, apply, heard))
         });
         self.read_then(vec![path], Some(target), answer, false, then, ctx);
     }
@@ -629,7 +627,7 @@ impl AppState {
         read: crate::opening::Read,
         name: Option<String>,
         print_size: bool,
-        apply: Option<PlaceAnswer>,
+        apply: Option<PasteAnswer>,
         heard: bool,
     ) -> Result<Value, String> {
         let placed = match read.into_iter().next() {
@@ -644,7 +642,7 @@ impl AppState {
             None => Err("Nothing was read.".to_owned()),
         };
         match (placed, apply) {
-            (Ok(warnings), Some(PlaceAnswer { place, into, .. })) => {
+            (Ok(warnings), Some(PasteAnswer { place, into_active, .. })) => {
                 // A notification's answer nobody reads: what placing says goes to the user.
                 let notes = if heard {
                     warnings.into_iter().map(|w| format!("Placed: {w}")).collect()
@@ -654,7 +652,7 @@ impl AppState {
                     }
                     Vec::new()
                 };
-                self.apply_box(&place, into).map(|v| crate::api::with_notes(v, notes))
+                self.apply_box(&place, into_active).map(|v| crate::api::with_notes(v, notes))
             }
             (Err(why), Some(_)) => Err(format!("place: {why}")),
             (Ok(warnings), None) => {
@@ -714,18 +712,6 @@ impl AppState {
 fn fit_scale(w: f64, h: f64, canvas: &opal_core::geom::IRect, fit_large: bool) -> f64 {
     let (cw, ch) = (canvas.width() as f64, canvas.height() as f64);
     if fit_large && (w > cw || h > ch) { (cw / w).min(ch / h) } else { 1.0 }
-}
-
-/// A script's call that a placed file answers: its number, the groups it is in (a script run,
-/// a step), which the placing's history state joins, where its box goes, whether it goes into
-/// the active layer, and the layer it goes by in place of the active one if the call named
-/// one (drawn into, or its new layer put above).
-pub struct PlaceAnswer {
-    pub n: u64,
-    pub groups: Vec<u64>,
-    pub place: crate::api::BoxArgs,
-    pub into: bool,
-    pub layer: Option<LayerId>,
 }
 
 /// Image files for tests.

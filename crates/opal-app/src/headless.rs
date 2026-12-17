@@ -13,6 +13,7 @@ use crate::state::AppState;
 use eframe::egui;
 use std::ffi::OsString;
 use std::path::PathBuf;
+use std::time::Duration;
 
 /// Where the `opal` package is: beside the executable (as the folder it is built into holds
 /// it), or in the source tree it was built from.
@@ -63,7 +64,19 @@ fn use_parent_console() {
 
 /// How long an editor with no window waits for a call before it does again what is done
 /// between frames, when nothing that will be answered is under way.
-const IDLE: std::time::Duration = std::time::Duration::from_millis(50);
+const IDLE: Duration = Duration::from_millis(50);
+
+/// Waits for what an editor with no frame to draw is to do next: while calls wait for an edit
+/// under way, a pause (a wait would return at once for a call parked); while work a call waits
+/// for is under way, a wait of a millisecond for a call; else of up to `idle`. Whether a call
+/// came (is waiting, for the next `Server::serve`).
+fn wait_for_call(server: &mut Server, st: &AppState, idle: Duration) -> bool {
+    if st.scripts_wait(false) {
+        std::thread::sleep(Duration::from_millis(2));
+        return false;
+    }
+    server.wait(if st.work_under_way() { Duration::from_millis(1) } else { idle })
+}
 
 /// Serves `server`'s clients with `st` and no window until `done` (asked after each round)
 /// says to stop: each call carried out as soon as it comes (waited for, not looked for
@@ -81,14 +94,7 @@ pub fn serve_windowless(
         if done(server) {
             return;
         }
-        // While calls wait (for an edit under way), none could be carried out: a pause, rather
-        // than a wait that a call parked returns from at once.
-        if st.scripts_wait(false) {
-            std::thread::sleep(std::time::Duration::from_millis(2));
-            continue;
-        }
-        let soon = st.work_under_way();
-        server.wait(if soon { std::time::Duration::from_millis(1) } else { IDLE });
+        wait_for_call(server, st, IDLE);
     }
 }
 
@@ -96,34 +102,21 @@ pub fn serve_windowless(
 /// eframe draws no frame for such a window, and runs the app's logic at most every 100 ms
 /// when asked to; meanwhile no frame waits to be drawn, so carrying calls out for as long
 /// holds up only the window's own messages (restoring it), for no longer.
-const HIDDEN_FOR: std::time::Duration = std::time::Duration::from_millis(100);
+const HIDDEN_FOR: Duration = Duration::from_millis(100);
 
 /// Serves `server`'s clients with `st` while the window is minimized, once the call last
-/// served there has been (`Server::serve` said it served one): the calls that follow it,
-/// each carried out as soon as it comes (waited for, not looked for again and again), and
-/// what the window does between frames, every millisecond or so while work a call waits for
-/// is under way; for up to [`HIDDEN_FOR`], and only as long as calls come within it or such
-/// work is under way.
+/// served there has been (`Server::serve` said it served one): the calls that follow it, as
+/// [`serve_windowless`] serves them, for up to [`HIDDEN_FOR`], and only as long as calls come
+/// within it or work they wait for is under way (not while they wait for the user: a dialog
+/// left open, a box).
 pub fn serve_while_hidden(server: &mut Server, st: &mut AppState, ctx: &egui::Context) {
     let until = std::time::Instant::now() + HIDDEN_FOR;
     loop {
         let left = until.saturating_duration_since(std::time::Instant::now());
-        if left.is_zero() {
+        if left.is_zero() || (st.scripts_wait(false) && !st.editing()) {
             return;
         }
-        // Calls waiting for the user (a dialog left open, a box), not for work: theirs.
-        if st.scripts_wait(false) && !st.editing() {
-            return;
-        }
-        let soon = std::time::Duration::from_millis(1).min(left);
-        let came = if st.editing() {
-            // A call parked by an edit under way, which a wait would return at once for.
-            std::thread::sleep(soon);
-            false
-        } else {
-            server.wait(if st.work_under_way() { soon } else { left })
-        };
-        if !came && !st.work_under_way() {
+        if !wait_for_call(server, st, left) && !st.work_under_way() {
             return;
         }
         st.between_frames(false);

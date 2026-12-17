@@ -573,7 +573,15 @@ pub fn params(cmd: Cmd) -> Option<&'static [Param]> {
             Param { name: "right", kind: Kind::Bool, help: "Trim the right.", otherwise: Otherwise::Value("true") },
         ],
         Copy => &[DOCUMENT, LAYERS],
-        StampVisible => &[DOCUMENT, ABOVE],
+        StampVisible => &[
+            DOCUMENT,
+            Param {
+                help: "The layer the stamp goes above, by id, rather than the active one: just above it, or above \
+                       the outermost group holding it (the stamp goes in no group); which leaves the layers \
+                       selected as they are, the stamp not among them.",
+                ..ABOVE
+            },
+        ],
         Undo | Redo | CopyMerged | MergeVisible | Flatten | CropToContent | RevealAll
         | RotateCw | RotateCcw | Rotate180 | FlipHorizontal | FlipVertical | ReapplyAllPlacements | SelectAll
         | Deselect | Reselect | InvertSelection | CropToSelection => &[DOCUMENT],
@@ -1903,8 +1911,9 @@ const CHANGES: &[(&str, &str, &[Param])] = &[
             Param {
                 name: "layer",
                 kind: Kind::Layer,
-                help: "The layer judged by, by id, rather than the active one (sample \"layer\", which naming it \
-                       chooses unless sample is given); which leaves the layers selected as they are.",
+                help: "The layer judged by, by id, rather than the active one: naming it means sample \"layer\" \
+                       (given with sample \"image\", the call is refused); which leaves the layers selected as \
+                       they are.",
                 otherwise: Otherwise::Now("the active layer"),
             },
             Param {
@@ -3139,26 +3148,26 @@ impl AppState {
         }
     }
 
-    /// Does `work` with layer `layer` of image `id` the active one in place of the user's (the
-    /// layer a call named for what is put in once read, when the call has returned: a paste, a
-    /// file placed or opened as layers, pixels), the user's layers selected again after it; or
-    /// with the layers as they are, given none. Why not, if that layer is no longer there.
+    /// What `work` does with layer `layer` of image `id` the active one in place of the user's
+    /// (the layer a call named for what is put in once read, when the call has returned: a
+    /// paste, a file placed or opened as layers, pixels), the user's layers selected again after
+    /// it; or with the layers as they are, given none. Refused if that layer is no longer there.
     pub(crate) fn standing_in<T>(
         &mut self,
         id: DocId,
         layer: Option<LayerId>,
-        work: impl FnOnce(&mut AppState) -> T,
+        work: impl FnOnce(&mut AppState) -> Result<T, String>,
     ) -> Result<T, String> {
-        let Some(layer) = layer else { return Ok(work(self)) };
+        let Some(layer) = layer else { return work(self) };
         let d = self.doc_mut(id).ok_or("The image was closed meanwhile.")?;
         if d.doc().layer(layer).is_none() {
-            return Err(format!("There is no layer {} in the image (it was removed meanwhile).", layer.0));
+            return Err(format!("There is no layer {} in the image: it was removed before this was put in.", layer.0));
         }
         let theirs = d.layer_selection_state();
         d.select_layers(&[layer], layer);
         let done = work(self);
         self.select_again(id, &theirs);
-        Ok(done)
+        done
     }
 
     /// Puts the user back on image `id`, if it is open still, as a call refused after the
@@ -3612,7 +3621,7 @@ impl AppState {
                 };
                 let name = snake(&format!("{cmd:?}"));
                 let into_active = args.flag("into_active") == Some(true);
-                let layer = match self.stand_in(target, args, into_active) {
+                let layer = match self.paste_layer(target, args, into_active) {
                     Ok(layer) => layer,
                     Err(why) => return now(Err(format!("{name}: {why}"))),
                 };
@@ -3637,13 +3646,13 @@ impl AppState {
                 let print_size =
                     args.flag("print_size").unwrap_or_else(|| self.prefs.bool("transform.place_print_size"));
                 let into = args.flag("into_active") == Some(true);
-                let layer = match self.stand_in(self.active_doc, args, into) {
+                let layer = match self.paste_layer(self.active_doc, args, into) {
                     Ok(layer) => layer,
                     Err(why) => return now(Err(format!("place: {why}"))),
                 };
                 let n = self.later_answer();
                 let groups = self.active().map(|d| d.groups.clone()).unwrap_or_default();
-                let apply = crate::paste::PlaceAnswer { n, groups, place, into, layer };
+                let apply = crate::state::PasteAnswer { n, place, into_active: into, layer, groups };
                 self.place_later(args.path("path"), name, print_size, Some(apply), ctx);
                 Reply::Later(n)
             }
@@ -3791,7 +3800,7 @@ impl AppState {
     /// (`layer`, drawn into with `into_active`; else `above`, which its new layer goes just
     /// above), if they name one, in image `id`: why not, if they name it for the other way, or
     /// it is not there.
-    fn stand_in(&self, id: Option<DocId>, args: &Args, into_active: bool) -> Result<Option<LayerId>, String> {
+    fn paste_layer(&self, id: Option<DocId>, args: &Args, into_active: bool) -> Result<Option<LayerId>, String> {
         let layer = match (args.layer(), args.above(), into_active) {
             (Some(_), _, false) => {
                 return Err("layer names the one into_active draws into; above says where a new layer goes.".into());
@@ -4864,10 +4873,7 @@ impl AppState {
                 }
             };
             let finish: Finish = Box::new(move |st| {
-                match st.standing_in(id, above, |st| put_pixels_now(st, id, target, rect, content, name, groups)) {
-                    Ok(put) => put,
-                    Err(why) => Err(format!("put_pixels: {why}")),
-                }
+                st.standing_in(id, above, |st| put_pixels_now(st, id, target, rect, content, name, groups))
             });
             Ok(Made { done: Done::Finish(finish), keep: None })
         })
@@ -6754,26 +6760,16 @@ mod tests {
         st.edit_wait = std::time::Duration::ZERO;
         let ctx = egui::Context::default();
         // Answered, after as many frames as it takes (a paste read slowly, an edit, a write).
-        let done = |st: &mut AppState, name: &str, given: Value| -> Result<Value, String> {
-            let n = match st.call(name, &args(given), &ctx) {
-                Reply::Now(r) => return r,
-                Reply::Later(n) => n,
-            };
-            for _ in 0..1000 {
-                st.between_frames(false);
-                if let Some((_, r)) = st.answers().into_iter().find(|(m, _)| *m == n) {
-                    return r;
-                }
-                std::thread::sleep(std::time::Duration::from_millis(5));
-            }
-            panic!("{name} was never answered")
+        let done = |st: &mut AppState, name: &str, given: Value| match st.call(name, &args(given), &ctx) {
+            Reply::Now(r) => r,
+            Reply::Later(n) => done_later(st, n),
         };
         done(&mut st, "new", json!({ "width": 20, "height": 20, "background": "transparent" })).unwrap();
         let bg = done(&mut st, "layers", json!({})).unwrap()[0]["layer"].as_u64().unwrap();
         let new = |st: &mut AppState, name: &str| {
             now(st, "new_layer", json!({ "name": name })).unwrap()["layer"].as_u64().unwrap()
         };
-        let (a, b) = (new(&mut st, "a"), new(&mut st, "b"));
+        let (e, a, b) = (new(&mut st, "e"), new(&mut st, "a"), new(&mut st, "b"));
         st.active_mut().unwrap().select_only(LayerId(b));
         let chosen = |st: &AppState| {
             let d = st.active().unwrap();
@@ -6790,15 +6786,15 @@ mod tests {
             let l = layers.as_array().unwrap().iter().find(|l| l["layer"] == json!(id)).unwrap().clone();
             !l["bounds"].is_null()
         };
-        // Painted, filled and bucket-filled: on the layer named, the user's still chosen.
+        // Painted, filled and bucket-filled: on the layer named (none of them the user's, which
+        // holds nothing throughout), the user's still chosen.
         done(&mut st, "paint", json!({ "layer": a, "points": [[5, 5]], "size": 3 })).unwrap();
-        assert!(holds(&mut st, a) && !holds(&mut st, b), "painted elsewhere");
-        done(&mut st, "fill_primary", json!({ "layer": bg })).unwrap();
-        assert!(holds(&mut st, bg) && !holds(&mut st, b), "filled elsewhere");
-        done(&mut st, "bucket_fill", json!({ "layer": b, "x": 15, "y": 15 })).unwrap();
-        assert!(holds(&mut st, b), "not bucket-filled");
+        assert!(holds(&mut st, a) && !holds(&mut st, e), "painted elsewhere");
+        done(&mut st, "fill_primary", json!({ "layer": e })).unwrap();
+        assert!(holds(&mut st, e) && !holds(&mut st, bg), "filled elsewhere");
+        done(&mut st, "bucket_fill", json!({ "layer": bg, "x": 15, "y": 15 })).unwrap();
+        assert!(holds(&mut st, bg) && !holds(&mut st, b), "bucket-filled elsewhere");
         assert_eq!(chosen(&st), user, "painting or filling a layer named chose it");
-        now(&mut st, "undo", json!({})).unwrap();
         // The wand judged by the layer named (its dab alone), the image refused with it.
         let wand = done(&mut st, "magic_wand", json!({ "layer": a, "x": 5, "y": 5, "tolerance": 0 })).unwrap();
         assert!(wand["bounds"][2].as_i64().is_some_and(|w| w < 10), "judged by more than the dab: {wand}");
@@ -6808,13 +6804,13 @@ mod tests {
         now(&mut st, "deselect", json!({})).unwrap();
         // New layers above the layer named, the user's still chosen.
         now(&mut st, "new_layer", json!({ "name": "c", "above": bg })).unwrap();
-        assert_eq!(names(&mut st), ["b", "a", "c", "Background"]);
+        assert_eq!(names(&mut st), ["b", "a", "e", "c", "Background"]);
         let pixel = base64(&[255, 0, 0, 255]);
         let put = json!({ "above": a, "width": 1, "height": 1, "format": "srgb8", "data": pixel, "name": "put" });
         done(&mut st, "put_pixels", put).unwrap();
-        assert_eq!(names(&mut st), ["b", "put", "a", "c", "Background"]);
+        assert_eq!(names(&mut st), ["b", "put", "a", "e", "c", "Background"]);
         done(&mut st, "stamp_visible", json!({ "above": bg })).unwrap();
-        assert_eq!(names(&mut st), ["b", "put", "a", "c", "Stamp", "Background"]);
+        assert_eq!(names(&mut st), ["b", "put", "a", "e", "c", "Stamp", "Background"]);
         assert_eq!(chosen(&st), user, "a new layer above another chose it");
         // Copied from the layer named.
         done(&mut st, "copy", json!({ "layers": [a] })).unwrap();
@@ -6831,11 +6827,11 @@ mod tests {
         };
         st.clipboard = Box::new(TestClipboard { image: Some(image()), slow: true, ..Default::default() });
         done(&mut st, "paste", json!({ "above": bg })).unwrap();
-        assert_eq!(names(&mut st), ["b", "put", "a", "c", "Stamp", "Pasted image", "Background"]);
+        assert_eq!(names(&mut st), ["b", "put", "a", "e", "c", "Stamp", "Pasted image", "Background"]);
         st.clipboard = Box::new(TestClipboard { image: Some(image()), slow: true, ..Default::default() });
-        let into = done(&mut st, "paste", json!({ "into_active": true, "layer": b, "x": 0, "y": 0 })).unwrap();
-        assert_eq!(into["layer"], json!(b), "{into}");
-        assert_eq!(names(&mut st).len(), 7, "a layer was made");
+        let into = done(&mut st, "paste", json!({ "into_active": true, "layer": a, "x": 0, "y": 0 })).unwrap();
+        assert_eq!(into["layer"], json!(a), "{into}");
+        assert_eq!(names(&mut st).len(), 8, "a layer was made");
         let wrong = now(&mut st, "paste", json!({ "layer": b })).unwrap_err();
         assert!(wrong.contains("into_active draws into"), "{wrong}");
         let wrong = now(&mut st, "paste", json!({ "above": b, "into_active": true })).unwrap_err();
@@ -6845,10 +6841,19 @@ mod tests {
         let path = png_in(&dir, "strip.png", 4, 2);
         done(&mut st, "place", json!({ "path": path, "above": a, "name": "placed" })).unwrap();
         assert_eq!(names(&mut st)[2..4], ["placed", "a"]);
+        let placed = done(&mut st, "place", json!({ "path": path, "into_active": true, "layer": e })).unwrap();
+        assert_eq!((placed["layer"].clone(), names(&mut st).len()), (json!(e), 9), "{placed}");
         let c = c_of(&mut st);
         done(&mut st, "open_as_layers", json!({ "paths": [path], "above": c })).unwrap();
-        assert_eq!(names(&mut st)[4..6], ["strip", "c"]);
+        assert_eq!(names(&mut st)[5..7], ["strip", "c"]);
         assert_eq!(chosen(&st), user, "pasting, placing or opening above a layer chose it");
+        assert!(!holds(&mut st, b), "the user's layer was changed");
+        // The layer a paste was to go above, removed before the paste was read: refused.
+        st.clipboard = Box::new(TestClipboard { image: Some(image()), slow: true, ..Default::default() });
+        let Reply::Later(n) = st.call("paste", &args(json!({ "above": e })), &ctx) else { panic!("answered at once") };
+        now(&mut st, "delete_layer", json!({ "layers": [e] })).unwrap();
+        let gone = done_later(&mut st, n).unwrap_err();
+        assert!(gone.contains("removed before"), "{gone}");
         // A layer not there is refused.
         let gone = now(&mut st, "fill_primary", json!({ "layer": 9999 })).unwrap_err();
         assert!(gone.contains("no layer 9999"), "{gone}");
@@ -6858,6 +6863,18 @@ mod tests {
         // Given none, as in the window: the new layer goes above the active one, and is chosen.
         let made = now(&mut st, "new_layer", json!({})).unwrap()["layer"].as_u64().unwrap();
         assert_eq!(chosen(&st), (vec![made], Some(made)));
+    }
+
+    /// The answer to call `n`, once it comes (after as many frames as it takes).
+    fn done_later(st: &mut AppState, n: u64) -> Result<Value, String> {
+        for _ in 0..1000 {
+            st.between_frames(false);
+            if let Some((_, r)) = st.answers().into_iter().find(|(m, _)| *m == n) {
+                return r;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        panic!("call {n} was never answered")
     }
 
     /// The id of the layer called "c" in the active image.

@@ -1061,13 +1061,15 @@ and the box; the brushes, matting and decontamination are to come.
   points alone, what was found over it is the answer). Specks and holes are cleaned by their
   share of the picture looked at, the square's.
 - **The finder** (`Finder`): the model runs on a thread of its own, begun when the tool is
-  first used, which keeps the model loaded and what its encoder made of the two pictures
+  first used, which keeps the model loaded and what its encoder made of the three pictures
   last looked at (`Seen`: the image's layers, held weakly, so that a closed image's pixels
-  are not kept, and compared by where they are; and the rectangle of its canvas, the canvas
-  or a square; looked at again once either changes, so a selection's change costs nothing).
-  A square looked at before that still holds what is wanted (the box, points and object, with
-  half the margin) and is at most twice the size wanted is looked at again rather than a new
-  one, so that clicks refining an object need no encoding. Each image's latest ask is answered, older ones
+  are not kept, and compared by where they are; its canvas; and the rectangle of the canvas
+  looked at, the canvas or a square; looked at again once any changes, so a selection's change
+  costs nothing). A square looked at before that still holds what is wanted (the box, points
+  and object, with half the margin, but none past the canvas's edge) and is at most twice the
+  size wanted is looked at again rather than a new one, so that clicks refining an object need
+  no encoding; each object looked at closely costs an encoding of its own, as the first look
+  at the canvas does. Each image's latest ask is answered, older ones
   dropped; a script's are all answered, a panic too (as an error, the model let go of). What
   it answers is the selection made (the mask built over the picture looked at, nothing
   selected outside it, from the decoder's best
@@ -3416,7 +3418,11 @@ server. Both rest on one language-neutral API.
   call woken goes on with those that follow it and the work they wait for, waiting for the
   next rather than looking, for up to 100 ms (`headless::serve_while_hidden`: nothing is
   drawn meanwhile, and only the window's own messages wait), so that a script is not held
-  to a call every 100 ms. No button is taken to be held on a minimized window. What a dialog
+  to a call every 100 ms. No button is taken to be held on a minimized window; one let go
+  in the frame is (the frame has yet to end the stroke it held), and so is a drag on an
+  image not yet ended. A dialog opened while the window is minimized (a warning, a
+  question), which holds calls up till it is answered, brings the window up and asks for the
+  user's attention, once for each dialog. What a dialog
   would have said comes back with the call: an error or a refusal (which the interface
   tells as information) as its failure, a warning or a status-bar notice as its `notes`;
   for a notification, which no one answers, it is told in a dialog after all. A refused
@@ -3770,7 +3776,10 @@ configuration folder (`%APPDATA%\Opal Studio\config` on Windows), or in the fold
 `OPAL_STUDIO_SETTINGS` names (`config::settings_dir`): a second editor's, kept apart from the
 user's, beside which go what the settings folder holds besides (the scripting connection's
 `api.json`, the MCP token, `program.json`); the Python package looks there too, and so the
-MCP shim. Only values changed from
+MCP shim, which Connect an Assistant's commands then set it for. Those files are written as
+the user's own, readable by them alone where the system lets a program say so: on Windows
+that is the folder's doing (a profile's is private), so such a folder should be one only the
+user can read. Only values changed from
 their defaults are written, so a default changed in a later version reaches everyone who
 never changed it. Loading reads entry by entry: an unknown or unreadable entry (one written
 by a newer version, say) is skipped and the rest still load. A file that cannot be read at

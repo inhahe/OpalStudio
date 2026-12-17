@@ -388,7 +388,7 @@ class Editor:
         """Add a layer holding everything visible, combined.
 
         document: The image, by id. Default: the active image.
-        above: The layer it goes just above (above the locked group that layer is in, if it is in one), by id, rather than the active one; which leaves the layers selected as they are, the new one not among them. Default: the active layer (the top, with none active).
+        above: The layer the stamp goes above, by id, rather than the active one: just above it, or above the outermost group holding it (the stamp goes in no group); which leaves the layers selected as they are, the stamp not among them. Default: the active layer (the top, with none active).
         """
     def flatten(self, *, document: int | None = None) -> Any:
         """Combine all visible layers into one.
@@ -921,7 +921,7 @@ class Editor:
         """Selects the pixels like the one at x, y, as the Magic Wand does: those within the tolerance of its color wholly, those across the softness beyond it in part, joined to it or anywhere, judged by the active layer (or the one named) as it would show alone or by the image as it shows. Answers with what is selected then, as the selection query does.
 
         document: The image, by id. Default: the active image.
-        layer: The layer judged by, by id, rather than the active one (sample "layer", which naming it chooses unless sample is given); which leaves the layers selected as they are. Default: the active layer.
+        layer: The layer judged by, by id, rather than the active one: naming it means sample "layer" (given with sample "image", the call is refused); which leaves the layers selected as they are. Default: the active layer.
         x: The pixel's column, from the canvas's left edge. From -1.7976931348623157e+308 to 1.7976931348623157e+308.
         y: The pixel's row, from the canvas's top edge. From -1.7976931348623157e+308 to 1.7976931348623157e+308.
         tolerance: How far a color may be from the pixel's and match wholly, in percent of the way from black to white (or opaque to transparent), compared as the eye sees colors. From 0.0 to 100.0. Default: the Magic Wand's.

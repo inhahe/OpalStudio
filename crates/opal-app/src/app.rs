@@ -87,6 +87,9 @@ pub struct OpalApp {
     /// whether it has been seen so since.
     full_screen: bool,
     full_screen_seen: bool,
+    /// Whether the window has been brought up, minimized, for the dialog open now (once for
+    /// each: minimized again, it is left so).
+    brought_up: bool,
 }
 
 impl OpalApp {
@@ -142,6 +145,7 @@ impl OpalApp {
             last_active: None,
             full_screen: false,
             full_screen_seen: false,
+            brought_up: false,
             #[cfg(test)]
             status_given: None,
             work_area,
@@ -703,7 +707,9 @@ impl OpalApp {
         self.st.open_dropped(ctx);
     }
 
-    /// Closing the window, or Exit, asks about unsaved changes first.
+    /// Closing the window, or Exit, asks about unsaved changes first. Called after the
+    /// frame's commands, and by `logic` (whatever the window shows): twice in a frame, it
+    /// does what it does once.
     fn handle_exit(&mut self, ctx: &egui::Context) {
         let window_close = ctx.input(|i| i.viewport().close_requested());
         let wants = window_close || std::mem::take(&mut self.st.exit_requested);
@@ -718,6 +724,13 @@ impl OpalApp {
             }
             if matches!(c, Confirm::Close(_)) {
                 self.st.exit_requested = true;
+            }
+            return;
+        }
+        // Quitting once the work under way is done already (asked again, or in the same frame).
+        if self.st.exit_after_work {
+            if window_close {
+                ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             }
             return;
         }
@@ -1469,9 +1482,17 @@ impl eframe::App for OpalApp {
     /// they are answered whether the window is shown, covered or minimized.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         // No button is held on a window not shown (whose input, the last frame's, may still
-        // say one is: the window was minimized as it was held, say).
+        // say one is: the window was minimized as it was held, say). One let go in this frame
+        // is held still: the frame has yet to end what it held (a stroke), after this; and so
+        // is a drag on an image not ended yet (minimized as it went on, it ends once shown).
         let hidden = ctx.input(|i| i.viewport().visible() == Some(false));
-        let held = !hidden && ctx.input(|i| i.pointer.any_down());
+        let released = !hidden && ctx.input(|i| i.pointer.any_released());
+        let held = (!hidden && (released || ctx.input(|i| i.pointer.any_down())))
+            || self.st.docs.iter().any(crate::doc::DocState::dragging);
+        if released {
+            // For what waited for it, once the frame has ended it.
+            ctx.request_repaint();
+        }
         self.save_settings_if_due(ctx);
         self.st.between_frames(held);
         self.st.console.poll(ctx);
@@ -1483,16 +1504,21 @@ impl eframe::App for OpalApp {
         } else if self.server_waits {
             self.take_over_serving(ctx);
         }
-        // Closed while minimized (from the taskbar), the window closes unless this asks it
-        // not to: what is unsaved is asked about, the window brought up to ask it. (Shown, the
-        // frame does this, once its commands have run.)
-        if hidden {
-            let closing = self.st.exit_requested || ctx.input(|i| i.viewport().close_requested());
-            self.handle_exit(ctx);
-            if closing && self.st.confirm.is_some() {
-                self.st.raise_window = true;
-            }
+        self.sync_mcp_http();
+        // The window closed: what is unsaved asked about, here as well as after the frame's
+        // commands (`ui`), since eframe runs no `ui` for a window minimized (closed from the
+        // taskbar), and closes it unless this asks it not to; brought up to ask.
+        let closing = self.st.exit_requested || ctx.input(|i| i.viewport().close_requested());
+        self.handle_exit(ctx);
+        // A dialog opened while the window is minimized (a question, a warning) holds up
+        // scripts' calls till it is answered: the window is brought up, once, to show it.
+        let asks = hidden && (self.st.dialog_open() || (closing && self.st.confirm.is_some()));
+        if asks && !self.brought_up {
+            self.st.raise_window = true;
+            ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(egui::UserAttentionType::Informational));
         }
+        // (One the user has seen, shown, they may minimize the window over.)
+        self.brought_up = self.st.dialog_open() && (self.brought_up || asks || !hidden);
         if std::mem::take(&mut self.st.raise_window) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
@@ -1602,7 +1628,6 @@ impl eframe::App for OpalApp {
         {
             server.let_in();
         }
-        self.sync_mcp_http();
         self.st.thumbs.end_frame();
         // What operations on documents asked to say.
         let notices: Vec<String> = self.st.docs.iter_mut().filter_map(|d| d.notice.take()).collect();

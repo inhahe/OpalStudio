@@ -238,8 +238,10 @@ cargo test --workspace                     # all tests, interface tests included
   the Magic Wand is the better tool. A small object in a large photograph is looked at
   closely (a square round it, at the model's full detail), so its edge is as fine as a large
   one's. On the graphics card it answers
-  a click at once; on the processor it looks at an image for a few seconds first, then
-  answers each click in a tenth of a second. Scripts call `select_object`.
+  a click at once; on the processor it looks at an image for a few seconds first (and at
+  a small object's surroundings again, closely, when it is first clicked or boxed), then
+  answers each click refining that object in a tenth of a second. Scripts call
+  `select_object`.
 - **Layers and groups.** Add, duplicate, delete, group, reorder (buttons or dragging,
   into and out of groups; Bring to Front and Send to Back within each group, Reverse),
   rename, hide, lock, change opacity; select several with Ctrl and Shift, or all of them
@@ -362,7 +364,9 @@ cargo test --workspace                     # all tests, interface tests included
 - **A settings folder of its own.** Started with `OPAL_STUDIO_SETTINGS` naming a folder, the
   editor keeps its preferences there instead of in your own settings folder, and so does
   what scripts find it by: a second Opal Studio, kept apart from yours (to try things out,
-  or for tests), which scripts and `--mcp` started with the same variable reach.
+  or for tests), which scripts and `--mcp` started with the same variable reach (Connect an
+  Assistant's commands include it). The folder holds the scripting connection's token and
+  the MCP token, so make it one only you can read, as your own settings folder is.
 
 ## Layout
 

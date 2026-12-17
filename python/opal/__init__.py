@@ -424,7 +424,8 @@ class Editor:
             band = a[top : top + rows]
             data = base64.b64encode(band.tobytes()).decode("ascii")
             part = dict(params, height=band.shape[0], y=y + top)
-            if into is not None:
+            if top > 0:
+                # Into the layer the first band went into (or made).
                 part["layer"] = into
                 part.pop("name", None)
                 part.pop("above", None)
