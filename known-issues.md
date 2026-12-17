@@ -102,19 +102,6 @@ each time the editor starts. Waits on a non-Windows build. **Fix:** the keyring 
 macOS (`apple-native-keyring-store`) and Linux (the Secret Service, through
 `dbus-secret-service-keyring-store`), chosen by target, as the Windows one is.
 
-## A file handed on in the moment the editor ends can still be lost
-
-`crates/opal-app/src/server.rs` (`hand_to_running`, `Server::take_handed`). An editor started
-with files hands them to the one running: a hello, then an `open` notification for each, and
-it quits without waiting. Files handed on before the user asked to quit, kept while quitting or
-still waiting as the editor ends, go to an editor started for them (`app::hand_on`). What is
-left is a window of milliseconds: a hello answered just before the editor ends, whose `open`
-lines arrive after `take_handed` has drained the requests, is opened nowhere. **Fix (a
-decision for the user):** make the hand-off's `open`s calls the second editor waits on, opening
-itself any refused or never answered (the connection closing as the first ends). The cost is
-that the second process, and a command prompt running `opal-studio file.png`, waits while the
-first has a dialog open.
-
 ## File dialogs off Windows are untried
 
 `crates/opal-app/src/file_dialog.rs`. The system's file dialogs run as rfd's

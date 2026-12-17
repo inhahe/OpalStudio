@@ -3520,7 +3520,12 @@ server. Both rest on one language-neutral API.
   quit does not go ahead, once the user is free (as any file handed on is); else, with any
   still waiting as the editor ends (`Server::take_handed`), handed to an editor it starts
   for them (`app::hand_on`), which opens them itself (and if none can be started, a message
-  names them). A file handed on is no script's: disconnecting scripts does not refuse it.
+  names them). A connection handing on files passes on one at a time, the next once the
+  last is answered, so the editor ending waits for those still open to pass on the rest and
+  go (another editor writes them all at once, and goes), for at most 2 seconds; a hello is
+  refused or counted among them under one lock (`Clients::quitting`, `Clients::handing`),
+  so that the files of one let in just before the end are taken too. A file handed on is no
+  script's: disconnecting scripts does not refuse it.
   A file whose opening has begun is the editor's, as one opened with Open is: quitting
   before it is read leaves it, as it leaves that. Commands of the view, the panels and the windows are not callable: all a
   script needs to make and change images is, so none needs the window.
