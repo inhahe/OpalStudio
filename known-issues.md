@@ -147,10 +147,3 @@ points made it worse (holes, stray specks). The model sees the whole canvas at i
 input size. **Fix:** run SAM on a crop round the box and points (with a margin), as
 `select_subject` with `intersect` runs on the selection's bounds, so a small object in a
 large picture gets the model's full resolution; the window's tool and the API alike.
-
-## The `layers` query gives no bounds
-
-`crates/opal-app/src/api.rs` (`layer_json`, ~line 4497). Only `place` reports where a placed
-layer's box is; nothing reports where any layer's content lies, so a script must keep track
-of it itself or fetch the layer's pixels. **Fix:** each layer's bounds (of what it holds), and
-for placed layers their box, in `layers`.

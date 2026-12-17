@@ -689,7 +689,7 @@ class Editor:
     def documents(self) -> Any:
         """The images open: for each, its id, title, file, canvas size, whether it has unsaved changes, and whether saving keeps its history (history)."""
     def layers(self, *, document: int | None = None) -> Any:
-        """An image's layers, top first: for each, its id, name, kind, whether it is shown and locked, its opacity, whether it is selected, and the layers inside a group.
+        """An image's layers, top first: for each, its id (layer), name, kind (pixels; objects, as an image with pixels of its own, placed, pasted or transformed; or group), whether it is shown (visible) and locked, its opacity (0 to 1), whether it is selected, its bounds (the rectangle round what it holds, [x, y, width, height] from the canvas's top-left corner, as expressions and aligning measure it: round its pixels, or round an image's box as it lies; for a group, round all inside it; null if it holds nothing), for a layer holding one image of its own its box (x and y of the box's top-left corner from the canvas's, its width and height along its own sides, its angle in degrees clockwise, and whether it is mirrored), and the layers inside a group (layers).
 
         document: The image, by id. Default: the active image.
         """

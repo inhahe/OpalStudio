@@ -3323,7 +3323,9 @@ server. Both rest on one language-neutral API.
   scripting, which would let a script or assistant choose what runs scripts or open the
   editor to HTTP clients; given no value, the default; applied at once, as the Preferences
   window applies it). Queries so far: `documents`,
-  `preferences`, `layers`, `image` (of
+  `preferences`, `layers` (each layer's settings, the bounds of what it holds as
+  expressions and aligning measure them, `Layer::bounds`, and for one holding a single image
+  object its box as a box's calls answer it, `transform::box_params`), `image` (of
   the image as shown or of one layer alone, made in memory on a thread of its own, out of
   the user's sight, unlike an export), `pixels`, and `history` (an image's history as a
   tree: each state kept, with its id, its label, when it was made, the state before it,

@@ -248,27 +248,12 @@ impl Session {
     /// The box as numbers, its position that of the point `at` of it (see
     /// [`box_fields::POINTS`](crate::box_fields::POINTS)), turned with it.
     pub fn params_at(&self, at: [f64; 2]) -> Params {
-        let m = &self.current;
-        let sx = m.a.hypot(m.b);
-        let sy = m.determinant() / sx;
-        let [x, y] = m.apply(self.point(at));
-        Params {
-            x,
-            y,
-            width: sx * self.frame.width(),
-            height: sy.abs() * self.frame.height(),
-            angle: m.b.atan2(m.a).to_degrees(),
-            mirrored: sy < 0.0,
-        }
+        box_params(&self.current, &self.frame, at)
     }
 
-    /// The point `at` of the box (fractions of its width and height from its top-left
-    /// corner, as [`params_at`](Self::params_at) describes the box: turned by its angle,
-    /// then mirrored along its height if it is), in the frame's own coordinates. A mirrored
-    /// frame's height runs the other way, so its points are where their names say they are.
+    /// The point `at` of the box, in the frame's own coordinates (see [`frame_point`]).
     fn point(&self, at: [f64; 2]) -> [f64; 2] {
-        let v = if self.current.determinant() < 0.0 { 1.0 - at[1] } else { at[1] };
-        [self.frame.x0 + at[0] * self.frame.width(), self.frame.y0 + v * self.frame.height()]
+        frame_point(&self.current, &self.frame, at)
     }
 
     /// The box with the numbers changed from `before` (what [`params_at`](Self::params_at)
@@ -408,6 +393,33 @@ impl Session {
     pub fn fitted(&self, rect: &FRect, fill: bool) -> Affine {
         fitted(self.current, &self.frame, rect, fill)
     }
+}
+
+/// The box round `frame` carried into the document by `m` (a session's, or an image
+/// object's), as numbers: its position that of its point `at` (fractions of its width and
+/// height from its top-left corner, turned with it), its size along its own sides, its
+/// angle, and whether it is mirrored.
+pub fn box_params(m: &Affine, frame: &FRect, at: [f64; 2]) -> Params {
+    let sx = m.a.hypot(m.b);
+    let sy = m.determinant() / sx;
+    let [x, y] = m.apply(frame_point(m, frame, at));
+    Params {
+        x,
+        y,
+        width: sx * frame.width(),
+        height: sy.abs() * frame.height(),
+        angle: m.b.atan2(m.a).to_degrees(),
+        mirrored: sy < 0.0,
+    }
+}
+
+/// The point `at` of the box round `frame` carried by `m` (fractions of its width and height
+/// from its top-left corner, as [`box_params`] describes the box: turned by its angle, then
+/// mirrored along its height if it is), in the frame's own coordinates. A mirrored frame's
+/// height runs the other way, so its points are where their names say they are.
+fn frame_point(m: &Affine, frame: &FRect, at: [f64; 2]) -> [f64; 2] {
+    let v = if m.determinant() < 0.0 { 1.0 - at[1] } else { at[1] };
+    [frame.x0 + at[0] * frame.width(), frame.y0 + v * frame.height()]
 }
 
 /// The transform that fits the box `frame` carried by `m` inside `rect` (as it lies on the

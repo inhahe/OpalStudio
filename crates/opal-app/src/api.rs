@@ -989,8 +989,14 @@ const QUERIES: &[(&str, &str, &[Param])] = &[
     ),
     (
         "layers",
-        "An image's layers, top first: for each, its id, name, kind, whether it is shown and locked, its \
-         opacity, whether it is selected, and the layers inside a group.",
+        "An image's layers, top first: for each, its id (layer), name, kind (pixels; objects, as an image with \
+         pixels of its own, placed, pasted or transformed; or group), whether it is shown (visible) and locked, \
+         its opacity (0 to 1), whether it is selected, its bounds (the rectangle round what it holds, [x, y, \
+         width, height] from the canvas's top-left corner, as expressions and aligning measure it: round its \
+         pixels, or round an image's box as it lies; for a group, round all inside it; null if it holds \
+         nothing), for a layer holding one image of its own its box (x and y of the box's top-left corner from \
+         the canvas's, its width and height along its own sides, its angle in degrees clockwise, and whether it \
+         is mirrored), and the layers inside a group (layers).",
         &[DOCUMENT],
     ),
     (
@@ -4673,13 +4679,16 @@ pub fn base64(bytes: &[u8]) -> String {
     out
 }
 
-/// Layer `l` of image `d`, as the `layers` query tells it.
-fn layer_json(l: &Arc<Layer>, d: &crate::doc::DocState) -> Value {
+/// Layer `l` of image `d`, as the `layers` query tells it: positions from the canvas's
+/// top-left corner, as everywhere in the API.
+fn layer_json(l: &Layer, d: &crate::doc::DocState) -> Value {
     let kind = match &l.content {
         LayerContent::Group(_) => "group",
         LayerContent::Objects(objects) if objects.iter().all(|o| matches!(o.kind, ObjectKind::Pixels(_))) => "pixels",
         LayerContent::Objects(_) => "objects",
     };
+    let c = d.doc().canvas;
+    let (cx, cy) = (c.x as f64, c.y as f64);
     let mut out = json!({
         "layer": l.id.0,
         "name": l.name,
@@ -4688,7 +4697,21 @@ fn layer_json(l: &Arc<Layer>, d: &crate::doc::DocState) -> Value {
         "locked": l.locked,
         "opacity": l.opacity,
         "selected": d.is_selected(l.id),
+        // As expressions and aligning measure it.
+        "bounds": l.bounds().map(|b| json!([b.x0 - cx, b.y0 - cy, b.width(), b.height()])),
     });
+    // An image of its own (placed, pasted, transformed): its box, as a box's calls answer it.
+    if let [opal_core::document::Object { kind: ObjectKind::Image(image), .. }] = l.objects() {
+        let p = crate::transform::box_params(&image.transform, &image.frame.to_f(), [0.0, 0.0]);
+        out["box"] = json!({
+            "x": p.x - cx,
+            "y": p.y - cy,
+            "width": p.width,
+            "height": p.height,
+            "angle": p.angle,
+            "mirrored": p.mirrored,
+        });
+    }
     if let Some(children) = l.children() {
         out["layers"] = json!(children.iter().rev().map(|c| layer_json(c, d)).collect::<Vec<_>>());
     }
@@ -6585,6 +6608,52 @@ mod tests {
         st.place_file(std::path::Path::new(&big), None, true).unwrap();
         let s = st.active().unwrap().transform.as_ref().unwrap().params();
         assert!(close([s.x, s.y, s.width, s.height], box_of(&inside)), "{s:?}");
+    }
+
+    #[test]
+    fn the_layers_query_tells_where_each_layer_holds_something_and_an_image_s_box() {
+        let _turn = crate::background::testing::turn();
+        let mut st = AppState::new();
+        now(&mut st, "new", json!({ "width": 200, "height": 100 })).unwrap();
+        let dir = scratch();
+        let path = png_in(&dir, "strip.png", 40, 20);
+        let strip = call(&mut st, "place", json!({ "path": path, "x": 10, "y": 20 })).unwrap()["layer"].clone();
+        let empty = now(&mut st, "new_layer", json!({})).unwrap()["layer"].clone();
+        let layers = now(&mut st, "layers", json!({})).unwrap();
+        // Top first: the empty layer holds nothing; the placed image is its box; the
+        // background covers the canvas.
+        assert_eq!((layers[0]["layer"].clone(), layers[0]["bounds"].clone()), (empty.clone(), Value::Null));
+        assert!(layers[0].get("box").is_none() && layers[2].get("box").is_none(), "{layers}");
+        assert_eq!(layers[1]["layer"], strip);
+        assert_eq!(layers[1]["bounds"], json!([10.0, 20.0, 40.0, 20.0]));
+        let placed = json!({ "x": 10.0, "y": 20.0, "width": 40.0, "height": 20.0, "angle": 0.0, "mirrored": false });
+        assert_eq!(layers[1]["box"], placed);
+        assert_eq!(
+            (layers[2]["kind"].clone(), layers[2]["bounds"].clone()),
+            (json!("pixels"), json!([0.0, 0.0, 200.0, 100.0]))
+        );
+        // Turned a quarter about its middle (30, 30): its box's top-left corner is at its
+        // top right, and its bounds stand upright; its box is the one the transform answered.
+        let turned = now(&mut st, "transform", json!({ "layers": [strip], "angle": 90, "anchor": "center" })).unwrap();
+        let layers = now(&mut st, "layers", json!({})).unwrap();
+        let close =
+            |v: &Value, want: &[f64]| want.iter().enumerate().all(|(i, w)| (v[i].as_f64().unwrap() - w).abs() < 1e-9);
+        let b = &layers[1]["box"];
+        let numbers = json!([b["x"], b["y"], b["width"], b["height"], b["angle"]]);
+        assert!(close(&numbers, &[40.0, 10.0, 40.0, 20.0, 90.0]), "{b}");
+        assert!(close(&layers[1]["bounds"], &[20.0, 10.0, 20.0, 40.0]), "{}", layers[1]["bounds"]);
+        let t = &turned["box"];
+        assert!(close(&json!([t["width"], t["height"], t["angle"]]), &[40.0, 20.0, 90.0]), "{turned}");
+        // A group's bounds are round all inside it; it has no box of its own.
+        now(&mut st, "group_layers", json!({ "layers": [strip, empty] })).unwrap();
+        let layers = now(&mut st, "layers", json!({})).unwrap();
+        assert_eq!(layers[0]["kind"], json!("group"));
+        assert!(close(&layers[0]["bounds"], &[20.0, 10.0, 20.0, 40.0]) && layers[0].get("box").is_none(), "{layers}");
+        // Counted from the canvas's corner wherever it is.
+        now(&mut st, "resize_canvas", json!({ "left": 10, "top": 5 })).unwrap();
+        let layers = now(&mut st, "layers", json!({})).unwrap();
+        assert_eq!(layers[1]["bounds"], json!([10.0, 5.0, 200.0, 100.0]), "{layers}");
+        assert!(close(&layers[0]["layers"][1]["bounds"], &[30.0, 15.0, 20.0, 40.0]), "{layers}");
     }
 
     #[test]

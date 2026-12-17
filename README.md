@@ -306,7 +306,8 @@ cargo test --workspace                     # all tests, interface tests included
   ```
 
   Most commands can be called this way, with their settings as named parameters, as can
-  the queries `documents`, `layers` and `image` (what an image looks like, as a PNG);
+  the queries `documents`, `layers` (with where each layer's content lies, and a placed
+  image's box) and `image` (what an image looks like, as a PNG);
   `python/API.md` lists them all. Sizes and positions take any unit, at the image's
   resolution (`editor.new(width="8.5in", height="11in", resolution=300)`), and every
   number may be an expression, as in the fields, worked out when the call runs
