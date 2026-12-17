@@ -1578,6 +1578,7 @@ impl eframe::App for OpalApp {
         self.st.cursor_shown = self.st.cursor_canvas.take();
         self.st.canvas_held = std::mem::take(&mut self.st.canvas_held_now);
         self.st.leave_undrawn(ctx.cumulative_pass_nr());
+        self.st.carry_outlines();
         // A rename left open when another document became active is finished, in its own
         // document, as clicking elsewhere would finish it.
         if self.st.renaming.as_ref().is_some_and(|r| Some(r.0) != self.st.active_doc) {

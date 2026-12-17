@@ -706,7 +706,13 @@ state discarded, when another tool is chosen, a box opens, or an edit begins on 
 of it, by the user or the program) gives up what a button held on it is doing, as the Select
 tool's drag is: a drag, an outline drawn freehand, the drag of one drawn point by point; the
 points of one drawn point by point are kept, to be gone on with once it is shown again
-(`outline_tool::leave`). The points picked are kept with the
+(`outline_tool::leave`). An outline being drawn is kept in the image's coordinates as they
+were when its points were put down (`Outlining::carried`, the image's `Document::carried`),
+and carried before each frame by what has turned, flipped or resized the image since (a
+script's call, an edit made while another image was in front), or back by what of that was
+undone, so that it stays round what it was drawn round, as a measure and the color samplers
+do (`AppState::carry_outlines`); one with a symmetry the change does not keep (a stretch one
+way more than the other) is given up. The points picked are kept with the
 selection they were picked on (by a weak pointer, compared by address), and none are once it
 is another (after an undo, say); a drag keeps those it began with while the selection it makes
 changes. An outline whose last point lies on its first keeps that point (its side back to the

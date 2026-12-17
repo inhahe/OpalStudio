@@ -74,7 +74,8 @@ pub enum Drawing {
     Stretch,
 }
 
-/// An outline being drawn, in document pixels.
+/// An outline being drawn, in document pixels as the image was when its
+/// `Document::carried` was `carried`.
 #[derive(Clone, Debug)]
 pub struct Outlining {
     pub start: [f64; 2],
@@ -92,10 +93,12 @@ pub struct Outlining {
     /// The symmetry it is drawn with (as it began), if any: then it is one slice of the
     /// outline, which its copies complete.
     pub symmetry: Option<Symmetry>,
+    pub carried: Affine,
 }
 
 impl Outlining {
-    fn begun(at: [f64; 2], combine: Combine, freehand: bool, symmetry: Option<Symmetry>) -> Outlining {
+    /// One begun at `at` on an image whose `Document::carried` is `carried`.
+    fn begun(at: [f64; 2], combine: Combine, freehand: bool, symmetry: Option<Symmetry>, carried: Affine) -> Outlining {
         Outlining {
             start: at,
             segments: Vec::new(),
@@ -105,7 +108,26 @@ impl Outlining {
             onward: None,
             pointer: Some(at),
             symmetry,
+            carried,
         }
+    }
+
+    /// It with every point carried by `m`, the image's coordinates then `carried`; none if its
+    /// symmetry is not kept by `m` (which stretches one way more than the other).
+    fn mapped(&self, m: &Affine, carried: Affine) -> Option<Outlining> {
+        let symmetry = match self.symmetry {
+            Some(s) => Some(s.transformed(m)?),
+            None => None,
+        };
+        Some(Outlining {
+            start: m.apply(self.start),
+            segments: self.segments.iter().map(|s| s.transformed(m)).collect(),
+            onward: self.onward.map(|p| m.apply(p)),
+            pointer: self.pointer.map(|p| m.apply(p)),
+            symmetry,
+            carried,
+            ..self.clone()
+        })
     }
 
     /// The fewest points it may be closed with: three, or, as a symmetric outline's slice,
@@ -611,6 +633,17 @@ pub fn leave(d: &mut DocState) -> bool {
     }
 }
 
+/// Carries the outline being drawn on `d` by what has turned, flipped or resized the image
+/// since its points were put down, or back by what of that was undone (as what was measured
+/// is), so that it stays round what it was drawn round; gives it up if it cannot be (see
+/// [`Outlining::mapped`]).
+pub fn carry(d: &mut DocState) {
+    let now = d.doc().carried;
+    let Some(o) = d.outlining.as_ref().filter(|o| o.carried != now) else { return };
+    d.outlining = o.carried.inverse().and_then(|back| o.mapped(&back.then(now), now));
+    d.revision += 1;
+}
+
 /// Gives up what the tool is doing on `d`: an outline being drawn, a drag on the outline
 /// edited or on its symmetry (its history state, pending, discarded), a redrawing.
 pub fn give_up(d: &mut DocState) {
@@ -1031,11 +1064,11 @@ pub fn canvas(
             return;
         }
         let combine = crate::select_tool::combine_held(modifiers, options.combine);
-        let symmetry = symmetry(d, options);
+        let (symmetry, carried) = (symmetry(d, options), d.doc().carried);
         if response.drag_started_by(PointerButton::Primary)
             && let Some(origin) = ctx.input(|i| i.pointer.press_origin())
         {
-            d.outlining = Some(Outlining::begun(to_doc(origin), combine, true, symmetry));
+            d.outlining = Some(Outlining::begun(to_doc(origin), combine, true, symmetry, carried));
             d.revision += 1;
         } else if response.clicked_by(PointerButton::Primary)
             // (Not the second click of a double-click, whose first closed one.)
@@ -1043,7 +1076,7 @@ pub fn canvas(
             && !response.triple_clicked_by(PointerButton::Primary)
             && let Some(p) = response.interact_pointer_pos()
         {
-            d.outlining = Some(Outlining::begun(to_doc(p), combine, false, symmetry));
+            d.outlining = Some(Outlining::begun(to_doc(p), combine, false, symmetry, carried));
             d.revision += 1;
         }
         return;
@@ -1419,7 +1452,7 @@ mod tests {
         st.create_image(&NewImage { width: 300, height: 200, background: Background::White, resolution: 72.0 });
         for freehand in [false, true] {
             let d = st.active_mut().unwrap();
-            let mut o = Outlining::begun([10.0, 10.0], Combine::Replace, freehand, None);
+            let mut o = Outlining::begun([10.0, 10.0], Combine::Replace, freehand, None, Affine::IDENTITY);
             assert!(o.add([50.0, 10.0]) && o.add([50.0, 40.0]));
             let sides = o.segments.len();
             (d.outlining, d.drawn) = (Some(o), 10);
@@ -1436,11 +1469,58 @@ mod tests {
     }
 
     #[test]
+    fn an_outline_being_drawn_is_carried_as_its_image_is_turned_and_back_as_that_is_undone() {
+        use crate::commands::Cmd;
+        use crate::state::{AppState, Background, NewImage};
+        let ctx = eframe::egui::Context::default();
+        let mut st = AppState::new();
+        st.create_image(&NewImage { width: 300, height: 200, background: Background::White, resolution: 72.0 });
+        let d = st.active_mut().unwrap();
+        let mut o = Outlining::begun([10.0, 10.0], Combine::Replace, false, None, d.doc().carried);
+        // A curve, then a side, and a handle pulled at the last point.
+        o.onward = Some([30.0, 5.0]);
+        assert!(o.add([50.0, 10.0]) && o.add([50.0, 40.0]));
+        o.onward = Some([60.0, 50.0]);
+        let drawn = o.clone();
+        (d.outlining, d.drawn) = (Some(o), 10);
+        // Left for another tab, and turned meanwhile (by a script, say).
+        st.leave_undrawn(12);
+        st.run(Cmd::RotateCw, &ctx);
+        st.finish_edits();
+        st.carry_outlines();
+        let close = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).hypot(a[1] - b[1]) < 1e-9;
+        let d = st.active().unwrap();
+        let m = d.doc().carried;
+        assert_ne!(m, Affine::IDENTITY, "not turned");
+        let o = d.outlining.as_ref().expect("given up");
+        let ends = |o: &Outlining| [o.start, o.segments[0].end(), o.last()];
+        assert!(
+            ends(o).iter().zip(ends(&drawn)).all(|(&a, b)| close(a, m.apply(b))),
+            "not carried with the image: {o:?}"
+        );
+        assert!(matches!(o.segments[0], Segment::Curve { c1, .. } if close(c1, m.apply([30.0, 5.0]))), "{o:?}");
+        assert!(o.onward.is_some_and(|h| close(h, m.apply([60.0, 50.0]))), "{o:?}");
+        // The turn undone: back where it was drawn.
+        st.run(Cmd::Undo, &ctx);
+        st.finish_edits();
+        st.carry_outlines();
+        let o = st.active().unwrap().outlining.as_ref().expect("given up");
+        assert!(ends(o).iter().zip(ends(&drawn)).all(|(&a, b)| close(a, b)), "not carried back: {o:?}");
+        // A symmetry a stretch does not keep: given up rather than drawn on askew.
+        let d = st.active_mut().unwrap();
+        let sym = Symmetry { order: 4, mirror: false, center: [150.0, 100.0], angle: 0.0 };
+        d.outlining.as_mut().unwrap().symmetry = Some(sym);
+        d.outlining.as_mut().unwrap().carried = Affine::scale(2.0, 1.0);
+        st.carry_outlines();
+        assert!(st.active().unwrap().outlining.is_none(), "a symmetry stretched was kept");
+    }
+
+    #[test]
     fn a_symmetric_slice_stops_where_its_copies_would_be_too_many_and_the_guide_shows_what_is_drawn() {
         use crate::state::{AppState, Background, NewImage};
         // Sixty-four copies (32, mirrored): a slice of as many points as a million allows.
         let sym = Symmetry { order: MOST_ORDER, mirror: true, center: [0.0, 0.0], angle: 0.0 };
-        let mut o = Outlining::begun([0.0, 0.0], Combine::Replace, false, Some(sym));
+        let mut o = Outlining::begun([0.0, 0.0], Combine::Replace, false, Some(sym), Affine::IDENTITY);
         let mut added = 0;
         while o.add([added as f64, 1.0]) {
             added += 1;
@@ -1457,7 +1537,13 @@ mod tests {
             shown_symmetry(d, options).map(|(s, w)| (s.order, s.center, w)),
             Some((6, [150.0, 100.0], Shown::New))
         );
-        d.outlining = Some(Outlining::begun([10.0, 10.0], Combine::Replace, false, Some(Symmetry { order: 4, ..sym })));
+        d.outlining = Some(Outlining::begun(
+            [10.0, 10.0],
+            Combine::Replace,
+            false,
+            Some(Symmetry { order: 4, ..sym }),
+            Affine::IDENTITY,
+        ));
         assert_eq!(shown_symmetry(d, options).map(|(s, w)| (s.order, w)), Some((4, Shown::Drawn)));
         d.outlining = None;
         let slice = Outline {
@@ -1515,7 +1601,7 @@ mod tests {
     #[test]
     fn taking_a_point_back_gives_back_the_handle_and_the_side_to_the_pointer_is_the_one_a_click_adds() {
         let (a, b, c) = ([0.0, 0.0], [100.0, 0.0], [100.0, 100.0]);
-        let mut o = Outlining::begun(a, Combine::Replace, false, None);
+        let mut o = Outlining::begun(a, Combine::Replace, false, None, Affine::IDENTITY);
         o.add(b);
         // A handle pulled at B: the side to C is a curve from it; taken back, B gives it again.
         o.onward = Some([150.0, 0.0]);

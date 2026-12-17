@@ -54,7 +54,7 @@ impl Segment {
     }
 
     /// The segment `m` carries it to (exactly: a curve's control points carry it).
-    fn transformed(&self, m: &Affine) -> Segment {
+    pub fn transformed(&self, m: &Affine) -> Segment {
         match self {
             Segment::Line { to } => Segment::Line { to: m.apply(*to) },
             Segment::Curve { c1, c2, to } => Segment::Curve { c1: m.apply(*c1), c2: m.apply(*c2), to: m.apply(*to) },
