@@ -481,7 +481,6 @@ pub fn canvas_ui(ui: &mut egui::Ui, st: &mut AppState, id: DocId) {
     // was done at); nothing at all until the first is.
     let wait = d.projector.wait;
     let shown = d.projector.shown(wait);
-    d.drawn_current = d.projector.is_current(shown.as_deref());
     let shown_level = shown.as_ref().map_or(level, |s| s.level);
     let draws = tile_draws(shown.as_deref(), shown_level, &visible, &view);
     let doc_key = d.id.0;

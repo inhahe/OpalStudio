@@ -196,17 +196,15 @@ pub fn pin_beside(tree: &mut Tree<Pane>, order: &[DocId], doc: DocId) -> bool {
 }
 
 impl crate::state::AppState {
-    /// Asks for an image file and opens it as a reference (see
-    /// [`open_reference`](Self::open_reference)).
-    pub(crate) fn open_reference_dialog(&mut self, ctx: &eframe::egui::Context) {
-        let Some(path) = self
-            .file_dialog("Open Reference")
-            .add_filter("Images and Opal Studio files", &["png", "jpg", "jpeg", "opal"])
-            .pick_file()
-        else {
-            return;
-        };
-        self.open_reference(path, ctx);
+    /// Asks for an image file, which [`open_reference`](Self::open_reference) opens.
+    pub(crate) fn open_reference_dialog(&mut self) {
+        self.ask_file(crate::file_dialog::FileAsk {
+            title: "Open Reference".into(),
+            picks: crate::file_dialog::Picks::File,
+            filters: vec![("Images and Opal Studio files", &["png", "jpg", "jpeg", "opal"])],
+            name: None,
+            purpose: crate::file_dialog::Purpose::OpenReference,
+        });
     }
 
     /// Opens the file at `path` (read in the background, as Open reads) as an image pinned

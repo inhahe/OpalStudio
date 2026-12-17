@@ -717,12 +717,12 @@ impl OpalApp {
             return;
         }
         // A question about closing an image is answered first (the quit asks after it), and
-        // so are the Save As dialogs its "Save" opens; one about quitting, or its "Save all",
-        // is under way already.
+        // so are the Save As dialogs its "Save" opens, and any file dialog open; one about
+        // quitting, or its "Save all", is under way already.
         let closing_first = match (&self.st.confirm, &self.st.save_run) {
             (Some(c), _) => Some(matches!(c, Confirm::Close(_))),
             (None, Some(run)) => Some(!run.quit),
-            (None, None) => None,
+            (None, None) => self.st.file_dialog.is_some().then_some(true),
         };
         if let Some(closing_first) = closing_first {
             if window_close {
@@ -846,10 +846,13 @@ impl OpalApp {
             show_pane(&mut self.tree.tiles, Pane::Info);
             ctx.request_repaint();
         }
-        let reveal = std::mem::take(&mut self.st.reveal);
+        let reveal: Vec<DocId> =
+            std::mem::take(&mut self.st.reveal).into_iter().filter(|&id| self.st.doc(id).is_some()).collect();
         let shown = shown_docs(&self.tree.tiles);
-        if let Some(id) = reveal.filter(|id| self.st.doc(*id).is_some()) {
-            show_pane(&mut self.tree.tiles, Pane::Document(id));
+        if !reveal.is_empty() {
+            for id in reveal {
+                show_pane(&mut self.tree.tiles, Pane::Document(id));
+            }
             ctx.request_repaint();
         } else if self.st.active_doc.is_none_or(|a| !shown.contains(&a))
             && let Some(&first) = shown.iter().find(|id| self.st.doc(**id).is_some())
@@ -1478,6 +1481,15 @@ const NOTICES_BUTTON: f32 = 28.0;
 
 impl eframe::App for OpalApp {
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        // While a file dialog is open, the window takes no input, on any system, as on Windows,
+        // where the system disables the window the dialog belongs to. (What tells the window
+        // lost the keyboard, or the keys held, is kept: those let go meanwhile are not seen.)
+        if self.st.file_dialog.is_some() {
+            let kept =
+                |e: &Event| matches!(e, Event::WindowFocused(_) | Event::ModifiersChanged(_) | Event::PointerGone);
+            raw_input.events.retain(kept);
+            raw_input.hovered_files.clear();
+        }
         crate::outline_tool::take_reshape_keys(&mut self.st.docs, raw_input);
     }
 
@@ -1501,6 +1513,7 @@ impl eframe::App for OpalApp {
         }
         self.save_settings_if_due(ctx);
         self.st.between_frames(held);
+        self.st.poll_file_dialog(ctx);
         self.st.console.poll(ctx);
         // After the writes, whose answers it passes on.
         if let Some(server) = &mut self.server {
@@ -1533,7 +1546,6 @@ impl eframe::App for OpalApp {
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        self.st.main_window = crate::file_dialog::MainWindow::of(frame);
         if !self.fitted_to_monitor {
             self.fitted_to_monitor = fit_to_monitor(&ctx, self.work_area);
         }
@@ -1628,6 +1640,9 @@ impl eframe::App for OpalApp {
         // given way to the image being edited): images opened go into its tabs.
         self.last_active = self.st.active_doc;
         self.handle_exit(&ctx);
+        // A file dialog asked for this frame, owned by the window (the frame's own, there till
+        // it ends).
+        self.st.open_file_dialog(&*frame);
         // (Scripts let in by this frame, a script Run Script began among them, before it
         // says hello.)
         if let Some(server) = &self.server

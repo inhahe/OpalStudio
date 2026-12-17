@@ -353,7 +353,7 @@ mod tests {
     /// An Opal Studio file of its own (one whose image keeps its path), called `name`.
     fn opal_file(name: &str) -> PathBuf {
         let path = std::env::temp_dir().join(format!("opal-opening-{}-{name}", std::process::id()));
-        crate::state::save_tests::opal_file(&path);
+        crate::state::testing::opal_file(&path);
         path
     }
 

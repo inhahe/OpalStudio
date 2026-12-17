@@ -123,11 +123,6 @@ impl Projector {
         self.shared.job.notify_one();
     }
 
-    /// Whether `shown` (a result [`shown`](Self::shown) gave) answers the request last made.
-    pub fn is_current(&self, shown: Option<&Shown>) -> bool {
-        shown.is_some_and(|s| self.asked.as_ref().is_some_and(|a| s.serial >= a.serial))
-    }
-
     /// The latest result, after waiting up to `wait` for the one last asked for, the first
     /// time it is looked for (a frame drawn while a long update goes on then waits once,
     /// not every frame); `None` if none is done yet. Panics if an update panicked on the

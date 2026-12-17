@@ -3754,21 +3754,34 @@ the file name of another image open (one opened after the image was made), takes
 number after it that is free ("Untitled 1 2.opal"). The dialog's title names the image it
 asks about (`Save "Untitled 2" As`). "Save" in the close question and "Save all" in the quit
 question save the images with a file at once, then ask about those without one in turn (a
-save run, `AppState::save_all`, `go_on_saving`): each is made the active image, and its
-dialog opened only in the frame after one that drew it as it is (the canvas drawing its view
-as last asked for, `DocState::drawn_current`, not an earlier one or nothing while a large
-image's is computed; after 3 s, once any frame has drawn it), since the window is not drawn
-while the dialog is open and keeps that frame; over it, a note, as the dialog's title, names
-the image and its place among them (`Save "photo.png" As (2 of 3)`: two images imported from
-one file have one name), shown at once, not faded in. Frames a message takes over the run are
-made up for: the image is shown again before its dialog. The run counts as a dialog open
-(keys, the canvas, scripts' calls and close questions wait for it, and a quit asked during the
-close question's run waits as for the question). A Cancel, or a save refused, ends it there,
-and the quit with it; a write that fails or is cancelled meanwhile ends the quit, not the run.
-The system's file dialogs (Open, Save As, Export and the rest) are given the main window as
-their owner (`file_dialog`, the window's handle taken from each frame): on Windows only an
-owned dialog is modal to the window, which, not drawn while it is open, could otherwise be
-clicked in front of it and seem to hang. Files not yet there (a save still to be
+save run, `AppState::save_all`, `go_on_saving`, `save_run_answered`): each is made the active
+image as its dialog opens, and the window, drawing on behind the dialog, shows it; over it, a
+note, as the dialog's title, names the image and its place among them (`Save "photo.png" As
+(2 of 3)`: two images imported from one file have one name). A message shown over the run (a
+write failing) is answered before the next image is asked about. The run counts as a dialog
+open (keys, the canvas, scripts' calls and close questions wait for it, and a quit asked
+during the close question's run waits as for the question). A Cancel, or a save refused,
+ends it there, and the quit with it; a write that fails or is cancelled meanwhile ends the
+quit, not the run. However it ends, the images that were in front when it began are put in
+front again and the one the user was on is the active image again (`end_save_run`), so a
+dialog left open under the quit question (Resize Image, say) acts on the image it was opened
+on, and nothing of theirs is given up for their not being drawn meanwhile (an outline being
+drawn: `leave_undrawn` leaves none while a run goes on, nor those it gives back,
+`AppState::given_back`, until they are drawn again).
+The system's file dialogs (Open, Save As, Export and the rest; `file_dialog`) are asked for
+where the need arises, with what their answer is for (`AppState::ask_file`,
+`file_dialog::Purpose`), opened at the end of the frame, owned by the main window (the
+frame's, `eframe::Frame`), and run off the interface thread (rfd's `AsyncFileDialog`, on
+Windows on a thread of its own): the window goes on drawing behind the dialog. On Windows a
+dialog owned by a window is modal to it: the system keeps it in front of the window and
+disables the window while it is open. Its answer is taken in a later frame
+(`poll_file_dialog`, from `logic`, which the dialog's end wakes) and acted on as its purpose
+says (an export as the Export dialog was left; Place and Open as Layers into the active
+image, which nothing but a save run changes while a dialog is open). One is open at a time.
+It counts as a dialog open: keys, the canvas, scripts' calls, files being read or dropped,
+close questions and quitting wait for it (a quit asked meanwhile is held, as for a close
+question), and the window's input is dropped while it is open on any system
+(`OpalApp::raw_input_hook`), as Windows drops it. Files not yet there (a save still to be
 written) are told apart by their folder, resolved, and name, in any case on Windows. A
 failed save that would give an image back a file another image has opened since gives it
 none.
@@ -3793,7 +3806,10 @@ is no such change: files do not keep it.
 "Save" in the close and quit questions closes or quits once the writes are done, asking
 again about an image changed meanwhile; quitting otherwise waits for writes still under
 way; any failed or cancelled write stops quitting (and a close waiting for it), so that it
-is seen. A close question never replaces another on screen: it
+is seen: a quit waiting for writes, for a save run, or held while a question or dialog is
+answered first. While the user has asked to quit (`AppState::quitting`, which counts each of
+those), files another instance would hand on are refused, for it to open them itself, and
+scripts' calls too. A close question never replaces another on screen: it
 waits its turn (and for a free moment: no dialog, no box open on the image, the button
 not held), and one about an image that closes goes with it. Quitting likewise waits for
 a close question on screen to be answered.

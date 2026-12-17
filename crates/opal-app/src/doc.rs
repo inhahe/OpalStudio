@@ -375,9 +375,6 @@ pub struct DocState {
     pub overlay: crate::mask_view::Textures,
     /// The egui pass the image was last drawn in (see `AppState::leave_undrawn`).
     pub drawn: u64,
-    /// Whether it was then drawn as it is: its view as last asked for, not an earlier one (or
-    /// nothing) while that one is computed.
-    pub drawn_current: bool,
     /// Whether the user has been told that history states are being dropped.
     told_dropped: bool,
     /// The groups (by number) a call being carried out is in: the script run its
@@ -491,7 +488,6 @@ impl DocState {
             outline: None,
             overlay: Default::default(),
             drawn: 0,
-            drawn_current: false,
             outlining: None,
             picked: None,
             pointing: None,

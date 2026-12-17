@@ -396,7 +396,8 @@ impl Server {
     /// While the user is busy with something a
     /// request could change under them (a dialog, a drag, a transform box), or an edit is
     /// under way (`AppState::scripts_wait`, asked before the first request and after each),
-    /// the requests wait. Once the user has asked to quit, they are refused.
+    /// the requests wait. Once the user has asked to quit (`AppState::quitting`), they are
+    /// refused, and so are hellos.
     ///
     /// A frame that carries out a request goes on with those that arrive meanwhile, for a
     /// few milliseconds ([`SERVE_FOR`]): a script calling one method after another then
@@ -404,7 +405,7 @@ impl Server {
     /// answer (a client then likely to call again soon).
     pub fn serve(&mut self, st: &mut AppState, ctx: &egui::Context, pointer_held: bool) -> bool {
         let mut served = false;
-        let quitting = st.exit_requested || st.exit_after_work;
+        let quitting = st.quitting();
         // Told to those saying hello, which are refused meanwhile.
         self.shared.quitting.store(quitting, Ordering::Relaxed);
         let busy = |st: &AppState| st.scripts_wait(pointer_held);
@@ -1007,15 +1008,38 @@ mod tests {
     fn an_editor_quitting_refuses_hellos_so_files_open_elsewhere() {
         let file = std::env::temp_dir().join(format!("opal-api-quit-{}.json", std::process::id()));
         let mut server = Server::start(file.clone(), egui::Context::default()).unwrap();
-        let mut st = AppState::new();
-        st.exit_requested = true;
-        server.serve(&mut st, &egui::Context::default(), false);
-        assert!(is_running(&file), "it is still there");
-        let photo = std::env::temp_dir().join("opal-api-photo.png");
-        assert!(!hand_to_running(&file, &[photo]), "handed to an editor that will not open it");
-        st.exit_requested = false;
-        server.serve(&mut st, &egui::Context::default(), false);
-        assert!(matches!(say_hello(&file, false), Hello::Answered(_)), "still refused once it was not quitting");
+        // Asked to quit (and so quitting once what it waits for is done): by Exit, or a quit
+        // held while a question or dialog is answered first; once the files being written
+        // are; once "Save all" has asked where to save the images without a file; or quitting
+        // now.
+        type Quit = fn(&mut AppState, bool);
+        let ways: [(&str, Quit); 4] = [
+            ("asked", |st, quit| st.exit_requested = quit),
+            ("after the writes", |st, quit| st.exit_after_work = quit),
+            ("after Save all", |st, quit| {
+                st.save_run = quit.then(|| crate::state::SaveRun {
+                    left: [crate::doc::DocId(1)].into(),
+                    asked: 0,
+                    then: crate::writer::Then::Nothing,
+                    quit: true,
+                    was_on: None,
+                    was_shown: Vec::new(),
+                });
+            }),
+            ("now", |st, quit| st.exit_confirmed = quit),
+        ];
+        for (way, quit) in ways {
+            let mut st = AppState::new();
+            quit(&mut st, true);
+            server.serve(&mut st, &egui::Context::default(), false);
+            assert!(is_running(&file), "{way}: it is not there");
+            let photo = std::env::temp_dir().join("opal-api-photo.png");
+            assert!(!hand_to_running(&file, &[photo]), "{way}: handed to an editor that will not open it");
+            quit(&mut st, false);
+            server.serve(&mut st, &egui::Context::default(), false);
+            let hello = say_hello(&file, false);
+            assert!(matches!(hello, Hello::Answered(_)), "{way}: still refused once it was not quitting");
+        }
     }
 
     #[test]

@@ -3,6 +3,7 @@
 
 use crate::app::OpalApp;
 use crate::commands::Cmd;
+use crate::file_dialog::testing::saves_asked;
 use eframe::egui;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
@@ -3067,13 +3068,12 @@ fn quitting_waits_for_a_close_question_on_screen() {
 fn save_all_saves_an_opened_file_where_it_is_and_asks_only_about_an_image_without_one() {
     let _gpu = gpu_lock();
     let mut h = harness();
-    let dir = std::env::temp_dir().join(format!("opal-save-all-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let folder = crate::state::testing::folder();
+    let dir = folder.path();
     // A file saved last time under the name suggested for a new image, opened again and
     // changed; and a new image, changed.
     let opened = dir.join("Untitled 1.opal");
-    crate::state::save_tests::opal_file(&opened);
+    crate::state::testing::opal_file(&opened);
     h.state_mut().state_mut().open_path(&opened);
     h.run();
     command(&mut h, Cmd::NewLayer);
@@ -3083,7 +3083,7 @@ fn save_all_saves_an_opened_file_where_it_is_and_asks_only_about_an_image_withou
     assert_eq!(st.dirty_docs().len(), 2);
     let untitled = st.active_doc.unwrap();
     let new = dir.join("new.opal");
-    st.save_as_answers.push_back(new.clone());
+    st.file_answers.push_back(new.clone());
     st.queue.push(Cmd::Exit);
     h.run();
     h.get_by_label("Save all").click();
@@ -3091,88 +3091,92 @@ fn save_all_saves_an_opened_file_where_it_is_and_asks_only_about_an_image_withou
     until_written(&mut h);
     let st = h.state().state();
     // Asked once, about the new image, by a name of its own (not the opened file's).
-    assert_eq!(st.save_as_asked, [(untitled, "Untitled 2.opal".to_owned())]);
+    assert_eq!(saves_asked(st), [(untitled, "Untitled 2.opal".to_owned())]);
     let layers = |p: &std::path::Path| opal_io::native::load(p, None).unwrap().doc.layers.len();
     assert_eq!(layers(&opened), 2, "the opened image was not saved to its file");
     assert_eq!(layers(&new), 2);
     assert!(st.exit_confirmed || st.exit_requested, "did not go on quitting");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// What a frame of a save run left: the image active at its end; whether that image was
-/// drawn in it as it is (its view up to date); how many images had been asked where to save;
-/// and which of the run's notes (naming the image it asks about) it showed (none: a message
-/// took the frame).
+/// What a frame of a save run left: the image active, and whether the frame drew it; the image
+/// whose Save As dialog was open at its end, if one was; and which of the run's notes (naming
+/// the image it asks about) it showed.
 #[derive(Debug)]
 struct RunFrame {
     active: Option<crate::doc::DocId>,
     drawn: bool,
-    asked: usize,
+    asking: Option<crate::doc::DocId>,
     note: Option<usize>,
 }
 
-/// Steps `h` one frame of a save run, the run's possible notes being `notes`, adding what it
-/// left to `frames`. No question may come in the middle; a message the frame shows is answered
-/// (as its OK does), its title added to `said`. Whether the run goes on.
-fn step_save_run(
+/// Steps `h` one frame at a time (at most 30) through a save run, its Save As dialogs staying
+/// open, as the system's do, while the window goes on: each is answered once it has stayed open
+/// through a whole frame, with the next of `answers` (`None`: cancelled). Returns what each
+/// frame left, once the run has ended, or once a dialog has stayed open through a frame and no
+/// answer is left for it (it is left open). A message a frame shows is answered as its OK does,
+/// its title added to `said`; no question may come in the middle.
+fn drive_save_run(
     h: &mut Harness<'static, OpalApp>,
     notes: &[String],
-    frames: &mut Vec<RunFrame>,
+    answers: &[Option<&std::path::Path>],
     said: &mut Vec<String>,
-) -> bool {
-    let pass = h.ctx.cumulative_pass_nr();
-    h.step();
-    let note = notes.iter().position(|n| h.query_by_label(n).is_some());
-    let st = h.state_mut().state_mut();
-    assert!(st.confirm.is_none(), "a question came in the middle of the save run: {frames:?}");
-    let drawn = st.active().is_some_and(|d| d.drawn >= pass && d.drawn_current);
-    frames.push(RunFrame { active: st.active_doc, drawn, asked: st.save_as_asked.len(), note });
-    said.extend(st.messages.drain(..).map(|m| m.title));
-    st.save_run.is_some()
-}
-
-/// Steps `h` one frame at a time (at most 20) until the save run ends, the run's possible
-/// notes being `notes`: what each frame left. Nothing may be said in the middle.
-fn step_through_save_run(h: &mut Harness<'static, OpalApp>, notes: &[String]) -> Vec<RunFrame> {
-    let (mut frames, mut said) = (Vec::new(), Vec::new());
-    for _ in 0..20 {
-        if !step_save_run(h, notes, &mut frames, &mut said) {
-            assert!(said.is_empty(), "said in the middle of the save run: {said:?}");
+) -> Vec<RunFrame> {
+    let mut answers = answers.iter();
+    let mut frames: Vec<RunFrame> = Vec::new();
+    h.state_mut().state_mut().hold_file_dialogs = true;
+    for _ in 0..30 {
+        let pass = h.ctx.cumulative_pass_nr();
+        h.step();
+        let note = notes.iter().position(|n| h.query_by_label(n).is_some());
+        let st = h.state_mut().state_mut();
+        assert!(st.confirm.is_none(), "a question came in the middle of the save run: {frames:?}");
+        let asking = crate::file_dialog::testing::saving(st);
+        let drawn = st.active().is_some_and(|d| d.drawn >= pass);
+        let through = asking.is_some() && frames.last().is_some_and(|f| f.asking == asking);
+        frames.push(RunFrame { active: st.active_doc, drawn, asking, note });
+        said.extend(st.messages.drain(..).map(|m| m.title));
+        if through {
+            let Some(answer) = answers.next() else { return frames };
+            crate::file_dialog::testing::answer_now(st, answer.map(std::path::Path::to_owned).into_iter().collect());
+        } else if st.save_run.is_none() && st.file_dialog.is_none() {
             return frames;
         }
     }
     panic!("the save run never ended: {frames:?}");
 }
 
-/// Checks that each of `asked` was asked about only after a frame had drawn it, the active
-/// image, as it is, with the run's note naming it (the `i`th): the frame the window shows while
-/// the dialog is open.
-fn assert_shown_before_asked(frames: &[RunFrame], asked: &[crate::doc::DocId]) {
-    for (i, &id) in asked.iter().enumerate() {
-        let k = frames
-            .iter()
-            .position(|f| f.asked > i)
-            .unwrap_or_else(|| panic!("image {i} never asked about: {frames:?}"));
-        assert!(k >= 1, "image {i} asked about before a frame showed it: {frames:?}");
-        let shown = &frames[k - 1];
-        assert_eq!(shown.active, Some(id), "image {i} not shown when asked about: {frames:?}");
-        assert!(shown.drawn, "image {i} not drawn as it is when asked about: {frames:?}");
-        assert_eq!(shown.note, Some(i), "the note for image {i} not shown when asked: {frames:?}");
+/// Checks that the run's dialogs asked about `asked`, in turn, and that through every frame a
+/// dialog was open, its image was the active one, drawn, under the run's note naming it (the
+/// `i`th of the notes).
+fn assert_shown_while_asked(frames: &[RunFrame], asked: &[crate::doc::DocId]) {
+    let mut order = Vec::new();
+    for (k, f) in frames.iter().enumerate() {
+        let Some(id) = f.asking else { continue };
+        if order.last() != Some(&id) {
+            order.push(id);
+        }
+        if k > 0 && frames[k - 1].asking == Some(id) {
+            let i = asked.iter().position(|&a| a == id).unwrap_or_else(|| panic!("asked about {id:?}: {frames:?}"));
+            assert_eq!(f.active, Some(id), "image {i} not the active one while asked about: {frames:?}");
+            assert!(f.drawn, "image {i} not drawn while asked about: {frames:?}");
+            assert_eq!(f.note, Some(i), "image {i}'s note not shown while it was asked about: {frames:?}");
+        }
     }
+    assert_eq!(order, asked, "not asked about in turn: {frames:?}");
 }
 
 #[test]
-fn save_all_shows_each_image_without_a_file_before_asking_where_to_save_it() {
+fn save_all_shows_each_image_without_a_file_while_asking_where_to_save_it() {
     let _gpu = gpu_lock();
     let mut h = harness();
-    let dir = std::env::temp_dir().join(format!("opal-save-run-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let folder = crate::state::testing::folder();
+    let dir = folder.path();
     for sub in ["one", "two"] {
         std::fs::create_dir_all(dir.join(sub)).unwrap();
     }
     // A file opened, and a photograph imported twice: two images of one name, without files.
     let kept = dir.join("kept.opal");
-    crate::state::save_tests::opal_file(&kept);
+    crate::state::testing::opal_file(&kept);
     let photo = dir.join("photo.png");
     image::RgbaImage::from_pixel(8, 8, image::Rgba([200, 30, 30, 255])).save(&photo).unwrap();
     let mut ids = Vec::new();
@@ -3186,158 +3190,303 @@ fn save_all_shows_each_image_without_a_file_before_asking_where_to_save_it() {
     let st = h.state_mut().state_mut();
     assert_eq!(st.dirty_docs(), [kept_id, first, second]);
     st.show_doc(kept_id);
-    let (one, two) = (dir.join("one").join("photo.opal"), dir.join("two").join("photo.opal"));
-    st.save_as_answers.extend([one.clone(), two.clone()]);
     st.queue.push(Cmd::Exit);
     h.run();
     h.get_by_label("Save all").click();
     let notes = ["(1 of 2)", "(2 of 2)"].map(|n| format!("Save \"photo.png\" As {n}"));
-    let frames = step_through_save_run(&mut h, &notes);
-    // Each asked about in turn, shown first; the second suggested a name not the first's file's.
+    let (one, two) = (dir.join("one").join("photo.opal"), dir.join("two").join("photo.opal"));
+    let mut said = Vec::new();
+    let frames = drive_save_run(&mut h, &notes, &[Some(&one), Some(&two)], &mut said);
+    assert!(said.is_empty(), "said in the middle of the save run: {said:?}");
+    // Each asked about in turn, shown meanwhile, the dialog titled as the note; the second
+    // suggested a name not the first's file's.
     let st = h.state().state();
-    assert_eq!(st.save_as_asked, [(first, "photo.opal".to_owned()), (second, "photo 2.opal".to_owned())]);
-    assert_shown_before_asked(&frames, &[first, second]);
+    assert_eq!(saves_asked(st), [(first, "photo.opal".to_owned()), (second, "photo 2.opal".to_owned())]);
+    let titles: Vec<&str> = st.file_asked.iter().map(|a| a.title.as_str()).collect();
+    assert_eq!(titles, notes);
+    assert_shown_while_asked(&frames, &[first, second]);
     until_written(&mut h);
     let st = h.state().state();
     assert!(st.exit_confirmed || st.exit_requested, "did not go on quitting");
     for path in [&kept, &one, &two] {
         assert_eq!(opal_io::native::load(path, None).unwrap().doc.layers.len(), 2, "{} not saved", path.display());
     }
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
-fn a_save_all_dialog_cancelled_stops_the_quit_and_asks_no_more() {
+fn a_save_all_cancelled_stops_the_quit_asks_no_more_and_gives_back_the_image_the_user_was_on() {
     let _gpu = gpu_lock();
     let mut h = harness();
-    let dir = std::env::temp_dir().join(format!("opal-save-run-cancel-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    for _ in 0..3 {
-        image_of(&mut h, 8, 8);
+    let folder = crate::state::testing::folder();
+    let dir = folder.path();
+    for size in [8, 16, 24] {
+        image_of(&mut h, size, size);
         command(&mut h, Cmd::NewLayer);
     }
     let st = h.state_mut().state_mut();
     let ids = st.dirty_docs();
     assert_eq!(ids.len(), 3);
-    // The first answered, the second cancelled.
-    st.save_as_answers.push_back(dir.join("first.opal"));
-    st.queue.push(Cmd::Exit);
+    // The user on the third, Resize Image open on it, when the quit question is asked.
+    st.show_doc(ids[2]);
     h.run();
+    command(&mut h, Cmd::ResizeImage);
+    command(&mut h, Cmd::Exit);
     h.get_by_label("Save all").click();
+    // The first answered, the second cancelled.
+    let notes = [1, 2, 3].map(|n| format!("Save \"Untitled {n}\" As ({n} of 3)"));
+    let first = dir.join("first.opal");
+    let frames = drive_save_run(&mut h, &notes, &[Some(&first), None], &mut Vec::new());
+    assert_shown_while_asked(&frames, &ids[..2]);
     h.run();
-    until_written(&mut h);
     let st = h.state().state();
-    let asked: Vec<_> = st.save_as_asked.iter().map(|a| a.0).collect();
-    assert_eq!(asked, ids[..2], "asked on past a cancel");
     assert!(st.save_run.is_none());
     assert!(!st.exit_after_work && !st.exit_requested && !st.exit_confirmed, "went on quitting");
-    assert!(dir.join("first.opal").exists(), "the image answered not saved");
-    let _ = std::fs::remove_dir_all(&dir);
+    // Back on the image they were on, its dialog with it, still acting on it.
+    assert_eq!(st.active_doc, Some(ids[2]), "not given back the image they were on");
+    assert_eq!(h.state().shown_docs(), [ids[2]]);
+    assert!(h.query_by_label("Resize image").is_some(), "Resize Image did not come back");
+    until_written(&mut h);
+    assert!(first.exists(), "the image answered not saved");
 }
 
 #[test]
-fn a_write_failing_while_save_all_asks_stops_the_quit_and_the_image_is_shown_again_after_its_error() {
+fn a_write_failing_while_save_all_asks_stops_the_quit_but_not_the_saving() {
     let _gpu = gpu_lock();
     let mut h = harness();
     let ctx = h.ctx.clone();
-    let dir = std::env::temp_dir().join(format!("opal-save-run-fails-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let folder = crate::state::testing::folder();
+    let dir = folder.path();
     for _ in 0..2 {
         image_of(&mut h, 8, 8);
         command(&mut h, Cmd::NewLayer);
     }
-    let st = h.state_mut().state_mut();
-    let ids = st.dirty_docs();
-    st.save_as_answers.extend([dir.join("a.opal"), dir.join("b.opal")]);
-    st.queue.push(Cmd::Exit);
-    h.run();
-    // An export begun as the quit question is asked, which fails once the first image is shown.
+    let ids = h.state().state().dirty_docs();
+    // An export begun as the quit question is asked, which fails while the first image's
+    // dialog is open.
     let (job, release) = held_result(true);
     let export = crate::writer::Written::Export { path: dir.join("never.png"), notes: Vec::new() };
+    command(&mut h, Cmd::Exit);
     h.state_mut().state_mut().writer.write(export, crate::writer::Then::Nothing, job, &ctx);
     h.get_by_label("Save all").click();
     let notes = [1, 2].map(|n| format!("Save \"Untitled {n}\" As ({n} of 2)"));
-    let (mut frames, mut said) = (Vec::new(), Vec::new());
-    for _ in 0..2 {
-        assert!(step_save_run(&mut h, &notes, &mut frames, &mut said), "the run ended: {frames:?}");
-    }
+    let mut said = Vec::new();
+    let mut frames = drive_save_run(&mut h, &notes, &[], &mut said);
     drop(release);
-    std::thread::sleep(std::time::Duration::from_millis(200));
-    for _ in 0..20 {
-        if !step_save_run(&mut h, &notes, &mut frames, &mut said) {
-            break;
-        }
-    }
-    // Both asked about all the same, each shown again (not the error) before its dialog.
-    assert_shown_before_asked(&frames, &ids);
     until_written(&mut h);
-    let st = h.state_mut().state_mut();
-    said.extend(st.messages.drain(..).map(|m| m.title));
+    said.extend(h.state_mut().state_mut().messages.drain(..).map(|m| m.title));
+    assert_eq!(said, ["Could not export"]);
+    // Both asked about all the same, each shown while it is.
+    let (a, b) = (dir.join("a.opal"), dir.join("b.opal"));
+    frames.extend(drive_save_run(&mut h, &notes, &[Some(&a), Some(&b)], &mut said));
+    assert_shown_while_asked(&frames, &ids);
+    until_written(&mut h);
+    let st = h.state().state();
     assert_eq!(said, ["Could not export"]);
     assert!(!st.exit_after_work && !st.exit_requested && !st.exit_confirmed, "quit past the failure");
     assert!(st.confirm.is_none(), "asked about quitting again over the failure");
-    assert!(dir.join("a.opal").exists() && dir.join("b.opal").exists());
-    let _ = std::fs::remove_dir_all(&dir);
+    assert!(a.exists() && b.exists());
 }
 
 #[test]
-fn save_all_asks_about_an_image_once_it_is_drawn_as_it_is() {
+fn the_close_question_s_save_shows_the_image_gives_back_the_one_the_user_was_on_and_a_quit_waits() {
     let _gpu = gpu_lock();
     let mut h = harness();
-    let dir = std::env::temp_dir().join(format!("opal-save-run-drawn-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    // Large images, their canvases drawing what they have rather than waiting for their views.
-    for _ in 0..2 {
-        image_of(&mut h, 4000, 3000);
-        command(&mut h, Cmd::NewLayer);
-        h.state_mut().state_mut().active_mut().unwrap().projector.wait = std::time::Duration::ZERO;
-    }
-    let st = h.state_mut().state_mut();
-    let ids = st.dirty_docs();
-    st.save_as_answers.extend([dir.join("a.opal"), dir.join("b.opal")]);
-    st.queue.push(Cmd::Exit);
-    h.run();
-    h.get_by_label("Save all").click();
-    let notes = [1, 2].map(|n| format!("Save \"Untitled {n}\" As ({n} of 2)"));
-    let frames = step_through_save_run(&mut h, &notes);
-    assert_shown_before_asked(&frames, &ids);
-    until_written(&mut h);
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn the_close_question_s_save_shows_the_image_and_a_quit_asked_meanwhile_waits() {
-    let _gpu = gpu_lock();
-    let mut h = harness();
-    let dir = std::env::temp_dir().join(format!("opal-save-run-close-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    // An image changed, closed from its tab while another is the active one.
+    let folder = crate::state::testing::folder();
+    let dir = folder.path();
+    // Three images, the first changed and closed from its tab while the second is the active
+    // one (the last, made last, behind it).
     image_of(&mut h, 8, 8);
     command(&mut h, Cmd::NewLayer);
     image_of(&mut h, 8, 8);
+    image_of(&mut h, 8, 8);
     let st = h.state_mut().state_mut();
-    let (closed, other) = (st.docs[0].id, st.docs[1].id);
-    assert_eq!((st.active_doc, st.dirty_docs()), (Some(other), vec![closed]));
+    let (closed, on) = (st.docs[0].id, st.docs[1].id);
+    st.show_doc(on);
+    h.run();
+    let st = h.state_mut().state_mut();
+    assert_eq!((st.active_doc, st.dirty_docs()), (Some(on), vec![closed]));
     st.request_close(closed);
-    st.save_as_answers.push_back(dir.join("closed.opal"));
     h.run();
     h.query_all_by_label("Save").last().unwrap().click();
     // Quitting, asked for as it is saved, waits for it.
     h.state_mut().state_mut().exit_requested = true;
     let note = "Save \"Untitled 1\" As".to_owned();
-    let frames = step_through_save_run(&mut h, std::slice::from_ref(&note));
-    assert_shown_before_asked(&frames, &[closed]);
+    let to = dir.join("closed.opal");
+    let frames = drive_save_run(&mut h, std::slice::from_ref(&note), &[Some(&to)], &mut Vec::new());
+    assert_shown_while_asked(&frames, &[closed]);
+    assert_eq!(h.state().state().active_doc, Some(on), "not given back the image they were on");
     until_written(&mut h);
     h.run();
     let st = h.state().state();
     assert!(st.doc(closed).is_none(), "not closed once saved");
+    assert_eq!(st.active_doc, Some(on), "not on the image they were on once it closed");
     assert!(st.exit_confirmed, "did not quit once it was closed");
-    assert!(dir.join("closed.opal").exists());
-    let _ = std::fs::remove_dir_all(&dir);
+    assert!(to.exists());
+}
+
+#[test]
+fn a_write_failing_while_a_quit_waits_for_the_close_question_s_save_stops_the_quit() {
+    let _gpu = gpu_lock();
+    let mut h = harness();
+    let ctx = h.ctx.clone();
+    let folder = crate::state::testing::folder();
+    let dir = folder.path();
+    image_of(&mut h, 8, 8);
+    command(&mut h, Cmd::NewLayer);
+    image_of(&mut h, 8, 8);
+    let closed = h.state().state().docs[0].id;
+    // An export under way, which fails while the closed image's dialog is open, the window
+    // having been closed meanwhile.
+    let (job, release) = held_result(true);
+    let export = crate::writer::Written::Export { path: dir.join("never.png"), notes: Vec::new() };
+    h.state_mut().state_mut().writer.write(export, crate::writer::Then::Nothing, job, &ctx);
+    h.state_mut().state_mut().request_close(closed);
+    h.run();
+    h.query_all_by_label("Save").last().unwrap().click();
+    let note = "Save \"Untitled 1\" As".to_owned();
+    let mut said = Vec::new();
+    drive_save_run(&mut h, std::slice::from_ref(&note), &[], &mut said);
+    h.state_mut().state_mut().exit_requested = true;
+    h.run();
+    drop(release);
+    until_written(&mut h);
+    said.extend(h.state_mut().state_mut().messages.drain(..).map(|m| m.title));
+    assert_eq!(said, ["Could not export"]);
+    let to = dir.join("closed.opal");
+    drive_save_run(&mut h, std::slice::from_ref(&note), &[Some(&to)], &mut said);
+    until_written(&mut h);
+    h.run();
+    let st = h.state().state();
+    assert!(st.doc(closed).is_none(), "not closed once saved");
+    assert!(!st.exit_after_work && !st.exit_requested && !st.exit_confirmed, "quit past the failure");
+    assert!(to.exists());
+}
+
+#[test]
+fn an_outline_being_drawn_on_the_image_the_user_is_on_outlasts_a_save_run() {
+    let _gpu = gpu_lock();
+    let mut h = harness();
+    let folder = crate::state::testing::folder();
+    // An image changed, in the tabs of the one the user is on, drawing an outline point by
+    // point there; the first closed from its tab and saved, which shows it in front instead.
+    image_of(&mut h, 64, 64);
+    command(&mut h, Cmd::NewLayer);
+    image_of(&mut h, 400, 300);
+    let st = h.state_mut().state_mut();
+    let (closed, on) = (st.docs[0].id, st.docs[1].id);
+    st.set_tool(crate::tools::ToolId::Outline);
+    h.run();
+    for p in [[100.0, 50.0], [200.0, 50.0]] {
+        click_image(&mut h, p, egui::Modifiers::NONE);
+    }
+    let outlining = |h: &Harness<'static, OpalApp>| h.state().state().doc(on).unwrap().outlining.is_some();
+    assert!(outlining(&h), "no outline being drawn");
+    h.state_mut().state_mut().request_close(closed);
+    h.run();
+    h.query_all_by_label("Save").last().unwrap().click();
+    let note = "Save \"Untitled 1\" As".to_owned();
+    let to = folder.path().join("closed.opal");
+    let frames = drive_save_run(&mut h, std::slice::from_ref(&note), &[Some(&to)], &mut Vec::new());
+    assert_shown_while_asked(&frames, &[closed]);
+    until_written(&mut h);
+    h.run();
+    let st = h.state().state();
+    assert!(st.doc(closed).is_none(), "not closed once saved");
+    assert_eq!(st.active_doc, Some(on));
+    assert!(outlining(&h), "the outline being drawn was given up");
+}
+
+#[test]
+fn while_a_file_dialog_is_open_the_window_takes_no_input_and_scripts_and_quitting_wait() {
+    let _gpu = gpu_lock();
+    let mut h = harness();
+    image_of(&mut h, 64, 64);
+    command(&mut h, Cmd::NewLayer);
+    h.state_mut().state_mut().hold_file_dialogs = true;
+    command(&mut h, Cmd::Open);
+    assert!(h.state().state().file_dialog.is_some(), "Open asked for no file dialog");
+    assert!(h.state().state().scripts_wait(false), "scripts' calls do not wait for it");
+    // The window's input is dropped before egui sees it (as eframe passes it on; the harness
+    // does not), but what says the window lost the keyboard, and the keys held.
+    let pos = egui::pos2(300.0, 300.0);
+    let (none, button) = (egui::Modifiers::NONE, egui::PointerButton::Primary);
+    let mut raw = egui::RawInput {
+        events: vec![
+            egui::Event::PointerMoved(pos),
+            egui::Event::PointerButton { pos, button, pressed: true, modifiers: none },
+            egui::Event::Key { key: egui::Key::N, physical_key: None, pressed: true, repeat: false, modifiers: none },
+            egui::Event::Text("n".into()),
+            egui::Event::WindowFocused(false),
+            egui::Event::ModifiersChanged(none),
+        ],
+        ..Default::default()
+    };
+    let ctx = h.ctx.clone();
+    eframe::App::raw_input_hook(h.state_mut(), &ctx, &mut raw);
+    assert_eq!(raw.events, [egui::Event::WindowFocused(false), egui::Event::ModifiersChanged(none)]);
+    // Keys egui is given all the same do nothing.
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::N);
+    h.run();
+    assert!(h.state().state().new_image.is_none(), "a key acted while the dialog was open");
+    // Quitting (the window closed) waits for it too, then asks.
+    h.state_mut().state_mut().exit_requested = true;
+    h.run();
+    let st = h.state().state();
+    assert!(st.confirm.is_none() && !st.exit_confirmed, "quit, or asked, while the dialog was open");
+    crate::file_dialog::testing::answer_now(h.state_mut().state_mut(), Vec::new());
+    h.run();
+    let st = h.state().state();
+    assert!(st.file_dialog.is_none());
+    assert!(matches!(st.confirm, Some(crate::state::Confirm::Exit(_))), "the quit did not ask once the dialog closed");
+    // Closed, the window's input is passed on.
+    let mut raw = egui::RawInput { events: vec![egui::Event::Text("n".into())], ..Default::default() };
+    eframe::App::raw_input_hook(h.state_mut(), &ctx, &mut raw);
+    assert_eq!(raw.events.len(), 1);
+}
+
+#[test]
+fn export_asks_where_while_the_window_goes_on_and_writes_the_image_it_was_asked_for() {
+    let _gpu = gpu_lock();
+    let mut h = harness();
+    let folder = crate::state::testing::folder();
+    image_of(&mut h, 40, 30);
+    command(&mut h, Cmd::Export);
+    h.state_mut().state_mut().hold_file_dialogs = true;
+    h.get_by_label("Export…").click();
+    h.run();
+    // The Export dialog gone from the window behind the system's.
+    let st = h.state().state();
+    let asked = st.file_asked.last().expect("asked where to export");
+    assert_eq!((asked.title.as_str(), asked.name.as_deref()), ("Export", Some("Untitled 1.png")));
+    assert!(st.export.is_none() && st.file_dialog.is_some());
+    assert!(h.query_by_label("Export…").is_none(), "the Export dialog is still shown");
+    // Answered without the extension, it is given it.
+    crate::file_dialog::testing::answer_now(h.state_mut().state_mut(), vec![folder.path().join("out")]);
+    h.run();
+    until_written(&mut h);
+    let written = image::open(folder.path().join("out.png")).expect("exported");
+    assert_eq!((written.width(), written.height()), (40, 30));
+}
+
+#[test]
+fn the_open_dialog_s_files_are_opened() {
+    let _gpu = gpu_lock();
+    let mut h = harness();
+    let folder = crate::state::testing::folder();
+    let photo = folder.path().join("photo.png");
+    image::RgbaImage::from_pixel(6, 4, image::Rgba([9, 99, 199, 255])).save(&photo).unwrap();
+    h.state_mut().state_mut().file_answers.push_back(photo);
+    command(&mut h, Cmd::Open);
+    for _ in 0..500 {
+        if !h.state().state().reading_files() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        h.run();
+    }
+    let st = h.state().state();
+    assert_eq!(st.file_asked.last().map(|a| a.title.as_str()), Some("Open"));
+    assert_eq!(st.active().map(|d| d.title.as_str()), Some("photo.png"), "not opened");
 }
 
 #[test]
@@ -6070,7 +6219,7 @@ fn a_reference_opens_in_a_pane_of_its_own_beside_the_image_being_edited() {
     assert!(right.width() < left.width(), "the reference takes more room than the image");
     // The other image is in the tabs of the one being edited.
     h.state_mut().state_mut().active_doc = Some(doc_ids(&h)[0]);
-    h.state_mut().state_mut().reveal = Some(doc_ids(&h)[0]);
+    h.state_mut().state_mut().reveal = vec![doc_ids(&h)[0]];
     h.run();
     h.run();
     let mut shown = h.state().shown_docs();

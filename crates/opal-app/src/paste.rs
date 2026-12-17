@@ -518,15 +518,16 @@ impl AppState {
         Ok((made, said))
     }
 
-    /// Asks for image files and opens them as layers (see
-    /// [`open_as_layers_later`](Self::open_as_layers_later)).
-    pub(crate) fn open_as_layers_dialog(&mut self, ctx: &egui::Context) {
-        let Some(paths) =
-            self.file_dialog("Open as Layers").add_filter("PNG and JPEG images", &["png", "jpg", "jpeg"]).pick_files()
-        else {
-            return;
-        };
-        self.open_as_layers_later(paths, None, None, ctx);
+    /// Asks for image files, which [`open_as_layers_later`](Self::open_as_layers_later)
+    /// opens as layers of the active image.
+    pub(crate) fn open_as_layers_dialog(&mut self) {
+        self.ask_file(crate::file_dialog::FileAsk {
+            title: "Open as Layers".into(),
+            picks: crate::file_dialog::Picks::Files,
+            filters: vec![("PNG and JPEG images", &["png", "jpg", "jpeg"])],
+            name: None,
+            purpose: crate::file_dialog::Purpose::OpenAsLayers,
+        });
     }
 
     /// [`layers_read`](Self::layers_read), the files read on a worker thread (see
@@ -574,15 +575,16 @@ impl AppState {
         self.read_then(paths, target, answer, false, then, ctx);
     }
 
-    /// Asks for an image file and places it (see [`place_later`](Self::place_later)).
-    pub(crate) fn place_dialog(&mut self, ctx: &egui::Context) {
-        let Some(path) =
-            self.file_dialog("Place").add_filter("PNG and JPEG images", &["png", "jpg", "jpeg"]).pick_file()
-        else {
-            return;
-        };
-        let print_size = self.prefs.bool("transform.place_print_size");
-        self.place_later(path, None, print_size, None, ctx);
+    /// Asks for an image file, which [`place_later`](Self::place_later) places in the active
+    /// image.
+    pub(crate) fn place_dialog(&mut self) {
+        self.ask_file(crate::file_dialog::FileAsk {
+            title: "Place".into(),
+            picks: crate::file_dialog::Picks::File,
+            filters: vec![("PNG and JPEG images", &["png", "jpg", "jpeg"])],
+            name: None,
+            purpose: crate::file_dialog::Purpose::Place,
+        });
     }
 
     /// [`place_imported`](Self::place_imported), the file read on a worker thread (see

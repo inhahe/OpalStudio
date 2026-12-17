@@ -150,17 +150,17 @@ fn confirm(ctx: &egui::Context, st: &mut AppState) {
     }
 }
 
-/// The save run (see `SaveRun`): goes on with it, and, while it goes on, says which image it
-/// asks about next, over the window shown behind the Save As dialog. Like any dialog, it
-/// keeps the window from being used meanwhile; the image is not dimmed, being what the
-/// dialog is about, and the note does not fade in, a frame of it being what stays on screen.
+/// The save run (see `SaveRun`): goes on with it, and, while it goes on, says which image its
+/// Save As dialog asks about, over the window behind the dialog, near its top (the dialog
+/// opening over the middle). Like any dialog, it keeps the window from being used meanwhile;
+/// the image is not dimmed, being what the dialog is about.
 fn save_run(ctx: &egui::Context, st: &mut AppState) {
-    st.go_on_saving(ctx);
+    st.go_on_saving();
     let Some(run) = &st.save_run else { return };
     let Some(&id) = run.left.front() else { return };
     let title = st.save_as_title(id, Some(run.place()));
     let id = egui::Id::unique("save-run");
-    let area = egui::Modal::default_area(id).anchor(egui::Align2::CENTER_TOP, [0.0, 48.0]).fade_in(false);
+    let area = egui::Modal::default_area(id).anchor(egui::Align2::CENTER_TOP, [0.0, 48.0]);
     let modal = egui::Modal::new(id).area(area).backdrop_color(egui::Color32::TRANSPARENT);
     modal.show(ctx, |ui| {
         ui.heading(title);
@@ -417,7 +417,7 @@ fn export(ctx: &egui::Context, st: &mut AppState) {
     match done {
         Some(true) => {
             st.export = None;
-            st.export_to_file(&spec, ctx);
+            st.export_to_file(&spec);
             // Remember the format for next time.
             st.last_export = spec.kind;
         }

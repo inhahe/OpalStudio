@@ -404,12 +404,15 @@ impl AppState {
         }
     }
 
-    /// Run Script: asks for the script, then runs it.
-    pub(crate) fn run_script_dialog(&mut self, ctx: &egui::Context) {
-        let picked = self.file_dialog("Run Script").add_filter("Python scripts", &["py", "pyw"]).pick_file();
-        if let Some(script) = picked {
-            self.run_script(&script, ctx);
-        }
+    /// Run Script: asks for the script, which [`run_script`](Self::run_script) runs.
+    pub(crate) fn run_script_dialog(&mut self) {
+        self.ask_file(crate::file_dialog::FileAsk {
+            title: "Run Script".into(),
+            picks: crate::file_dialog::Picks::File,
+            filters: vec![("Python scripts", &["py", "pyw"])],
+            name: None,
+            purpose: crate::file_dialog::Purpose::RunScript,
+        });
     }
 }
 
