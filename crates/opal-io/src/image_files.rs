@@ -834,12 +834,38 @@ fn opaque_rgb(pixels: &[Pixel], sixteen: bool) -> Option<Vec<u8>> {
         }
         Some(rgba.chunks_exact(4).flat_map(|p| p[..3].iter().flat_map(|v| v.to_be_bytes())).collect())
     } else {
-        let rgba = pixels_to_rgba8(pixels);
-        if rgba.par_chunks_exact(4).any(|p| p[3] != u8::MAX) {
-            return None;
-        }
-        Some(rgba.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect())
+        rgb_if_opaque(&pixels_to_rgba8(pixels))
     }
+}
+
+/// `rgba` (8-bit straight RGBA) as RGB, if every pixel is opaque; `None` if one is not.
+fn rgb_if_opaque(rgba: &[u8]) -> Option<Vec<u8>> {
+    if rgba.par_chunks_exact(4).any(|p| p[3] != u8::MAX) {
+        return None;
+    }
+    Some(rgba.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect())
+}
+
+/// 8-bit samples, `width × height` row by row, as a PNG file's bytes, compressed as an
+/// export is: grey (one sample a pixel), or else straight RGBA (four), written without alpha
+/// if every pixel is opaque, as an export is.
+pub fn encode_png8(samples: &[u8], width: u32, height: u32, grey: bool) -> Vec<u8> {
+    let rgb = if grey { None } else { rgb_if_opaque(samples) };
+    let color = match (grey, &rgb) {
+        (true, _) => png::ColorType::Grayscale,
+        (false, Some(_)) => png::ColorType::Rgb,
+        (false, None) => png::ColorType::Rgba,
+    };
+    let mut out = Vec::new();
+    let mut encoder = png::Encoder::new(&mut out, width, height);
+    encoder.set_color(color);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder.set_compression(png::Compression::Balanced);
+    encoder.set_filter(png::Filter::Adaptive);
+    let mut writer = encoder.write_header().expect("encoding into memory cannot fail");
+    writer.write_image_data(rgb.as_deref().unwrap_or(samples)).expect("the samples fill the image");
+    writer.finish().expect("encoding into memory cannot fail");
+    out
 }
 
 /// Bands of rows as the JPEG encoder reads them: 8-row blocks from the top, each pixel

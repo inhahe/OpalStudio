@@ -3344,12 +3344,16 @@ server. Both rest on one language-neutral API.
   of the user's sight, unlike an export; with what is selected shown if asked, its outline
   in black and white dashes over the picture, the window's red overlay, or the selection
   alone as a grey mask (`api_image`), each worked out at the picture's size, a mask's pixel
-  the mean of the levels it covers; answered with the rectangle and the scale, which map a
-  pixel of it back to the canvas), `pixels`, and `history` (an image's history as a
+  the mean of the levels it covers, an outline traced only near the picture; encoded as an
+  export is, `image_files::encode_png8`; answered with the rectangle and the scale across
+  and down, its sides being rounded each on its own, which map a pixel of it back to the
+  canvas; its rectangle given as `pixels` takes one, `api::region_of`, to the canvas's
+  edges unless its sides are given), `pixels`, and `history` (an image's history as a
   tree: each state kept, with its id, its label, when it was made, the state before it,
   those after and the one redo goes to; the state the image is in, the one last saved, and
   how many were dropped).
-- **Pixels.** `pixels` reads a rectangle of the canvas (the whole of it by default), of the
+- **Pixels.** `pixels` reads a rectangle of the canvas (the whole of it by default; from
+  its `x` and `y`, to the canvas's edges unless its sides are given), of the
   image as shown or of one layer alone (as if shown, at full opacity), as `srgb8` (bytes),
   `srgb16` (16-bit values) or `linear` (32-bit floats in linear light), always red, green,
   blue and alpha, straight, little-endian, row by row. It composites and converts on a

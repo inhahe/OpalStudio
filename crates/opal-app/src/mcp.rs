@@ -373,10 +373,11 @@ fn call_tool(params: &Value, caller: &mut dyn Caller) -> Result<Value, (i64, Str
     let mut answer = match caller.call(name, arguments) {
         Ok(v) if name == "image" => {
             // What part of the canvas it shows, and how much smaller, with what was said.
-            let r = &v["region"];
+            let (r, s) = (&v["region"], &v["scale"]);
+            let scale = if s[0] == s[1] { format!("{}", s[0]) } else { format!("{} across, {} down", s[0], s[1]) };
             let mut said = format!(
-                "{} × {} pixels, showing {} × {} of the canvas from {}, {} (scale {})",
-                v["width"], v["height"], r[2], r[3], r[0], r[1], v["scale"]
+                "{} × {} pixels, showing {} × {} of the canvas from {}, {} (scale {scale})",
+                v["width"], v["height"], r[2], r[3], r[0], r[1]
             );
             for note in v["notes"].as_array().into_iter().flatten().filter_map(Value::as_str) {
                 said += &format!("\n{note}");

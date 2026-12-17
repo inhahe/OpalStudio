@@ -328,7 +328,8 @@ class Editor:
     ) -> Any:
         """The pixels of an image as shown (or of one ``layer`` alone, at full opacity) in a
         rectangle of its canvas (the whole canvas by default; ``x`` and ``y`` from its top
-        left): a numpy array of height × width × 4 (red, green, blue, alpha, not
+        left, ``width`` and ``height`` to its right and bottom edges unless given): a numpy
+        array of height × width × 4 (red, green, blue, alpha, not
         premultiplied). ``format`` is ``"srgb8"`` (uint8), ``"srgb16"`` (uint16) or
         ``"linear"`` (float32, in linear light). On Windows they come through shared memory,
         without being copied through the connection."""

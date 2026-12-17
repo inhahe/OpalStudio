@@ -3,7 +3,7 @@
 //! shown alone as a grey mask, at the size the picture is shown at.
 
 use opal_core::geom::IRect;
-use opal_core::mask::{HALF, Mask, fraction};
+use opal_core::mask::{Combine, HALF, Mask, Shape, fraction};
 use rayon::prelude::*;
 
 /// How what is selected shows in the picture the `image` query makes.
@@ -44,7 +44,7 @@ pub struct Picture {
 
 impl Picture {
     /// How many of its pixels a document pixel is, across and down.
-    fn scale(&self) -> [f64; 2] {
+    pub fn scale(&self) -> [f64; 2] {
         [f64::from(self.width) / self.region.width() as f64, f64::from(self.height) / self.region.height() as f64]
     }
 
@@ -147,7 +147,12 @@ pub fn outline(rgba: &mut [u8], mask: &Mask, picture: &Picture) {
             }
         }
     };
-    for line in mask.outline(HALF) {
+    // Only its contours near the picture are traced: the mask within a margin round what it
+    // shows, whose edge there (no edge of the selection's) falls past the picture's, where
+    // nothing is plotted.
+    let margin = (3.0 / sx.min(sy)).ceil() as i64 + 2;
+    let near = Mask::of(&Shape::rectangle(&picture.region.expand(margin).to_f(), false));
+    for line in mask.combined(&near, Combine::Intersect).outline(HALF) {
         let points: Vec<[f64; 2]> = line.iter().map(|p| [(p[0] - x0) * sx, (p[1] - y0) * sy]).collect();
         // How far along the line its dashes have come.
         let mut along = 0.0;
@@ -166,31 +171,10 @@ pub fn outline(rgba: &mut [u8], mask: &Mask, picture: &Picture) {
     }
 }
 
-/// `rgba` (8-bit straight RGBA, row by row, `width × height`) as a PNG file's bytes: without
-/// alpha if every pixel is opaque, as an export is.
-pub fn png_of_rgba(rgba: &[u8], width: u32, height: u32) -> Result<Vec<u8>, String> {
-    if rgba.par_chunks_exact(4).all(|p| p[3] == u8::MAX) {
-        let rgb: Vec<u8> = rgba.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect();
-        png_of(&rgb, width, height, image::ExtendedColorType::Rgb8)
-    } else {
-        png_of(rgba, width, height, image::ExtendedColorType::Rgba8)
-    }
-}
-
-/// `samples` (`width × height`, of `color`) as a PNG file's bytes.
-pub fn png_of(samples: &[u8], width: u32, height: u32, color: image::ExtendedColorType) -> Result<Vec<u8>, String> {
-    use image::ImageEncoder;
-    let mut out = Vec::new();
-    image::codecs::png::PngEncoder::new(&mut out)
-        .write_image(samples, width, height, color)
-        .map_err(|e| e.to_string())?;
-    Ok(out)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use opal_core::mask::{FULL, Shape};
+    use opal_core::mask::FULL;
 
     #[test]
     fn a_picture_s_pixels_are_as_selected_as_what_they_cover_on_average() {
@@ -218,6 +202,21 @@ mod tests {
         assert!(!marked(8, 8) && !marked(0, 0) && !marked(1, 8));
         let colors: std::collections::HashSet<&[u8]> = (4..12).map(|y| at(4, y)).collect();
         assert_eq!(colors.len(), 2, "not dashed in black and white");
+    }
+
+    #[test]
+    fn a_picture_of_part_of_the_selection_outlines_only_its_edges_there() {
+        let mask = Mask::of(&Shape::rectangle(&IRect::new(0, 0, 100, 100).to_f(), false));
+        let unmarked = |region: IRect| {
+            let p = Picture { region, width: 16, height: 16 };
+            let mut rgba = vec![100u8; 16 * 16 * 4];
+            outline(&mut rgba, &mask, &p);
+            rgba.chunks_exact(4).filter(|px| px[0] != 100).count()
+        };
+        // Wholly inside what is selected: no line along the picture's edge, nor anywhere.
+        assert_eq!(unmarked(IRect::new(40, 40, 56, 56)), 0);
+        // Across the selection's right edge: there.
+        assert!(unmarked(IRect::new(90, 40, 106, 56)) > 0);
     }
 
     #[test]

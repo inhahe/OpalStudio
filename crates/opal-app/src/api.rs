@@ -1015,8 +1015,9 @@ const QUERIES: &[(&str, &str, &[Param])] = &[
         "What an image shows (or one of its layers alone), all of its canvas or a rectangle of it, as a PNG \
          scaled down to fit a size (never enlarged), what is selected shown if asked: its bytes in base64 (png), \
          its width and height, the rectangle of the canvas it shows (region: [x, y, width, height] from the \
-         canvas's top-left corner), and how many of its pixels a pixel of the canvas is (scale), so that its pixel \
-         px, py shows the canvas at x + px / scale, y + py / scale.",
+         canvas's top-left corner), and how many of its pixels a pixel of the canvas is, across and down (scale: \
+         [sx, sy], which differ only by the rounding of its sides), so that its pixel px, py shows the canvas at \
+         x + px / sx, y + py / sy.",
         &[
             DOCUMENT,
             Param {
@@ -1025,20 +1026,10 @@ const QUERIES: &[(&str, &str, &[Param])] = &[
                 help: "One layer alone, by id: as if shown, at full opacity.",
                 otherwise: Otherwise::Now("the image as shown, all its visible layers together"),
             },
-            Param {
-                name: "x",
-                kind: Kind::Pixels { min: -SIDE, max: 2 * SIDE },
-                help: "The left edge of the rectangle of the canvas shown, in pixels from the canvas's.",
-                otherwise: Otherwise::Value("0"),
-            },
-            Param {
-                name: "y",
-                kind: Kind::Pixels { min: -SIDE, max: 2 * SIDE },
-                help: "The top edge of the rectangle of the canvas shown, in pixels from the canvas's.",
-                otherwise: Otherwise::Value("0"),
-            },
-            side("width", "The rectangle's width, in pixels.", Otherwise::Now("to the canvas's right edge")),
-            side("height", "The rectangle's height, in pixels.", Otherwise::Now("to the canvas's bottom edge")),
+            REGION_X,
+            REGION_Y,
+            REGION_WIDTH,
+            REGION_HEIGHT,
             Param {
                 name: "max_side",
                 kind: Kind::Pixels { min: 16, max: 8192 },
@@ -2004,8 +1995,10 @@ const REGION_Y: Param = Param {
     help: "The rectangle's top edge, in pixels from the canvas's.",
     otherwise: Otherwise::Value("0"),
 };
-const REGION_WIDTH: Param = side("width", "The rectangle's width, in pixels.", Otherwise::Now("the canvas's"));
-const REGION_HEIGHT: Param = side("height", "The rectangle's height, in pixels.", Otherwise::Now("the canvas's"));
+const REGION_WIDTH: Param =
+    side("width", "The rectangle's width, in pixels.", Otherwise::Now("to the canvas's right edge"));
+const REGION_HEIGHT: Param =
+    side("height", "The rectangle's height, in pixels.", Otherwise::Now("to the canvas's bottom edge"));
 const PIXEL_FORMAT: Param = Param {
     name: "format",
     kind: Kind::Choice(&["srgb8", "srgb16", "linear"]),
@@ -4528,17 +4521,14 @@ impl AppState {
         };
         // The rectangle shown is the canvas of the picture made: of the document as it is,
         // the canvas moved.
+        let region = match region_of(args, &doc.canvas, "image") {
+            Ok(region) => region,
+            Err(why) => return Reply::Now(Err(why)),
+        };
         let c = doc.canvas;
-        let (x, y) = (args.int("x"), args.int("y"));
-        let width = args.opt_int("width").unwrap_or(i64::from(c.width) - x);
-        let height = args.opt_int("height").unwrap_or(i64::from(c.height) - y);
-        if width < 1 || height < 1 {
-            return Reply::Now(Err(format!(
-                "image: From {x}, {y}, the rectangle to the canvas's edge is empty: give its width and height."
-            )));
-        }
+        let (x, y, width, height) = (region.x0 - c.x, region.y0 - c.y, region.width(), region.height());
         let (rw, rh) = (width as u32, height as u32);
-        doc.canvas = opal_core::document::Canvas { x: c.x + x, y: c.y + y, width: rw, height: rh };
+        doc.canvas = opal_core::document::Canvas { x: region.x0, y: region.y0, width: rw, height: rh };
         let k = (args.int("max_side") as f64 / f64::from(rw.max(rh))).min(1.0);
         let side = |s: u32| ((f64::from(s) * k).round() as u32).max(1);
         let (w, h) = (side(rw), side(rh));
@@ -4570,7 +4560,7 @@ impl AppState {
                     // Its levels, and what they become.
                     memory.take(crate::memory::Need::at_once(pixels * 3))?;
                     let grey = pool.install(|| crate::api_image::grey(&mask, &picture));
-                    crate::api_image::png_of(&grey, w, h, image::ExtendedColorType::L8)?
+                    opal_io::image_files::encode_png8(&grey, w, h, true)
                 }
                 Selection::Outline | Selection::Overlay => {
                     memory.take(opal_io::image_files::export_memory(&doc, size.as_ref()))?;
@@ -4584,7 +4574,7 @@ impl AppState {
                         }
                         rgba
                     });
-                    crate::api_image::png_of_rgba(&rgba, w, h)?
+                    opal_io::image_files::encode_png8(&rgba, w, h, false)
                 }
             };
             let answer = json!({
@@ -4592,7 +4582,7 @@ impl AppState {
                 "width": w,
                 "height": h,
                 "region": [x, y, width, height],
-                "scale": f64::from(w) / f64::from(rw),
+                "scale": picture.scale(),
             });
             Ok(Made { done: Done::Answer(with_notes(answer, notes)), keep: None })
         })
@@ -4609,11 +4599,10 @@ impl AppState {
             Ok(layers) => layers,
             Err(why) => return Reply::Now(Err(why)),
         };
-        let canvas = doc.canvas.rect();
-        let (x0, y0) = (canvas.x0 + args.int("x"), canvas.y0 + args.int("y"));
-        let width = args.opt_int("width").unwrap_or(canvas.width());
-        let height = args.opt_int("height").unwrap_or(canvas.height());
-        let rect = IRect::new(x0, y0, x0 + width, y0 + height);
+        let rect = match region_of(args, &doc.canvas, "pixels") {
+            Ok(rect) => rect,
+            Err(why) => return Reply::Now(Err(why)),
+        };
         let format = PixelFormat::named(args.text("format").expect("it has a default"));
         // Elsewhere, there is no shared memory yet: always in the answer.
         let shared = cfg!(windows) && args.flag("shared") == Some(true);
@@ -4958,6 +4947,22 @@ fn history_json(d: &crate::doc::DocState) -> Value {
     // Saved at a state no longer kept: as good as at none.
     let saved = d.saved_at.filter(|&s| h.contains(s)).map(id);
     json!({ "current": id(h.current()), "saved": saved, "dropped": h.dropped(), "states": states })
+}
+
+/// The rectangle of `canvas` that query `name`'s `args` give (`x`, `y`, `width`, `height`:
+/// see [`REGION_X`]), in document pixels: from x and y, to the canvas's edges unless its
+/// sides are given; or why it holds nothing.
+fn region_of(args: &Args, canvas: &opal_core::document::Canvas, name: &str) -> Result<IRect, String> {
+    let (x, y) = (args.int("x"), args.int("y"));
+    let width = args.opt_int("width").unwrap_or(i64::from(canvas.width) - x);
+    let height = args.opt_int("height").unwrap_or(i64::from(canvas.height) - y);
+    if width < 1 || height < 1 {
+        return Err(format!(
+            "{name}: From {x}, {y}, the rectangle to the canvas's edge is empty: give its width and height."
+        ));
+    }
+    let (x0, y0) = (canvas.x + x, canvas.y + y);
+    Ok(IRect::new(x0, y0, x0 + width, y0 + height))
 }
 
 /// The layers a query about `doc` shows: the one `args` names (alone, shown, at full
@@ -6212,11 +6217,11 @@ mod tests {
         };
         // A rectangle, shown at its own max_side: half its size here.
         let (v, picture) = seen(&mut st, json!({ "x": 50, "y": 25, "width": 100, "height": 50, "max_side": 50 }));
-        assert_eq!((v["region"].clone(), v["scale"].clone()), (json!([50, 25, 100, 50]), json!(0.5)));
+        assert_eq!((v["region"].clone(), v["scale"].clone()), (json!([50, 25, 100, 50]), json!([0.5, 0.5])));
         assert_eq!(picture.dimensions(), (50, 25));
         // From x alone, to the canvas's edge; nothing of the canvas, refused.
         let (v, _) = seen(&mut st, json!({ "x": 150 }));
-        assert_eq!((v["region"].clone(), v["scale"].clone()), (json!([150, 0, 50, 100]), json!(1.0)));
+        assert_eq!((v["region"].clone(), v["scale"].clone()), (json!([150, 0, 50, 100]), json!([1.0, 1.0])));
         let empty = call(&mut st, "image", json!({ "x": 200 })).unwrap_err();
         assert!(empty.contains("empty"), "{empty}");
         // Asked to show what is selected with nothing selected: said so.
@@ -6229,9 +6234,11 @@ mod tests {
         assert!(v.get("notes").is_none(), "{v}");
         assert_eq!((mask.get_pixel(10, 50).0, mask.get_pixel(150, 50).0), ([255, 255, 255, 255], [0, 0, 0, 255]));
         // Of a rectangle across its edge, scaled: half and half, grey where a pixel covers both.
-        let (_, mask) =
+        let (v, mask) =
             seen(&mut st, json!({ "x": 90, "width": 21, "height": 20, "max_side": 16, "selection": "mask" }));
         assert_eq!(mask.dimensions(), (16, 15));
+        // Each side rounded on its own: its scale across and down.
+        assert_eq!(v["scale"], json!([16.0 / 21.0, 15.0 / 20.0]));
         let row: Vec<u8> = (0..16).map(|x| mask.get_pixel(x, 7).0[0]).collect();
         assert!(row[0] == 255 && row[15] == 0 && row.windows(2).all(|w| w[0] >= w[1]), "{row:?}");
         // Its outline drawn over the white picture: black dashes along the edge, at x = 100.
