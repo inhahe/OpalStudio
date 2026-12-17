@@ -41,8 +41,8 @@ impl Sampler {
     /// The pixel it samples on an image whose `Document::carried` is `now`: the one its
     /// middle is carried into by what has turned, flipped or resized the image since.
     pub fn pixel(&self, now: Affine) -> [i64; 2] {
-        let at = match self.carried.inverse() {
-            Some(back) if now != self.carried => back.then(now).apply(self.at),
+        let at = match self.carried.change_to(now) {
+            Some(m) if now != self.carried => m.apply(self.at),
             _ => self.at,
         };
         [at[0].floor() as i64, at[1].floor() as i64]

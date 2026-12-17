@@ -885,7 +885,7 @@ impl DocState {
     pub fn transform_again_map(&self) -> Option<opal_core::geom::Affine> {
         let last = self.last_transform?;
         // From the coordinates it was made in to those of now.
-        let change = last.carried.inverse()?.then(self.doc().carried);
+        let change = last.carried.change_to(self.doc().carried)?;
         Some(change.inverse()?.then(last.delta).then(change))
     }
 

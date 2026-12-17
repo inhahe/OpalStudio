@@ -247,6 +247,14 @@ impl Affine {
         inverse.is_finite().then_some(inverse)
     }
 
+    /// The map from where `self` carries points to where `now` carries them: `self` undone,
+    /// then `now`. For two of an image's `Document::carried`, what has turned, flipped or
+    /// resized it since the first (or undone that): what was at `p` then is at `apply(p)` now.
+    /// `None` if `self` flattens the plane.
+    pub fn change_to(&self, now: Affine) -> Option<Affine> {
+        Some(self.inverse()?.then(now))
+    }
+
     pub fn is_finite(&self) -> bool {
         self.to_array().iter().all(|v| v.is_finite())
     }

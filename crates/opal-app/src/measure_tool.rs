@@ -43,7 +43,7 @@ impl Measure {
         if now == self.carried {
             return *self;
         }
-        let Some(m) = self.carried.inverse().map(|back| back.then(now)) else { return *self };
+        let Some(m) = self.carried.change_to(now) else { return *self };
         self.mapped(&m, now)
     }
 

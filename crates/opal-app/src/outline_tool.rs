@@ -122,11 +122,13 @@ impl Outlining {
         Some(Outlining {
             start: m.apply(self.start),
             segments: self.segments.iter().map(|s| s.transformed(m)).collect(),
+            combine: self.combine,
+            freehand: self.freehand,
+            dragging: self.dragging,
             onward: self.onward.map(|p| m.apply(p)),
             pointer: self.pointer.map(|p| m.apply(p)),
             symmetry,
             carried,
-            ..self.clone()
         })
     }
 
@@ -640,7 +642,7 @@ pub fn leave(d: &mut DocState) -> bool {
 pub fn carry(d: &mut DocState) {
     let now = d.doc().carried;
     let Some(o) = d.outlining.as_ref().filter(|o| o.carried != now) else { return };
-    d.outlining = o.carried.inverse().and_then(|back| o.mapped(&back.then(now), now));
+    d.outlining = o.carried.change_to(now).and_then(|m| o.mapped(&m, now));
     d.revision += 1;
 }
 
