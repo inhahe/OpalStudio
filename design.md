@@ -3532,8 +3532,10 @@ server. Both rest on one language-neutral API.
   for them (`app::hand_on`, after `--`, so that no name, which whoever handed it on chose,
   is read as an option: `--headless --python PROGRAM` would run a program), which opens
   them itself (and if none can be started, a message names them). A connection handing on files passes on one at a time, the next once the
-  last is answered, so the editor ending waits for those still open to pass on the rest and
-  go (another editor writes them all at once, and goes), for at most 2 seconds; a hello is
+  last is answered, so the editor ending gives up the answers it will no longer give (to a
+  file handed on still being read, which is the editor's, as one opened with Open is) and
+  waits for those still open to pass on the rest and go (another editor writes them all at
+  once, and goes), for at most 2 seconds; a hello is
   refused or counted among them under one lock (`Clients::quitting`, `Clients::handing`),
   so that the files of one let in just before the end are taken too. A file handed on is no
   script's: disconnecting scripts does not refuse it.

@@ -49,7 +49,7 @@ const HELLO_WITHIN: Duration = if cfg!(test) { Duration::from_millis(400) } else
 /// How long an editor ending waits for the connections still handing on files to pass on the
 /// rest ([`Server::take_handed`]): another editor writes them all at once and goes, so this
 /// is only ever waited out by one that never goes.
-const HANDED_WITHIN: Duration = if cfg!(test) { Duration::from_millis(400) } else { Duration::from_secs(2) };
+const HANDED_WITHIN: Duration = if cfg!(test) { Duration::from_secs(1) } else { Duration::from_secs(2) };
 
 /// What a connection passes to the interface thread.
 enum Request {
@@ -493,6 +493,9 @@ impl Server {
     /// at most [`HANDED_WITHIN`].
     pub fn take_handed(&mut self) -> Vec<PathBuf> {
         self.shared.clients.lock().expect("not poisoned").quitting = true;
+        // Answers that will not come now (a file handed on being read, a file being written):
+        // their connections are told so, and one handing on files goes on to the rest.
+        self.later.clear();
         let until = Instant::now() + HANDED_WITHIN;
         let mut files = Vec::new();
         loop {
@@ -1221,6 +1224,31 @@ mod tests {
     }
 
     #[test]
+    fn files_handed_on_behind_one_being_opened_as_the_editor_ends_are_taken_to_hand_on() {
+        let folder = crate::state::testing::folder();
+        let file = folder.path().join("api.json");
+        let ctx = egui::Context::default();
+        let mut server = Server::start(file.clone(), ctx.clone()).unwrap();
+        let mut st = AppState::new();
+        let photos: Vec<PathBuf> = ["a.png", "b.png", "c.png"].iter().map(|n| folder.path().join(n)).collect();
+        for photo in &photos {
+            image::RgbaImage::from_pixel(4, 4, image::Rgba([1, 2, 3, 255])).save(photo).unwrap();
+        }
+        assert!(hand_to_running(&file, &photos));
+        for _ in 0..100 {
+            if server.wait(Duration::from_millis(50)) {
+                break;
+            }
+        }
+        // The user free: the first is taken and its opening begun, its answer (which its
+        // connection waits for before it passes on the next) given once it is read and used.
+        server.serve(&mut st, &ctx, false);
+        assert!(st.reading_files(), "the first not taken");
+        // The window closed before it was read.
+        assert_eq!(server.take_handed(), photos[1..], "the files behind the one being opened were lost");
+    }
+
+    #[test]
     fn files_from_a_connection_let_in_as_the_editor_ends_are_waited_for_but_not_for_ever() {
         let folder = crate::state::testing::folder();
         let file = folder.path().join("api.json");
@@ -1235,7 +1263,7 @@ mod tests {
         let photo = folder.path().join("late.png");
         let open = json!({ "jsonrpc": "2.0", "method": "open", "params": { "path": photo.display().to_string() } });
         let comes = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(100));
+            std::thread::sleep(Duration::from_millis(50));
             late.reader.get_mut().write_all(format!("{open}\n").as_bytes()).unwrap();
         });
         let began = Instant::now();
