@@ -90,8 +90,9 @@ pub struct OpalApp {
     /// Whether the window has been brought up, minimized, for the dialog open now (once for
     /// each: minimized again, it is left so).
     brought_up: bool,
-    /// Whether the window's input was dropped in the last frame, a file dialog being open.
-    input_dropped: bool,
+    /// While the window's input is dropped, a file dialog being open: where egui last knew the
+    /// pointer to be as it began, where a button held then is let go once it ends.
+    input_dropped: Option<egui::Pos2>,
 }
 
 impl OpalApp {
@@ -148,7 +149,7 @@ impl OpalApp {
             full_screen: false,
             full_screen_seen: false,
             brought_up: false,
-            input_dropped: false,
+            input_dropped: None,
             #[cfg(test)]
             status_given: None,
             work_area,
@@ -1489,16 +1490,22 @@ impl eframe::App for OpalApp {
         // While a file dialog is open, the window takes no input, on any system, as on Windows,
         // where the system disables the window the dialog belongs to. (What tells the window
         // lost the keyboard, or the keys held, is kept: those let go meanwhile are not seen.)
-        let dropping = self.st.file_dialog.is_some();
-        if dropping {
+        if self.st.file_dialog.is_some() {
+            // (The input read is still the last frame's, from before the dialog took the
+            // window's. Knowing no position at all, egui holds no button: a press has one.)
+            self.input_dropped.get_or_insert_with(|| {
+                ctx.input(|i| i.pointer.latest_pos().or(i.pointer.interact_pos()).or(i.pointer.press_origin()))
+                    .unwrap_or_default()
+            });
             let kept =
                 |e: &Event| matches!(e, Event::WindowFocused(_) | Event::ModifiersChanged(_) | Event::PointerGone);
             raw_input.events.retain(kept);
             raw_input.hovered_files.clear();
-        } else if self.input_dropped {
+        } else if let Some(pos) = self.input_dropped.take() {
             // A button held as the dialog opened was let go unseen (Windows gives a disabled
-            // window none of its input): let go of now, so that nothing waits for it.
-            let pos = ctx.input(|i| i.pointer.latest_pos()).unwrap_or_default();
+            // window none of its input): let go of now, so that nothing waits for it; where it
+            // was held as the dialog opened, so that what it dragged stays where it was left
+            // (the pointer may have gone from the window meanwhile, egui knowing it nowhere).
             for button in [
                 egui::PointerButton::Primary,
                 egui::PointerButton::Secondary,
@@ -1512,7 +1519,6 @@ impl eframe::App for OpalApp {
                 }
             }
         }
-        self.input_dropped = dropping;
         crate::outline_tool::take_reshape_keys(&mut self.st.docs, raw_input);
     }
 

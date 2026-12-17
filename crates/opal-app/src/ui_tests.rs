@@ -3589,7 +3589,11 @@ fn a_button_held_as_a_file_dialog_opened_is_let_go_once_it_closes() {
     // (The hook as eframe calls it each frame, which the harness does not.)
     let mut raw = egui::RawInput::default();
     eframe::App::raw_input_hook(h.state_mut(), &ctx, &mut raw);
-    // Let go while it is open: unseen. Once it is answered, the next frame lets go of it.
+    // The pointer gone onto the dialog, out of the window (which the hook lets through).
+    h.input_mut().events.push(egui::Event::PointerGone);
+    h.step();
+    // Let go while it is open: unseen. Once it is answered, the next frame lets go of it,
+    // where it was held.
     crate::file_dialog::testing::answer_now(h.state_mut().state_mut(), Vec::new());
     h.run();
     assert!(h.state().state().file_dialog.is_none());
@@ -3598,6 +3602,8 @@ fn a_button_held_as_a_file_dialog_opened_is_let_go_once_it_closes() {
     let let_go =
         |e: &egui::Event| matches!(e, egui::Event::PointerButton { button: b, pressed: false, .. } if *b == button);
     assert!(raw.events.iter().any(let_go), "the button is still held: {:?}", raw.events);
+    let at = |e: &egui::Event| matches!(e, egui::Event::PointerButton { pos: p, .. } if *p == pos);
+    assert!(raw.events.iter().all(at), "let go elsewhere than where it was held: {:?}", raw.events);
     // And only once.
     let mut raw = egui::RawInput::default();
     eframe::App::raw_input_hook(h.state_mut(), &ctx, &mut raw);

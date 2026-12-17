@@ -3817,7 +3817,9 @@ waited for the dialog when it held up the interface. It counts as a dialog open:
 canvas, scripts' calls, files being read or dropped, close questions and quitting wait for
 it (a quit asked meanwhile is held, as for a close question), and the window's input is
 dropped while it is open on any system (`OpalApp::raw_input_hook`), as Windows drops it; a
-button held as it opened, let go unseen, is let go of once it closes. Files not yet there
+button held as it opened, let go unseen, is let go of once it closes, where egui last knew
+the pointer as it opened (the pointer may since have gone from the window, egui then
+knowing it nowhere), so that what it dragged stays where it was left. Files not yet there
 (a save still to be written) are told apart by their folder, resolved, and name, in any case on Windows. A
 failed save that would give an image back a file another image has opened since gives it
 none.
