@@ -853,18 +853,22 @@ impl OpalApp {
         let reveal: Vec<DocId> =
             std::mem::take(&mut self.st.reveal).into_iter().filter(|&id| self.st.doc(id).is_some()).collect();
         let shown = shown_docs(&self.tree);
-        if !reveal.is_empty() {
+        // Whatever the screen mode (the image alone draws no panels: see `sync_views`), as
+        // the tabs will be drawn next.
+        self.st.shown = if !reveal.is_empty() {
             for id in reveal {
                 show_pane(&mut self.tree, Pane::Document(id));
             }
             ctx.request_repaint();
-        } else if self.st.active_doc.is_none_or(|a| !shown.contains(&a))
-            && let Some(&first) = shown.iter().find(|id| self.st.doc(**id).is_some())
-        {
-            self.st.active_doc = Some(first);
-        }
-        // Whatever the screen mode (the image alone draws no panels: see `sync_views`).
-        self.st.shown = shown_docs(&self.tree);
+            shown_docs(&self.tree)
+        } else {
+            if self.st.active_doc.is_none_or(|a| !shown.contains(&a))
+                && let Some(&first) = shown.iter().find(|id| self.st.doc(**id).is_some())
+            {
+                self.st.active_doc = Some(first);
+            }
+            shown
+        };
     }
 
     /// A digest of everything the window shows that can change without input: the
