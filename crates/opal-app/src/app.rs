@@ -1685,12 +1685,25 @@ impl eframe::App for OpalApp {
     }
 
     fn on_exit(&mut self) {
+        if self.persist && !self.st.handed_on.is_empty() {
+            hand_on(&self.st.handed_on);
+        }
         if !self.persist || self.st.settings_changed.is_none() {
             return;
         }
         if let Err(e) = config::save(&self.st) {
             eprintln!("Opal Studio: could not save settings: {e}");
         }
+    }
+}
+
+/// Starts another editor with `files`, which another handed on to this one, quitting, before
+/// it opened them: it opens them itself (this one refuses its hello, being about to end).
+fn hand_on(files: &[PathBuf]) {
+    let started = std::env::current_exe().and_then(|exe| std::process::Command::new(exe).args(files).spawn());
+    if let Err(e) = started {
+        let names: Vec<String> = files.iter().map(|f| f.display().to_string()).collect();
+        eprintln!("Opal Studio: could not start an editor to open {}: {e}", names.join(", "));
     }
 }
 

@@ -283,6 +283,10 @@ pub struct AppState {
     pub exit_requested: bool,
     /// Saves and exports, written off the interface thread.
     pub writer: crate::writer::Writer,
+    /// Files another editor handed on to this one (`server::hand_to_running`) before the
+    /// user asked to quit, still to be opened then: opened if the quit does not go ahead,
+    /// else handed to an editor started for them as this one ends (`OpalApp::on_exit`).
+    pub handed_on: Vec<PathBuf>,
     /// The system's file dialog asked for or open, if one is (see `file_dialog`).
     pub file_dialog: Option<crate::file_dialog::FileDialog>,
     /// For tests, in place of the system's file dialogs (see `file_dialog::testing`): each
@@ -546,6 +550,7 @@ impl AppState {
             exit_confirmed: false,
             exit_requested: false,
             writer: crate::writer::Writer::default(),
+            handed_on: Vec::new(),
             file_dialog: None,
             #[cfg(test)]
             file_asked: Vec::new(),

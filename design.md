@@ -3507,7 +3507,10 @@ server. Both rest on one language-neutral API.
   and one started with files hands them to the first, over a `hello` with `files` (which
   may only open them, and is let in even while scripts are shut out), lets it come to the
   front, and quits; an editor that is quitting refuses every hello, so the new one opens
-  them itself. Commands of the view, the panels and the windows are not callable: all a
+  them itself. Files handed on before the user asked to quit, and not opened yet (waiting
+  for a dialog, say), are kept rather than refused (`AppState::handed_on`): opened if the
+  quit does not go ahead, else handed to an editor the quitting one starts for them as it
+  ends (`app::hand_on`), which opens them itself. Commands of the view, the panels and the windows are not callable: all a
   script needs to make and change images is, so none needs the window.
 - **Python package** `opal-studio` (module `opal`): connects to the running editor or starts
   a headless one (`opal-studio --headless script.py` for batch work). *Built:* with no

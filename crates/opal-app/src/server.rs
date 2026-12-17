@@ -50,13 +50,15 @@ const HELLO_WITHIN: Duration = if cfg!(test) { Duration::from_millis(400) } else
 enum Request {
     /// A call, and where its answer goes: from a connection of `generation` (refused if the
     /// user has disconnected since), in `groups` (the script run the connection is, the step
-    /// the call is in), and `heard` unless it is a notification, whose answer no one reads.
+    /// the call is in), and `heard` unless it is a notification, whose answer no one reads;
+    /// `handed`, from another editor handing on the files it was started with (an `open`).
     Call {
         method: String,
         params: Map<String, Value>,
         generation: u64,
         groups: Vec<u64>,
         heard: bool,
+        handed: bool,
         answer: Sender<Result<Value, String>>,
     },
     /// Group `group` (a script run, its connection closed, or a `step`, ended) has ended:
@@ -248,7 +250,8 @@ pub fn is_running(file: &Path) -> bool {
 /// lets it come to the front; whether one was. Each goes as a notification, carried out but
 /// not answered (what opening it has to say is told there), so that this process need not
 /// wait for a dialog the user has open there. An editor that is quitting refuses them, and
-/// this process opens them itself.
+/// this process opens them itself; one the user asks to quit before it has opened them
+/// keeps them (see `AppState::handed_on`).
 pub fn hand_to_running(file: &Path, files: &[PathBuf]) -> bool {
     let Ok(info) = read_connection_file(file) else { return false };
     let Hello::Answered(mut conn) = hello_to(&info, true, CONNECT_TRIES) else { return false };
@@ -406,6 +409,12 @@ impl Server {
     pub fn serve(&mut self, st: &mut AppState, ctx: &egui::Context, pointer_held: bool) -> bool {
         let mut served = false;
         let quitting = st.quitting();
+        // The quit they were kept for did not go ahead (a write failed, say).
+        if !quitting && !st.handed_on.is_empty() {
+            let kept = std::mem::take(&mut st.handed_on);
+            st.open_later(kept, None, ctx);
+            st.raise_window = true;
+        }
         // Told to those saying hello, which are refused meanwhile.
         self.shared.quitting.store(quitting, Ordering::Relaxed);
         let busy = |st: &AppState| st.scripts_wait(pointer_held);
@@ -419,6 +428,12 @@ impl Server {
                     Request::Ended { group, label, step } => st.group_ended(group, &label, step),
                     Request::Call { answer, generation: theirs, .. } if theirs != generation => {
                         let _ = answer.send(Err("Disconnected by the user.".to_owned()));
+                    }
+                    // A file handed on before the user asked to quit, not opened yet: kept rather
+                    // than lost (see `AppState::handed_on`).
+                    Request::Call { params, handed: true, answer, .. } if quitting => {
+                        st.handed_on.extend(params.get("path").and_then(Value::as_str).map(PathBuf::from));
+                        let _ = answer.send(Ok(json!({})));
                     }
                     Request::Call { answer, .. } if quitting => {
                         let _ = answer.send(Err("The editor is closing.".to_owned()));
@@ -689,11 +704,11 @@ fn serve_connection(conn: Stream, shared: &Shared) {
                         answer
                     }
                     (Some(method), Some(params)) => {
-                        let (generation, _) = hello.expect("said hello");
+                        let (generation, counted) = hello.expect("said hello");
                         let heard = id.is_some();
                         // In the script run the connection is, and the step it has begun.
                         let groups = script.iter().map(|s| s.0).chain(step.iter().map(|s| s.group)).collect();
-                        let answer = pass_on(shared, method, params, generation, groups, heard);
+                        let answer = pass_on(shared, method, params, generation, groups, heard, !counted);
                         // Used until answered (a call can wait long for the user to be done).
                         if let Some(s) = &mut step {
                             s.used = Instant::now();
@@ -805,7 +820,8 @@ fn connection_answer(
 }
 
 /// Passes a request to the interface thread (from a connection of `generation`, in
-/// `groups`, `heard` unless a notification), and waits for its answer.
+/// `groups`, `heard` unless a notification, `handed` from another editor handing on its
+/// files), and waits for its answer.
 fn pass_on(
     shared: &Shared,
     method: String,
@@ -813,9 +829,11 @@ fn pass_on(
     generation: u64,
     groups: Vec<u64>,
     heard: bool,
+    handed: bool,
 ) -> Result<Value, (i64, String)> {
     let (answer, answered) = channel();
-    if shared.requests.send(Request::Call { method, params, generation, groups, heard, answer }).is_err() {
+    let call = Request::Call { method, params, generation, groups, heard, handed, answer };
+    if shared.requests.send(call).is_err() {
         return Err((FAILED, "The editor is closing.".to_owned()));
     }
     shared.ctx.request_repaint();
@@ -1040,6 +1058,37 @@ mod tests {
             let hello = say_hello(&file, false);
             assert!(matches!(hello, Hello::Answered(_)), "{way}: still refused once it was not quitting");
         }
+    }
+
+    #[test]
+    fn a_file_handed_on_before_the_user_asks_to_quit_is_kept_and_opened_if_the_quit_stops() {
+        let folder = crate::state::testing::folder();
+        let file = folder.path().join("api.json");
+        let ctx = egui::Context::default();
+        let mut server = Server::start(file.clone(), ctx.clone()).unwrap();
+        let mut st = AppState::new();
+        server.serve(&mut st, &ctx, false);
+        // Handed on, then the user asks to quit before the editor takes it.
+        let photo = folder.path().join("handed.png");
+        image::RgbaImage::from_pixel(4, 4, image::Rgba([1, 2, 3, 255])).save(&photo).unwrap();
+        assert!(hand_to_running(&file, std::slice::from_ref(&photo)));
+        st.exit_requested = true;
+        for _ in 0..100 {
+            if server.wait(Duration::from_millis(50)) {
+                server.serve(&mut st, &ctx, false);
+            }
+            if !st.handed_on.is_empty() {
+                break;
+            }
+        }
+        assert_eq!(st.handed_on, [photo], "the file handed on was refused, and lost");
+        assert!(st.docs.is_empty(), "opened while quitting");
+        // The quit stops (a write failed, say): the file is opened here after all.
+        st.exit_requested = false;
+        server.serve(&mut st, &ctx, false);
+        crate::opening::testing::wait(&mut st);
+        assert!(st.handed_on.is_empty());
+        assert_eq!(st.docs.iter().map(|d| d.title.as_str()).collect::<Vec<_>>(), ["handed.png"]);
     }
 
     #[test]
