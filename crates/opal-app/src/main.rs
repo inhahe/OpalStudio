@@ -125,13 +125,15 @@ fn main() -> eframe::Result {
     };
     // For scripts to start this program with no window when it is not running.
     config::note_program();
-    // Opened from Explorer with an editor already running: they open in that one.
-    if !files.is_empty()
-        && let Some(file) = server::connection_file()
-        && server::hand_to_running(&file, &files)
-    {
-        return Ok(());
-    }
+    // Opened from Explorer with an editor already running: they open in that one, but for any
+    // it cannot be handed, which open here.
+    let files = match server::connection_file() {
+        Some(file) if !files.is_empty() => match server::hand_to_running(&file, &files) {
+            left if left.is_empty() => return Ok(()),
+            left => left,
+        },
+        _ => files,
+    };
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Opal Studio")

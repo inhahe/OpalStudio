@@ -257,29 +257,38 @@ pub fn is_running(file: &Path) -> bool {
 }
 
 /// Hands `files` to the editor already running (as `file` tells), to be opened there, and
-/// lets it come to the front; whether one was. Each goes as a notification, carried out but
-/// not answered (what opening it has to say is told there), so that this process need not
-/// wait for a dialog the user has open there. An editor that is quitting refuses them, and
-/// this process opens them itself; one the user asks to quit before it has opened them
-/// keeps them (see `AppState::handed_on`).
-pub fn hand_to_running(file: &Path, files: &[PathBuf]) -> bool {
+/// lets it come to the front. Each goes as a notification, carried out but not answered (what
+/// opening it has to say is told there), so that this process need not wait for a dialog the
+/// user has open there. An editor that is quitting refuses them, and this process opens them
+/// itself; one the user asks to quit before it has opened them keeps them (see
+/// `AppState::handed_on`). The files left for this process to open: none if every one was
+/// handed on; those that cannot be named to the other (see below); all of them if no editor
+/// took them, or one went partway through (those written may never have been read: better
+/// opened twice than not at all).
+pub fn hand_to_running(file: &Path, files: &[PathBuf]) -> Vec<PathBuf> {
     // Named by their absolute paths, the only ones it takes (see `handed_path`), whole: in
     // JSON, a string, which a name that is not Unicode (Windows allows a lone surrogate in
     // one) cannot be.
-    let Ok(paths) = files.iter().map(std::path::absolute).collect::<std::io::Result<Vec<PathBuf>>>() else {
-        return false;
-    };
-    let Some(paths) = paths.iter().map(|p| p.to_str()).collect::<Option<Vec<&str>>>() else { return false };
-    let Ok(info) = read_connection_file(file) else { return false };
-    let Hello::Answered(mut conn) = hello_to(&info, true, CONNECT_TRIES) else { return false };
+    let (mut paths, mut left) = (Vec::new(), Vec::new());
+    for f in files {
+        match std::path::absolute(f).ok().and_then(|p| p.into_os_string().into_string().ok()) {
+            Some(path) => paths.push(path),
+            None => left.push(f.clone()),
+        }
+    }
+    if paths.is_empty() {
+        return left;
+    }
+    let Ok(info) = read_connection_file(file) else { return files.to_vec() };
+    let Hello::Answered(mut conn) = hello_to(&info, true, CONNECT_TRIES) else { return files.to_vec() };
     allow_to_front(info.pid);
     for path in paths {
         let open = json!({ "jsonrpc": "2.0", "method": "open", "params": { "path": path } });
         if conn.get_mut().write_all(format!("{open}\n").as_bytes()).is_err() {
-            return false;
+            return files.to_vec();
         }
     }
-    true
+    left
 }
 
 /// Lets the editor's process `pid` bring its window to the front: Windows lets only the
@@ -1142,7 +1151,8 @@ mod tests {
             server.serve(&mut st, &egui::Context::default(), false);
             assert!(is_running(&file), "{way}: it is not there");
             let photo = std::env::temp_dir().join("opal-api-photo.png");
-            assert!(!hand_to_running(&file, &[photo]), "{way}: handed to an editor that will not open it");
+            let refused = hand_to_running(&file, std::slice::from_ref(&photo));
+            assert_eq!(refused, [photo], "{way}: handed to an editor that will not open it");
             quit(&mut st, false);
             server.serve(&mut st, &egui::Context::default(), false);
             let hello = say_hello(&file, false);
@@ -1161,7 +1171,7 @@ mod tests {
         // Handed on, then the user asks to quit before the editor takes it.
         let photo = folder.path().join("handed.png");
         image::RgbaImage::from_pixel(4, 4, image::Rgba([1, 2, 3, 255])).save(&photo).unwrap();
-        assert!(hand_to_running(&file, std::slice::from_ref(&photo)));
+        assert!(hand_to_running(&file, std::slice::from_ref(&photo)).is_empty());
         st.exit_requested = true;
         for _ in 0..100 {
             if server.wait(Duration::from_millis(50)) {
@@ -1199,7 +1209,7 @@ mod tests {
         for photo in &photos {
             image::RgbaImage::from_pixel(4, 4, image::Rgba([1, 2, 3, 255])).save(photo).unwrap();
         }
-        assert!(hand_to_running(&file, &photos));
+        assert!(hand_to_running(&file, &photos).is_empty());
         for _ in 0..100 {
             if server.wait(Duration::from_millis(50)) {
                 break;
@@ -1234,7 +1244,7 @@ mod tests {
         for photo in &photos {
             image::RgbaImage::from_pixel(4, 4, image::Rgba([1, 2, 3, 255])).save(photo).unwrap();
         }
-        assert!(hand_to_running(&file, &photos));
+        assert!(hand_to_running(&file, &photos).is_empty());
         for _ in 0..100 {
             if server.wait(Duration::from_millis(50)) {
                 break;
@@ -1298,15 +1308,17 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn a_file_whose_name_is_not_unicode_is_opened_by_the_editor_started_with_it() {
+    fn a_file_whose_name_is_not_unicode_is_left_to_the_editor_started_with_it() {
         use std::os::windows::ffi::OsStringExt;
         let folder = crate::state::testing::folder();
         let file = folder.path().join("api.json");
-        let _server = Server::start(file.clone(), egui::Context::default()).unwrap();
+        let mut server = Server::start(file.clone(), egui::Context::default()).unwrap();
         // A lone surrogate, which Windows allows in a name and a JSON string cannot hold.
         let name = std::ffi::OsString::from_wide(&[0x61, 0xD800, 0x2E, 0x70, 0x6E, 0x67]);
-        let odd = folder.path().join(name);
-        assert!(!hand_to_running(&file, &[odd]), "handed on, under a name that is not its own");
+        let (plain, odd) = (folder.path().join("plain.png"), folder.path().join(name));
+        let left = hand_to_running(&file, &[plain.clone(), odd.clone()]);
+        assert_eq!(left, [odd], "not left just the file that cannot be named to the other");
+        assert_eq!(server.take_handed(), [plain], "the file that could be handed on was not");
     }
 
     #[test]
@@ -1717,7 +1729,7 @@ mod tests {
             image::DynamicImage::ImageRgb8(image::RgbImage::new(8, 8)).write_with_encoder(encoder).unwrap();
             std::fs::write(&tall, jpeg).unwrap();
         }
-        assert!(hand_to_running(&file, &[missing, tall.clone(), png.clone()]));
+        assert!(hand_to_running(&file, &[missing, tall.clone(), png.clone()]).is_empty());
         let mut st = AppState::new();
         let ctx = egui::Context::default();
         let mut messages = Vec::new();
@@ -1740,7 +1752,8 @@ mod tests {
         std::fs::remove_file(&png).ok();
         std::fs::remove_file(&tall).ok();
         drop(server);
-        assert!(!hand_to_running(&file, &[png]), "handed to an editor that is gone");
+        let left = hand_to_running(&file, std::slice::from_ref(&png));
+        assert_eq!(left, [png], "handed to an editor that is gone");
     }
 
     /// The Python to run the package's test with: `OPAL_PYTHON`, or `python` if it runs.
