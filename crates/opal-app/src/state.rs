@@ -47,27 +47,52 @@ pub enum Confirm {
     Exit(Vec<DocId>),
 }
 
-/// Images without a file to be asked where to save, one at a time (by "Save all" in the quit
-/// question, or "Save" in the close question; see [`AppState::save_all`]): each made the
-/// active image as its Save As dialog opens, under the run's note naming it, so that the
-/// window shows the image the dialog asks about. Once it ends, however it ends, the user is
-/// given back the images they had in front.
+/// Images without a file to be saved (by "Save all" or "Save all to folder…" in the quit
+/// question, or "Save" in the close question; see [`AppState::save_all`]): asked where one at
+/// a time, each made the active image as its Save As dialog opens, under the run's note naming
+/// it, so that the window shows the image the dialog asks about; or, `into_folder`, saved all
+/// into one folder asked for once, under the run's note saying so. Once it ends, however it
+/// ends, the user is given back the images they had in front.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SaveRun {
     /// The images still to ask about, the one being asked about first.
     pub left: VecDeque<DocId>,
     /// How many have been asked about already.
     pub asked: usize,
-    /// What follows each save once it is written.
+    /// What follows each save once it is written (into a folder, the folder's count instead:
+    /// that run is the quit question's, whose saves nothing follows).
     pub then: Then,
     /// Whether to quit once all have been asked about and every write is done. A Cancel in
     /// a dialog ends the run, and so the quit; a write that fails or is cancelled meanwhile
     /// ends the quit only.
     pub quit: bool,
+    /// Whether the images are saved into one folder, asked for once, each under a name of its
+    /// own (see [`AppState::files_in_folder`]), rather than asked about one at a time.
+    pub into_folder: bool,
     /// The image the user was on when the run began.
     pub was_on: Option<DocId>,
     /// The images in front then (each its tabs' front tab).
     pub was_shown: Vec<DocId>,
+}
+
+/// Saves into one folder ("Save all to folder…"), counted as they are done, so that once the
+/// last is, how many were saved there is said.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FolderSave {
+    /// The number their writes are followed by (`Then::IntoFolder`).
+    pub id: u64,
+    pub folder: PathBuf,
+    /// How many writes were started, how many are done (written or not), and how many were
+    /// written.
+    pub of: usize,
+    pub done: usize,
+    pub saved: usize,
+}
+
+/// The title of the dialog asking for the folder to save `n` images into, and of the save run's
+/// note while it is open.
+pub fn folder_title(n: usize) -> String {
+    format!("Save {n} {} to Folder", if n == 1 { "Image" } else { "Images" })
 }
 
 impl SaveRun {
@@ -243,9 +268,12 @@ pub struct AppState {
     /// The copies on their way to the clipboard, in the order they were started.
     pub copying: VecDeque<crate::paste::Copying>,
     pub confirm: Option<Confirm>,
-    /// Images being asked where to save, one at a time, after a question about unsaved
-    /// changes was answered "Save" (see [`SaveRun`]).
+    /// Images being asked where to save, one at a time or into one folder, after a question
+    /// about unsaved changes was answered "Save" (see [`SaveRun`]).
     pub save_run: Option<SaveRun>,
+    /// Saves into a folder under way, and the number the next is given (see [`FolderSave`]).
+    pub folder_saves: Vec<FolderSave>,
+    next_folder_save: u64,
     pub new_image: Option<NewImage>,
     pub last_new: NewImage,
     pub export: Option<ExportDialog>,
@@ -519,6 +547,8 @@ impl AppState {
             copying: VecDeque::new(),
             confirm: None,
             save_run: None,
+            folder_saves: Vec::new(),
+            next_folder_save: 0,
             box_numbers: false,
             windowless: false,
             new_image: None,
@@ -1402,10 +1432,10 @@ impl AppState {
 
     /// "Save" in a question about unsaved changes, for images `ids`: those with a file are
     /// saved to it at once, then those without are asked where to save, one at a time, each
-    /// shown as it is asked about (a [`SaveRun`]); each save once written does `then`. With
-    /// `quit`, quits once all are saved. A save refused stops it there, and so does a Cancel in
-    /// a dialog later.
-    pub(crate) fn save_all(&mut self, ids: &[DocId], then: Then, quit: bool, ctx: &egui::Context) {
+    /// shown as it is asked about, or, `into_folder`, saved into one folder asked for once (a
+    /// [`SaveRun`]); each save once written does `then`. With `quit`, quits once all are saved.
+    /// A save refused stops it there, and so does a Cancel in a dialog later.
+    pub(crate) fn save_all(&mut self, ids: &[DocId], then: Then, quit: bool, into_folder: bool, ctx: &egui::Context) {
         // The questions that ask wait for a run under way, which would otherwise lose the
         // images it has still to ask about, and its quit.
         assert!(self.save_run.is_none(), "a save run begun while another is under way");
@@ -1420,21 +1450,32 @@ impl AppState {
         } else {
             let left = unfiled.into_iter().map(|(id, _)| id).collect();
             let (was_on, was_shown) = (self.active_doc, self.shown.clone());
-            self.save_run = Some(SaveRun { left, asked: 0, then, quit, was_on, was_shown });
+            self.save_run = Some(SaveRun { left, asked: 0, then, quit, into_folder, was_on, was_shown });
         }
     }
 
     /// Goes on with the save run, if there is one, in a frame with nothing shown over it (a
-    /// question, a message: answered first). Unless the dialog for the image it asks about is
-    /// open, it makes the next image to ask about the active one, and asks where to save it;
-    /// or, none being left (closed meanwhile), ends the run. The answer moves it on
-    /// ([`save_run_answered`](Self::save_run_answered)).
+    /// question, a message: answered first). Unless its dialog is open, it makes the next image
+    /// to ask about the active one, and asks where to save it, or, saving into a folder, asks
+    /// for the folder; or, none being left (closed meanwhile), ends the run. The answer moves
+    /// it on ([`save_run_answered`](Self::save_run_answered)), or, for the folder, ends it
+    /// ([`save_run_into`](Self::save_run_into)).
     pub(crate) fn go_on_saving(&mut self) {
         let Some(run) = &self.save_run else { return };
         if self.file_dialog.is_some() {
             return;
         }
         match run.left.front() {
+            Some(_) if run.into_folder => {
+                let title = folder_title(run.left.len());
+                self.ask_file(FileAsk {
+                    title,
+                    picks: Picks::Folder,
+                    filters: Vec::new(),
+                    name: None,
+                    purpose: Purpose::FolderForRun,
+                });
+            }
             Some(&next) => {
                 let then = run.then;
                 self.show_doc(next);
@@ -1442,6 +1483,64 @@ impl AppState {
             }
             None => self.end_save_run(true),
         }
+    }
+
+    /// The save run's folder was chosen, `folder` (none: the dialog was cancelled): each image
+    /// left to save is saved there under a name of its own ([`files_in_folder`]), as Save As
+    /// would save it there, and the run ends, quitting once the writes are done if it is to.
+    /// Cancelled, the run ends there, and its quit with it.
+    ///
+    /// [`files_in_folder`]: Self::files_in_folder
+    pub(crate) fn save_run_into(&mut self, folder: Option<PathBuf>, ctx: &egui::Context) {
+        let Some(run) = &self.save_run else { return };
+        let Some(folder) = folder else { return self.end_save_run(false) };
+        let ids: Vec<DocId> = run.left.iter().copied().collect();
+        let id = self.next_folder_save;
+        self.next_folder_save += 1;
+        let mut started = 0;
+        let mut all = true;
+        for (doc, path) in self.files_in_folder(&folder, &ids) {
+            // (Never refused: no other image has the file, which `files_in_folder` sees to.)
+            if self.save_chosen_new(doc, path, Then::IntoFolder(id), ctx) {
+                started += 1;
+            } else {
+                all = false;
+            }
+        }
+        if started > 0 {
+            self.folder_saves.push(FolderSave { id, folder, of: started, done: 0, saved: 0 });
+        }
+        self.end_save_run(all);
+    }
+
+    /// The files images `ids` (in turn) are saved to in `folder` by "Save all to folder…": each
+    /// its name, made a file name Windows takes ([`valid_stem`]), and `.opal`; or, that being
+    /// taken, its name with the first number after it that is not, as Save As suggests
+    /// ([`free_name`]). A name is taken by anything in the folder, by the file of an image
+    /// before it here, or by another open image's file (which `save_refused` would refuse);
+    /// names alike but for case, on Windows, being one.
+    pub(crate) fn files_in_folder(&self, folder: &Path, ids: &[DocId]) -> Vec<(DocId, PathBuf)> {
+        let there: Vec<String> = std::fs::read_dir(folder)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        let mut chosen: Vec<String> = Vec::new();
+        let mut files = Vec::new();
+        for &id in ids {
+            let Some(d) = self.doc(id) else { continue };
+            let name = free_name(&valid_stem(&d.stem()), |name| {
+                let path = folder.join(name);
+                there.iter().chain(&chosen).any(|t| names_alike(t, name))
+                    // (What the listing missed, if it could be read at all: a link, say.)
+                    || path.symlink_metadata().is_ok()
+                    || self.file_open_as(&path, id).is_some()
+            });
+            files.push((id, folder.join(&name)));
+            chosen.push(name);
+        }
+        files
     }
 
     /// The save run's dialog for image `doc` was answered, its write started if `saved`: the
@@ -1491,19 +1590,12 @@ impl AppState {
     /// number after it that is not.
     fn suggested_name(&self, id: DocId) -> String {
         let stem = self.doc(id).map(DocState::stem).unwrap_or_default();
-        let taken = |name: &str| {
+        free_name(&stem, |name| {
             self.docs.iter().any(|d| {
                 let file = d.path.as_deref().and_then(Path::file_name).map(|n| n.to_string_lossy().into_owned());
                 d.id != id && file.is_some_and(|f| names_alike(&f, name))
             })
-        };
-        let mut name = format!("{stem}.opal");
-        let mut n = 2;
-        while taken(&name) {
-            name = format!("{stem} {n}.opal");
-            n += 1;
-        }
-        name
+        })
     }
 
     /// Asks where to save image `doc` in the Save As dialog, suggesting the image's name; the
@@ -1523,6 +1615,25 @@ impl AppState {
     /// Saves document `id` to `path` (off the interface thread), then does `then`. The image
     /// takes the file at once, so a save asked for before this one is written goes to it too.
     pub fn save_to(&mut self, id: DocId, path: PathBuf, then: Then, ctx: &egui::Context) {
+        self.save_to_file(id, path, then, false, ctx);
+    }
+
+    /// [`save_chosen`](Self::save_chosen) for a file that is not there: should one be there by
+    /// the time it is written (made since its name was chosen), it is left as it is, and the
+    /// save fails.
+    fn save_chosen_new(&mut self, id: DocId, path: PathBuf, then: Then, ctx: &egui::Context) -> bool {
+        if let Some(why) = self.save_refused(id, &path) {
+            self.message(MessageKind::Error, "Could not save", why);
+            return false;
+        }
+        self.save_to_file(id, path, then, true, ctx);
+        true
+    }
+
+    /// [`save_to`](Self::save_to); `new`, to a file that must not be there yet: the write makes
+    /// it first, failing if it is there, so as never to replace one (and removes it again if
+    /// the save fails or is cancelled).
+    fn save_to_file(&mut self, id: DocId, path: PathBuf, then: Then, new: bool, ctx: &egui::Context) {
         let Some(d) = self.doc_mut(id) else { return };
         // Applied first, so that the file keeps what the image shows: an open box, and an edit
         // in progress that changes what a file keeps (as `to_save` has it). Left in progress:
@@ -1540,8 +1651,16 @@ impl AppState {
         let history = tree.is_some();
         let written = Written::Save { doc: id, at, path: path.clone(), before, pinned: pinned.clone(), history };
         let job = Box::new(move |p: &_| {
+            if new {
+                make_new_file(&path)?;
+            }
             let keep = tree.as_ref().map_or(native::KeepHistory::No, native::KeepHistory::Yes);
-            native::save_keeping(&doc, &ids, &pinned, keep, &path, p).map_err(|e| e.to_string())
+            let saved = native::save_keeping(&doc, &ids, &pinned, keep, &path, p).map_err(|e| e.to_string());
+            if new && saved.is_err() {
+                // (The empty file made above: the save replaces it only once written.)
+                let _ = std::fs::remove_file(&path);
+            }
+            saved
         });
         self.writer.write(written, then, job, ctx);
     }
@@ -1583,6 +1702,7 @@ impl AppState {
                             self.notify(format!("Saved \"{title}\"."));
                             self.answered.push((n, Ok(serde_json::json!({ "path": path.display().to_string() }))));
                         }
+                        Then::IntoFolder(n) => self.folder_save_done(n, true),
                     }
                 }
                 (Written::Save { doc, path, before, .. }, Err(failure)) => {
@@ -1614,6 +1734,9 @@ impl AppState {
                             file_title(&path)
                         )),
                         (Failure::Error(e), _) => self.message(MessageKind::Error, "Could not save", e),
+                    }
+                    if let Then::IntoFolder(n) = f.then {
+                        self.folder_save_done(n, false);
                     }
                 }
                 (Written::Export { path, notes }, Ok(())) => {
@@ -1656,6 +1779,26 @@ impl AppState {
         {
             self.close_queue.pop_front();
             self.request_close(id);
+        }
+    }
+
+    /// A save into folder save `id` (see [`FolderSave`]) is done, `saved` or not: once all are,
+    /// how many were saved, and where, is said (a failure is told of on its own as it comes).
+    fn folder_save_done(&mut self, id: u64, saved: bool) {
+        let Some(at) = self.folder_saves.iter().position(|f| f.id == id) else { return };
+        let f = &mut self.folder_saves[at];
+        f.done += 1;
+        f.saved += usize::from(saved);
+        if f.done < f.of {
+            return;
+        }
+        let f = self.folder_saves.remove(at);
+        let images = if f.of == 1 { "image" } else { "images" };
+        let folder = f.folder.display();
+        match f.saved {
+            0 => {}
+            n if n == f.of => self.notify(format!("Saved {n} {images} to \"{folder}\".")),
+            n => self.notify(format!("Saved {n} of {} {images} to \"{folder}\".", f.of)),
         }
     }
 
@@ -1894,6 +2037,69 @@ pub(crate) fn same_file(a: &Path, b: &Path) -> bool {
 /// Whether two file names name one file in a folder: on Windows, in any case.
 fn names_alike(a: &str, b: &str) -> bool {
     if cfg!(windows) { a.to_lowercase() == b.to_lowercase() } else { a == b }
+}
+
+/// The first file name of `stem` and `.opal` that is not `taken`: `photo.opal`, else
+/// `photo 2.opal`, `photo 3.opal` and so on.
+fn free_name(stem: &str, taken: impl Fn(&str) -> bool) -> String {
+    let mut name = format!("{stem}.opal");
+    let mut n = 2;
+    while taken(&name) {
+        name = format!("{stem} {n}.opal");
+        n += 1;
+    }
+    name
+}
+
+/// The longest stem [`valid_stem`] gives, in UTF-16 units: with ` 9999.opal` after it, well
+/// within the 255 a name may have on Windows' file systems.
+const LONGEST_STEM: usize = 200;
+
+/// `stem`, an image's name, made the stem of a file name Windows takes (on every system, so
+/// that the file can be taken there too): each character Windows refuses in a name (`<>:"/\|?*`
+/// and the control characters) made `_`; spaces at either end, and dots at the end, which
+/// Windows drops, dropped; no longer than [`LONGEST_STEM`]; a name Windows keeps for a device
+/// (`CON`, `NUL`, `COM1`…, before any dot, which it ignores after one) given `_` after it; and
+/// nothing left, `Untitled`.
+fn valid_stem(stem: &str) -> String {
+    const REFUSED: &[char] = &['<', '>', ':', '"', '/', '\\', '|', '?', '*'];
+    let mut name: String = stem.chars().map(|c| if c.is_control() || REFUSED.contains(&c) { '_' } else { c }).collect();
+    let mut units = 0;
+    if let Some((cut, _)) = name.char_indices().find(|&(_, c)| {
+        units += c.len_utf16();
+        units > LONGEST_STEM
+    }) {
+        name.truncate(cut);
+    }
+    let name = name.trim_start_matches(' ').trim_end_matches([' ', '.']);
+    if name.is_empty() {
+        return "Untitled".to_owned();
+    }
+    let (device, rest) = name.split_at(name.find('.').unwrap_or(name.len()));
+    let base = device.trim_end_matches(' ').to_uppercase();
+    let numbered = ["COM", "LPT"].iter().any(|p| {
+        let n = base.strip_prefix(p).unwrap_or_default();
+        (n.len() == 1 && n.as_bytes()[0].is_ascii_digit()) || matches!(n, "¹" | "²" | "³")
+    });
+    if numbered || ["CON", "PRN", "AUX", "NUL"].contains(&base.as_str()) {
+        format!("{device}_{rest}")
+    } else {
+        name.to_owned()
+    }
+}
+
+/// Makes `path` an empty file, for a save that must not replace one: why not, if it is there
+/// already (or cannot be made).
+fn make_new_file(path: &Path) -> Result<(), String> {
+    match std::fs::OpenOptions::new().write(true).create_new(true).open(path) {
+        Ok(_) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(format!(
+            "\"{}\" was made in \"{}\" by something else while the images were being saved; it was left as it was.",
+            file_title(path),
+            path.parent().map_or_else(String::new, |p| p.display().to_string())
+        )),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
 }
 
 /// The name a file is shown under.
@@ -2247,6 +2453,171 @@ mod save_tests {
         st.open_path(&path);
         save_as(&mut st, new, false, &ctx);
         assert_eq!(saves_asked(&st), [(new, "Untitled 1 2.opal".to_owned())]);
+    }
+}
+
+#[cfg(test)]
+mod folder_save_tests {
+    use super::testing::folder;
+    use super::*;
+    use crate::writer::testing::written;
+
+    /// A new image in `st`, changed, renamed `title`.
+    fn image(st: &mut AppState, title: &str) -> DocId {
+        st.create_image(&NewImage { width: 4, height: 4, background: Background::White, resolution: 72.0 });
+        st.run(Cmd::NewLayer, &egui::Context::default());
+        let d = st.active_mut().unwrap();
+        d.title = title.to_owned();
+        d.id
+    }
+
+    /// The names of what is in `dir`, in order.
+    fn listed(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> =
+            std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn an_image_s_name_is_made_one_windows_takes_for_a_file() {
+        assert_eq!(valid_stem(r#"a<b>c:d"e/f\g|h?i*j"#), "a_b_c_d_e_f_g_h_i_j");
+        assert_eq!(valid_stem("tab\there\u{7}"), "tab_here_");
+        assert_eq!(valid_stem("  draft. . "), "draft");
+        for nothing in ["", "...", " . "] {
+            assert_eq!(valid_stem(nothing), "Untitled", "{nothing:?}");
+        }
+        for (device, made) in
+            [("CON", "CON_"), ("nul", "nul_"), ("Com3", "Com3_"), ("LPT¹", "LPT¹_"), ("aux.old", "aux_.old")]
+        {
+            assert_eq!(valid_stem(device), made);
+        }
+        for fine in ["COM10", "CONSOLE", "COM", "Concert", "v1.5 final"] {
+            assert_eq!(valid_stem(fine), fine);
+        }
+        assert_eq!(valid_stem(&("x".repeat(300) + " end")), "x".repeat(LONGEST_STEM));
+        // Cut short within a character of two UTF-16 units, the whole of it goes.
+        let wide = "x".repeat(LONGEST_STEM - 1) + "😀";
+        assert_eq!(valid_stem(&wide), "x".repeat(LONGEST_STEM - 1));
+    }
+
+    #[test]
+    fn each_image_takes_the_first_name_not_taken_by_a_file_there_one_before_it_or_another_image_s_file() {
+        let folder = folder();
+        let dir = folder.path();
+        for name in ["Untitled 1.opal", "UNTITLED 2.OPAL"] {
+            std::fs::write(dir.join(name), b"theirs").unwrap();
+        }
+        let mut st = AppState::new();
+        let ids = [
+            image(&mut st, "Untitled 1"),
+            image(&mut st, "Untitled 2"),
+            image(&mut st, "photo.png"),
+            image(&mut st, "photo.png"),
+            image(&mut st, "What? <draft> | v2*"),
+            image(&mut st, "con"),
+            image(&mut st, "Sketch"),
+            image(&mut st, "sketch"),
+        ];
+        // Another image open, to be saved in the folder, under a name alike but for case (on
+        // Windows), its file not written yet.
+        let other = image(&mut st, "Other");
+        st.doc_mut(other).unwrap().path = Some(dir.join("Photo.opal"));
+        let files = st.files_in_folder(dir, &ids);
+        assert!(files.iter().map(|(id, _)| id).eq(&ids), "not each image in turn: {files:?}");
+        assert!(files.iter().all(|(_, path)| path.parent() == Some(dir)), "{files:?}");
+        let names: Vec<String> = files.iter().map(|(_, path)| file_title(path)).collect();
+        let windows = cfg!(windows);
+        assert_eq!(
+            names,
+            [
+                "Untitled 1 2.opal",
+                if windows { "Untitled 2 2.opal" } else { "Untitled 2.opal" },
+                if windows { "photo 2.opal" } else { "photo.opal" },
+                if windows { "photo 3.opal" } else { "photo 2.opal" },
+                "What_ _draft_ _ v2_.opal",
+                "con_.opal",
+                "Sketch.opal",
+                if windows { "sketch 2.opal" } else { "sketch.opal" },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_file_made_in_the_folder_meanwhile_is_left_as_it_is_and_the_save_failing_stops_the_quit() {
+        let folder = folder();
+        let dir = folder.path();
+        let ctx = egui::Context::default();
+        let mut st = AppState::new();
+        let ids = [image(&mut st, "Untitled 1"), image(&mut st, "Untitled 2")];
+        // A write under way, which holds the saves back.
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let job: crate::writer::Job = Box::new(move |_| {
+            let _ = wait.recv();
+            Ok(())
+        });
+        st.writer.write(Written::Export { path: dir.join("other.png"), notes: Vec::new() }, Then::Nothing, job, &ctx);
+        // "Save all to folder…" in the quit question: one dialog, for the folder.
+        st.save_all(&ids, Then::Nothing, true, true, &ctx);
+        st.go_on_saving();
+        let asked = st.file_dialog.as_ref().map(|d| (d.ask.title.clone(), d.ask.picks));
+        assert_eq!(asked, Some(("Save 2 Images to Folder".to_owned(), Picks::Folder)));
+        st.file_answers.push_back(dir.to_owned());
+        st.open_file_dialog(&crate::file_dialog::testing::NoWindow);
+        st.poll_file_dialog(&ctx);
+        assert!(st.save_run.is_none() && st.exit_after_work, "not quitting once the saves are written");
+        // Each image has its file at once, as Save As gives it.
+        let titles = ids.map(|id| st.doc(id).unwrap().title.clone());
+        assert_eq!(titles, ["Untitled 1.opal", "Untitled 2.opal"]);
+        // Something else makes the first one's before it is written.
+        let theirs = dir.join("Untitled 1.opal");
+        std::fs::write(&theirs, b"theirs").unwrap();
+        drop(go);
+        written(&mut st);
+        assert!(std::fs::read(&theirs).unwrap() == b"theirs", "saved over");
+        let said: Vec<(&str, &str)> = st.messages.iter().map(|m| (m.title.as_str(), m.body.as_str())).collect();
+        assert!(
+            matches!(said[..], [("Could not save", why)] if why.contains("\"Untitled 1.opal\" was made")),
+            "{said:?}"
+        );
+        let first = st.doc(ids[0]).unwrap();
+        assert_eq!(
+            (first.path.as_deref(), first.title.as_str()),
+            (None, "Untitled 1"),
+            "kept the file it failed to save"
+        );
+        let second = st.doc(ids[1]).unwrap();
+        assert_eq!(second.path.as_deref(), Some(dir.join("Untitled 2.opal").as_path()));
+        assert!(!second.is_dirty());
+        assert_eq!(opal_io::native::load(&dir.join("Untitled 2.opal"), None).unwrap().doc.layers.len(), 2);
+        assert_eq!(listed(dir), ["Untitled 1.opal", "Untitled 2.opal"], "left something behind");
+        assert!(!st.exit_after_work && !st.exit_requested, "quit past the failure");
+        let notice = format!("Saved 1 of 2 images to \"{}\".", dir.display());
+        assert_eq!(st.notices.back().map(|(text, _)| text.as_str()), Some(notice.as_str()));
+    }
+
+    #[test]
+    fn a_save_into_a_folder_that_fails_leaves_no_empty_file_behind() {
+        let folder = folder();
+        let dir = folder.path();
+        let ctx = egui::Context::default();
+        let mut st = AppState::new();
+        let id = image(&mut st, "Untitled 1");
+        // Cancelled before it is written (held back by a write under way).
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let job: crate::writer::Job = Box::new(move |_| {
+            let _ = wait.recv();
+            Ok(())
+        });
+        st.writer.write(Written::Export { path: dir.join("other.png"), notes: Vec::new() }, Then::Nothing, job, &ctx);
+        let path = dir.join("Untitled 1.opal");
+        st.save_to_file(id, path.clone(), Then::Nothing, true, &ctx);
+        let (_, progress) = st.writer.pending().nth(1).unwrap();
+        progress.cancel();
+        drop(go);
+        written(&mut st);
+        assert_eq!(st.doc(id).unwrap().path, None);
+        assert!(!path.exists(), "the empty file made for it was left");
     }
 }
 

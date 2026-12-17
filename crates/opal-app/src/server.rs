@@ -1139,6 +1139,7 @@ mod tests {
                     asked: 0,
                     then: crate::writer::Then::Nothing,
                     quit: true,
+                    into_folder: false,
                     was_on: None,
                     was_shown: Vec::new(),
                 });

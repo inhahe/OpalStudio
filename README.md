@@ -63,7 +63,12 @@ cargo test --workspace                     # all tests, interface tests included
   image has, so neither loses the other's changes. Quitting with unsaved images asks about
   them all at once; Save all saves each to its file, then shows each image without one in
   turn as it asks where to save it (`Save "Untitled 2" As (2 of 3)`), and once it is done,
-  or cancelled, puts back the image you were on. While a file dialog (Open, Save As,
+  or cancelled, puts back the image you were on. With two or more images that have no file,
+  Save all to folder… asks for one folder instead and saves each of those there under its own
+  name and `.opal`, made a name Windows takes (`What?` becomes `What_`), and numbered if the
+  folder or another open image has it already (`Untitled 1 2.opal`): nothing is ever saved
+  over. Each image then has that file, and a notice says how many went to which folder.
+  While a file dialog (Open, Save As,
   Export…) is open, the window goes on showing the images as they are, but takes no input
   until the dialog closes.
 - **Units and resolution.** Sizes and positions can be shown and typed in pixels,

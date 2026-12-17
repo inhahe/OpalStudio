@@ -41,6 +41,11 @@ pub enum Then {
     ///
     /// [`AppState::answers`]: crate::state::AppState::answers
     Answer(u64),
+    /// Count it among the saves into a folder of this number (see
+    /// [`AppState::folder_saves`]): once every one is done, how many were saved there is said.
+    ///
+    /// [`AppState::folder_saves`]: crate::state::AppState::folder_saves
+    IntoFolder(u64),
 }
 
 /// The work of a write: writes the file, telling the progress how far it has got and

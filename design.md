@@ -3813,6 +3813,27 @@ front again and the one the user was on is the active image again (`end_save_run
 dialog left open under the quit question (Resize Image, say) acts on the image it was opened
 on, and an outline being drawn point by point on one of them is there still (see the Outline
 tool).
+The quit question offers "Save all to folder…" as well when two or more of its images have
+no file (`dialogs::FOLDER_FOR`; for one, the folder would be asked for once, as Save all asks
+once, and Save As names the file too). The images with a file save to it, as for Save all;
+then a run into a folder (`SaveRun::into_folder`) asks once for a folder (`Picks::Folder`,
+rfd's `pick_folder`, by the same non-blocking machinery, titled and noted over the canvases
+`Save 3 Images to Folder`), and each image without a file is saved there as Save As would
+save it (it takes the file at once, so its tab takes the file's name), under its name and
+`.opal` (`AppState::files_in_folder`). The name is made one Windows takes, on every system
+(`valid_stem`: the characters it refuses made `_`, spaces at either end and dots at the end
+dropped, at most 200 UTF-16 units, a device name such as `CON` or `com1` given `_` after it,
+nothing left `Untitled`); if it is taken, by anything in the folder, by an image before it in
+the run, or by another open image's file (which would be refused), names alike but for case
+being one on Windows, it takes the first number after it that is free, as Save As suggests
+(`free_name`: "Untitled 1 2.opal"). Nothing is ever saved over: each such write makes its file
+first, failing if something has made it since the name was chosen (`make_new_file`; the
+error names it), and removes that empty file again if the save fails or is cancelled. Once
+every one of the run's writes is done, a notice says how many were saved, and in which
+folder (`Saved 3 images to "D:\Pictures".`, or `2 of 3`: `FolderSave`, counted by
+`Then::IntoFolder`), which is seen when the quit stops. Cancel in the folder dialog ends the
+run there, and the quit with it, as in Save all; a write that fails or is cancelled stops the
+quit, as any does. There is no File › Save All outside the quit question yet.
 The system's file dialogs (Open, Save As, Export and the rest; `file_dialog`) are asked for
 where the need arises, with what their answer is for (`AppState::ask_file`,
 `file_dialog::Purpose`), opened at the end of the frame, owned by the main window (the

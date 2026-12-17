@@ -40,6 +40,9 @@ pub enum Purpose {
     /// Where to save image `doc`, `then` done once it is written; `in_run`, for the save run
     /// (see `state::SaveRun`), which the answer moves on or ends.
     SaveAs { doc: DocId, then: Then, in_run: bool },
+    /// The folder the save run's images are saved into, each under a name of its own (see
+    /// `state::SaveRun`), which the answer ends.
+    FolderForRun,
     /// Where to export, as the Export dialog was left.
     Export(ExportDialog),
 }
@@ -53,6 +56,8 @@ pub enum Picks {
     Files,
     /// A file to write, there or not.
     Save,
+    /// A folder.
+    Folder,
 }
 
 /// A file dialog: what it shows, and what its answer is for.
@@ -148,6 +153,7 @@ impl AppState {
                     self.save_run_answered(doc, saved);
                 }
             }
+            Purpose::FolderForRun => self.save_run_into(first, ctx),
             Purpose::Export(spec) => {
                 if let Some(path) = first {
                     self.export_chosen(&spec, path, ctx);
@@ -178,6 +184,10 @@ fn system_dialog(ask: &FileAsk, window: &(impl HasWindowHandle + HasDisplayHandl
         }
         Picks::Save => {
             let picked = dialog.save_file();
+            Box::pin(async move { paths(picked.await) })
+        }
+        Picks::Folder => {
+            let picked = dialog.pick_folder();
             Box::pin(async move { paths(picked.await) })
         }
     }

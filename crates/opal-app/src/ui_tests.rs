@@ -3297,6 +3297,110 @@ fn a_write_failing_while_save_all_asks_stops_the_quit_but_not_the_saving() {
 }
 
 #[test]
+fn save_all_to_folder_is_offered_for_two_images_without_a_file_or_more() {
+    let _gpu = gpu_lock();
+    let mut h = harness();
+    let folder = crate::state::testing::folder();
+    let kept = folder.path().join("kept.opal");
+    crate::state::testing::opal_file(&kept);
+    h.state_mut().state_mut().open_path(&kept);
+    h.run();
+    command(&mut h, Cmd::NewLayer);
+    image_of(&mut h, 8, 8);
+    command(&mut h, Cmd::NewLayer);
+    // One with a file, one without: the folder would be asked for once, as Save all asks.
+    command(&mut h, Cmd::Exit);
+    assert!(h.query_by_label("Save all").is_some(), "the quit question did not ask");
+    assert!(h.query_by_label("Save all to folder…").is_none(), "offered for one image without a file");
+    h.state_mut().state_mut().confirm = None;
+    image_of(&mut h, 8, 8);
+    command(&mut h, Cmd::NewLayer);
+    command(&mut h, Cmd::Exit);
+    assert!(h.query_by_label("Save all to folder…").is_some(), "not offered for two");
+}
+
+#[test]
+fn save_all_to_folder_saves_each_image_without_a_file_there_under_its_own_name_and_quits() {
+    let _gpu = gpu_lock();
+    let mut h = harness();
+    let folder = crate::state::testing::folder();
+    let dir = folder.path();
+    let out = dir.join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    // A file opened, and two new images, all changed; the second's name taken in the folder.
+    let kept = dir.join("kept.opal");
+    crate::state::testing::opal_file(&kept);
+    let theirs = out.join("Untitled 2.opal");
+    std::fs::write(&theirs, b"theirs").unwrap();
+    h.state_mut().state_mut().open_path(&kept);
+    h.run();
+    command(&mut h, Cmd::NewLayer);
+    for _ in 0..2 {
+        image_of(&mut h, 8, 8);
+        command(&mut h, Cmd::NewLayer);
+    }
+    let st = h.state_mut().state_mut();
+    let [kept_id, one, two] = st.dirty_docs()[..] else { panic!("not three images changed") };
+    st.hold_file_dialogs = true;
+    st.queue.push(Cmd::Exit);
+    h.run();
+    h.get_by_label("Save all to folder…").click();
+    h.run();
+    // One dialog, for the folder, under the run's note saying so; no Save As.
+    let st = h.state().state();
+    let asked: Vec<_> = st.file_asked.iter().map(|a| (a.title.as_str(), a.picks)).collect();
+    assert_eq!(asked, [("Save 2 Images to Folder", crate::file_dialog::Picks::Folder)]);
+    assert!(h.query_by_label("Save 2 Images to Folder").is_some(), "the run's note is not shown");
+    crate::file_dialog::testing::answer_now(h.state_mut().state_mut(), vec![out.clone()]);
+    h.run();
+    until_written(&mut h);
+    let st = h.state().state();
+    // Each took its file there, as Save As gives it, the name taken passed over; the image with
+    // a file saved to it.
+    let files = [out.join("Untitled 1.opal"), out.join("Untitled 2 2.opal")];
+    for (id, file) in [one, two].into_iter().zip(&files) {
+        let d = st.doc(id).unwrap();
+        assert_eq!(d.path.as_ref(), Some(file));
+        assert_eq!(d.title, crate::state::file_title(file), "the tab's title");
+    }
+    assert_eq!(st.doc(kept_id).unwrap().path.as_deref(), Some(kept.as_path()), "the image with a file moved");
+    let layers = |p: &std::path::Path| opal_io::native::load(p, None).unwrap().doc.layers.len();
+    for path in [&kept, &files[0], &files[1]] {
+        assert_eq!(layers(path), 2, "{} not saved", path.display());
+    }
+    assert!(std::fs::read(&theirs).unwrap() == b"theirs", "saved over");
+    let notice = format!("Saved 2 images to \"{}\".", out.display());
+    assert!(st.notices.iter().any(|(text, _)| *text == notice), "not told where: {:?}", st.notices);
+    assert!(saves_asked(st).is_empty(), "asked about an image: {:?}", saves_asked(st));
+    assert!(st.exit_confirmed || st.exit_requested, "did not go on quitting");
+}
+
+#[test]
+fn a_save_all_to_folder_cancelled_stops_the_quit_and_gives_back_the_image_the_user_was_on() {
+    let _gpu = gpu_lock();
+    let mut h = harness();
+    for size in [8, 16] {
+        image_of(&mut h, size, size);
+        command(&mut h, Cmd::NewLayer);
+    }
+    let st = h.state_mut().state_mut();
+    let ids = st.dirty_docs();
+    st.show_doc(ids[0]);
+    h.run();
+    command(&mut h, Cmd::Exit);
+    // The folder dialog cancelled (none left to answer it).
+    h.get_by_label("Save all to folder…").click();
+    h.run();
+    h.run();
+    let st = h.state().state();
+    assert_eq!(st.file_asked.len(), 1, "asked {:?}", st.file_asked);
+    assert!(st.save_run.is_none() && st.file_dialog.is_none());
+    assert!(!st.exit_after_work && !st.exit_requested && !st.exit_confirmed, "went on quitting");
+    assert!(!st.writer.busy() && ids.iter().all(|&id| st.doc(id).unwrap().path.is_none()), "saved");
+    assert_eq!(st.active_doc, Some(ids[0]), "not given back the image they were on");
+}
+
+#[test]
 fn the_close_question_s_save_shows_the_image_gives_back_the_one_the_user_was_on_and_a_quit_waits() {
     let _gpu = gpu_lock();
     let mut h = harness();

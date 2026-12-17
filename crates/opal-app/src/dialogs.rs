@@ -92,9 +92,16 @@ fn message(ctx: &egui::Context, st: &mut AppState) {
 /// An answer to a question about unsaved changes.
 enum Answer {
     Save,
+    /// The quit question's "Save all to folder…".
+    SaveToFolder,
     Discard,
     Cancel,
 }
+
+/// How many images without a file the quit question must have to offer "Save all to folder…".
+/// For one, the folder would be asked for once, as Save all asks once where to save it, and
+/// Save As names the file too: the choice would save nothing.
+const FOLDER_FOR: usize = 2;
 
 fn confirm(ctx: &egui::Context, st: &mut AppState) {
     let Some(c) = st.confirm.clone() else { return };
@@ -120,9 +127,30 @@ fn confirm(ctx: &egui::Context, st: &mut AppState) {
         }
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            let save = if matches!(c, Confirm::Exit(_)) { "Save all" } else { "Save" };
-            if ui.button(save).clicked() {
-                choice = Some(Answer::Save);
+            match &c {
+                Confirm::Close(_) => {
+                    if ui.button("Save").clicked() {
+                        choice = Some(Answer::Save);
+                    }
+                }
+                Confirm::Exit(ids) => {
+                    let save = ui.button("Save all").on_hover_text(
+                        "Saves each image that has a file to it, then asks where to save each one that has none.",
+                    );
+                    if save.clicked() {
+                        choice = Some(Answer::Save);
+                    }
+                    let unfiled = ids.iter().filter(|&&id| st.doc(id).is_some_and(|d| d.path.is_none())).count();
+                    if unfiled >= FOLDER_FOR {
+                        let to_folder = ui.button("Save all to folder…").on_hover_text(format!(
+                            "Saves each image that has a file to it, and the {unfiled} that have none into one folder \
+                             you choose, each under its own name."
+                        ));
+                        if to_folder.clicked() {
+                            choice = Some(Answer::SaveToFolder);
+                        }
+                    }
+                }
             }
             if ui.button("Don't save").clicked() {
                 choice = Some(Answer::Discard);
@@ -138,10 +166,11 @@ fn confirm(ctx: &egui::Context, st: &mut AppState) {
     // several documents, at the first one not saved).
     use crate::writer::Then;
     match (c, choice) {
-        (Confirm::Close(id), Answer::Save) => st.save_all(&[id], Then::Close, false, ctx),
+        (Confirm::Close(id), Answer::Save) => st.save_all(&[id], Then::Close, false, false, ctx),
         (Confirm::Close(id), Answer::Discard) => st.close_now(id),
         // Quits once they are written (see `poll_writes`), unless one is not saved.
-        (Confirm::Exit(ids), Answer::Save) => st.save_all(&ids, Then::Nothing, true, ctx),
+        (Confirm::Exit(ids), Answer::Save) => st.save_all(&ids, Then::Nothing, true, false, ctx),
+        (Confirm::Exit(ids), Answer::SaveToFolder) => st.save_all(&ids, Then::Nothing, true, true, ctx),
         (Confirm::Exit(_), Answer::Discard) => {
             st.exit_confirmed = true;
             ctx.send_viewport_cmd(ViewportCommand::Close);
@@ -152,33 +181,40 @@ fn confirm(ctx: &egui::Context, st: &mut AppState) {
 
 /// The save run (see `SaveRun`): goes on with it, and, while it goes on, says which image its
 /// Save As dialog asks about, over the canvases, near their top, above that image (the dialog
-/// opening over the window's middle). Like any dialog, it keeps the window from being used
+/// opening over the window's middle); or, saving into a folder, that its dialog asks for the
+/// folder, over the canvases' middle. Like any dialog, it keeps the window from being used
 /// meanwhile; the image is not dimmed, being what the dialog is about.
 fn save_run(ctx: &egui::Context, st: &mut AppState) {
     st.go_on_saving();
     let Some(run) = &st.save_run else { return };
     let Some(&id) = run.left.front() else { return };
-    let title = st.save_as_title(id, Some(run.place()));
-    let top = save_run_note_top(st, id, ctx.content_rect());
+    let (title, says, above) = if run.into_folder {
+        let says = "Choose the folder in the dialog: each image is saved there under its own name.";
+        (crate::state::folder_title(run.left.len()), says, None)
+    } else {
+        (st.save_as_title(id, Some(run.place())), "Choose where to save it in the dialog.", Some(id))
+    };
+    let top = save_run_note_top(st, above, ctx.content_rect());
     let id = egui::Id::unique("save-run");
     let area = egui::Modal::default_area(id).anchor(egui::Align2::CENTER_TOP, top - ctx.content_rect().center_top());
     let modal = egui::Modal::new(id).area(area).backdrop_color(egui::Color32::TRANSPARENT);
     modal.show(ctx, |ui| {
         ui.heading(title);
-        ui.label("Choose where to save it in the dialog.");
+        ui.label(says);
     });
 }
 
-/// Where the top middle of the save run's note goes, asking about image `id` in a window whose
-/// content is `window`: a little below the top of the highest canvas shown (an image's pane
-/// may be in the window's lower half, under the dialog), above the middle of the image's own
-/// canvas, as last drawn (never drawn yet, as it is the frame it is brought to the front, the
-/// window's middle). With no canvas shown, about where the ribbon ends.
-fn save_run_note_top(st: &AppState, id: crate::doc::DocId, window: egui::Rect) -> egui::Pos2 {
+/// Where the top middle of the save run's note goes, in a window whose content is `window`,
+/// asking about image `above` if it asks about one: a little below the top of the highest
+/// canvas shown (an image's pane may be in the window's lower half, under the dialog), above
+/// the middle of the image's own canvas, as last drawn (never drawn yet, as it is the frame it
+/// is brought to the front, or asking about none, the window's middle). With no canvas shown,
+/// about where the ribbon ends.
+fn save_run_note_top(st: &AppState, above: Option<crate::doc::DocId>, window: egui::Rect) -> egui::Pos2 {
     const BELOW_CANVAS_TOP: f32 = 16.0;
     const BELOW_RIBBON: f32 = 120.0;
     let canvas = |id: &crate::doc::DocId| st.doc(*id).map(|d| d.view.screen_rect).filter(|r| r.is_positive());
-    let own = canvas(&id);
+    let own = above.as_ref().and_then(canvas);
     let x = own.map_or(window.center().x, |r| r.center().x);
     let top = own.into_iter().chain(st.shown.iter().filter_map(canvas)).map(|r| r.top()).reduce(f32::min);
     egui::pos2(x, top.map_or(window.top() + BELOW_RIBBON, |t| t + BELOW_CANVAS_TOP))
@@ -1498,12 +1534,12 @@ mod tests {
         }
         let ids: Vec<_> = st.docs.iter().map(|d| d.id).collect();
         st.shown.clone_from(&ids);
-        assert_eq!(save_run_note_top(&st, ids[3], window), egui::pos2(1050.0, 146.0));
+        assert_eq!(save_run_note_top(&st, Some(ids[3]), window), egui::pos2(1050.0, 146.0));
         // Never drawn yet (a tab behind another, brought to the front this frame): the window's
         // middle, not another image's column.
         st.docs[3].view.screen_rect = egui::Rect::NOTHING;
         st.shown.pop();
-        assert_eq!(save_run_note_top(&st, ids[3], window), egui::pos2(700.0, 146.0));
+        assert_eq!(save_run_note_top(&st, Some(ids[3]), window), egui::pos2(700.0, 146.0));
     }
 
     #[test]
