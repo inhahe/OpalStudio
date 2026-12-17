@@ -377,6 +377,15 @@ color picker's first version.
   iris and field blur; box blur and average; clouds (the noise expression layers have);
   offset (the image shifted, wrapped round at the edges, for seamless textures); minimum
   and maximum (shrinking or spreading light areas); a custom convolution kernel.
+- *(new)* Color to Alpha (GIMP's): a chosen color made transparent, and taken out of each
+  partly transparent pixel's color, so that the result over that color is the original and
+  over anything else has no fringe of it; thresholds for what becomes wholly transparent
+  and what stays wholly opaque. For a transparent export of a logo, sticker or signature on
+  a plain background, and for line art and handwriting scanned on white paper (a mask
+  leaves the background's color in the soft edges). Also as a step of a mask's recipe. Not
+  for laying light on black over a picture: Screen and Linear Dodge on the layer (milestone
+  5) do that without changing its pixels. *(Asked for, December 2026: an assistant driving
+  the editor over MCP had no way to make black transparent and did it in Python.)*
 - Then distortions: twirl, pinch and spherize, wave, ripple and zigzag, polar coordinates,
   displace (by a grayscale image), glass, shear.
 - Then stylizing: emboss, find edges and glowing edges, pixelate (mosaic, crystallize,
@@ -586,6 +595,11 @@ In this order:
 - Image modes: grayscale, bitmap, indexed color and palettes (and GIF export), duotone;
   CMYK (soft proofing, separations, export) and Lab; 8, 16 and 32 bits a channel for export
   (the image itself is floating point). Match color; HDR toning.
+- *(new)* Export to a size limit: an export's file size shown before it is written, a
+  warning when it passes a limit chosen or named by its use (a YouTube thumbnail's, an email
+  attachment's, a forum's), and "fit under it": JPEG and WebP quality, or the size,
+  searched for the best result that fits. The scripting API's `export` reports the size
+  written and takes the limit too. *(Asked for, December 2026, by the same MCP job.)*
 - Stacks: layers combined by mean, median, minimum or maximum.
 - Lighting effects and lens flare.
 - Artboards; notes on the image; customizing which tools the tool strip shows. *(new)*
