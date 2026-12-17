@@ -190,9 +190,6 @@ pub struct AppState {
     /// be brought to the front, so the panels never act on a document that is not on screen;
     /// or those a save run gives back, in turn, the one made active last.
     pub reveal: Vec<DocId>,
-    /// The images a save run gave back once it ended: not left for being undrawn until they
-    /// are drawn again (see `leave_undrawn`).
-    pub given_back: Vec<DocId>,
     pub messages: VecDeque<Message>,
     /// The last number given an API call answered once its write is done.
     pub next_answer: u64,
@@ -496,7 +493,6 @@ impl AppState {
             queue: Vec::new(),
             opened: Vec::new(),
             reveal: Vec::new(),
-            given_back: Vec::new(),
             messages: VecDeque::new(),
             next_answer: 0,
             answered: Vec::new(),
@@ -1465,18 +1461,17 @@ impl AppState {
     /// Ends the save run: `done`, each image's save begun, quitting once the writes are done if
     /// it is to quit (unless one fails); else not quitting. However it ends, the images that
     /// were in front when it began are brought to the front again, the image the user was on
-    /// the active one, and none of them is left for not being drawn meanwhile.
+    /// the active one.
     fn end_save_run(&mut self, done: bool) {
         let Some(run) = self.save_run.take() else { return };
         self.exit_after_work |= done && run.quit;
         let back: Vec<DocId> =
             run.was_shown.into_iter().chain(run.was_on).filter(|&id| self.doc(id).is_some()).collect();
         // In turn, the image the user was on last, in front of its tabs.
-        self.reveal.clone_from(&back);
+        self.reveal = back;
         if let Some(on) = run.was_on.filter(|&id| self.doc(id).is_some()) {
             self.active_doc = Some(on);
         }
-        self.given_back = back;
     }
 
     /// The Save As dialog's title for image `id`: `Save "Untitled 2" As`, and, `place` being

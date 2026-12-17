@@ -170,7 +170,8 @@ cargo test --workspace                     # all tests, interface tests included
   away; the
   Outline tool (L), a loop dragged freehand round what to select, or clicked point by point
   (a drag from the last point bending the side into a curve; Enter closes it, Backspace takes a
-  point back), and the last outline edited with it: points dragged, added by a click on a side,
+  point back; one half drawn waits while another image is in front), and the last outline
+  edited with it: points dragged, added by a click on a side,
   taken away with Alt+click or Delete, made smooth or sharp with a double-click, their handles
   and sides dragged to bend them, the whole outline moved with Alt+drag from a point, a stretch
   of it drawn again with a right-drag (or R + drag) from it back to it, the nearer stretch

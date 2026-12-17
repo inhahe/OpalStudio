@@ -701,8 +701,12 @@ Sharp, Delete, All. Each edit is a history state (a drag, *Edit outline*, pendin
 goes, as a box's; *Add point*, *Delete points*, *Smooth points*, *Sharp points*), the
 selection worked out again within the memory free. Whatever the tool is doing (an outline
 being drawn, a drag on the outline or its symmetry, a redrawing) is given up, its pending
-state discarded, when another tool is chosen, a box opens, an edit begins on the image, or
-the image is not drawn (`outline_tool::give_up`, as the Select tool's drag is). The points picked are kept with the
+state discarded, when another tool is chosen, a box opens, or an edit begins on the image
+(`outline_tool::give_up`). An image not drawn (shown in no pane: another tab brought in front
+of it, by the user or the program) gives up what a button held on it is doing, as the Select
+tool's drag is: a drag, an outline drawn freehand, the drag of one drawn point by point; the
+points of one drawn point by point are kept, to be gone on with once it is shown again
+(`outline_tool::leave`). The points picked are kept with the
 selection they were picked on (by a weak pointer, compared by address), and none are once it
 is another (after an undo, say); a drag keeps those it began with while the selection it makes
 changes. An outline whose last point lies on its first keeps that point (its side back to the
@@ -3777,9 +3781,8 @@ ends it there, and the quit with it; a write that fails or is cancelled meanwhil
 quit, not the run. However it ends, the images that were in front when it began are put in
 front again and the one the user was on is the active image again (`end_save_run`), so a
 dialog left open under the quit question (Resize Image, say) acts on the image it was opened
-on, and nothing of theirs is given up for their not being drawn meanwhile (an outline being
-drawn: `leave_undrawn` leaves none while a run goes on, nor those it gives back,
-`AppState::given_back`, until they are drawn again).
+on, and an outline being drawn point by point on one of them is there still (see the Outline
+tool).
 The system's file dialogs (Open, Save As, Export and the rest; `file_dialog`) are asked for
 where the need arises, with what their answer is for (`AppState::ask_file`,
 `file_dialog::Purpose`), opened at the end of the frame, owned by the main window (the

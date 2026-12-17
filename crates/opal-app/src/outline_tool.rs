@@ -594,6 +594,23 @@ pub fn draw_reshaping(
 /// The history state a drag on the outline edited makes.
 pub const EDIT: &str = "Edit outline";
 
+/// Gives up what a button held while an outline is drawn on `d` is doing, its image left
+/// undrawn (see `AppState::leave_undrawn`): the outline, drawn freehand; the drag (a curve
+/// pulled, a stretch drawn), point by point, the points before it kept. Whether anything was.
+pub fn leave(d: &mut DocState) -> bool {
+    match d.outlining.as_mut() {
+        Some(o) if o.freehand => {
+            d.outlining = None;
+            true
+        }
+        Some(o) => {
+            o.pointer = None;
+            o.dragging.take().is_some()
+        }
+        None => false,
+    }
+}
+
 /// Gives up what the tool is doing on `d`: an outline being drawn, a drag on the outline
 /// edited or on its symmetry (its history state, pending, discarded), a redrawing.
 pub fn give_up(d: &mut DocState) {
@@ -1393,6 +1410,29 @@ mod tests {
         delete_picked(d);
         join_picked(d, Join::Smooth);
         assert_eq!(d.doc().selection, was, "changed with a box open");
+    }
+
+    #[test]
+    fn an_image_left_undrawn_keeps_an_outline_drawn_point_by_point_but_not_one_drawn_freehand() {
+        use crate::state::{AppState, Background, NewImage};
+        let mut st = AppState::new();
+        st.create_image(&NewImage { width: 300, height: 200, background: Background::White, resolution: 72.0 });
+        for freehand in [false, true] {
+            let d = st.active_mut().unwrap();
+            let mut o = Outlining::begun([10.0, 10.0], Combine::Replace, freehand, None);
+            assert!(o.add([50.0, 10.0]) && o.add([50.0, 40.0]));
+            let sides = o.segments.len();
+            (d.outlining, d.drawn) = (Some(o), 10);
+            // Another tab brought in front of it (by the user, a script, a save run).
+            st.leave_undrawn(12);
+            let kept = st.active().unwrap().outlining.as_ref();
+            if freehand {
+                assert!(kept.is_none(), "a loop drawn freehand was kept, its button let go unseen");
+            } else {
+                assert!(kept.is_some(), "an outline drawn point by point was given up");
+                assert!(kept.is_some_and(|o| o.segments.len() == sides && o.pointer.is_none()));
+            }
+        }
     }
 
     #[test]

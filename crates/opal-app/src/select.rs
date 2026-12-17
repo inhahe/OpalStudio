@@ -262,23 +262,15 @@ impl crate::doc::DocState {
 }
 
 impl AppState {
-    /// Leaves the images not drawn in the pass before `pass` (shown in no pane): a drag on one
-    /// is given up, as on Esc (its button may have been let go over another, and a call acting
-    /// on it would commit its edit), as is an outline being drawn, and the textures of its
-    /// selection overlay go. Not those a save run puts others in front of, which the user did
-    /// not leave: none while it goes on, nor, once it ends, those it gives back until they are
-    /// drawn again.
+    /// Leaves the images not drawn in the pass before `pass` (shown in no pane): what a button
+    /// held on one is doing is given up, as on Esc (the button may be let go over another, and
+    /// a call acting on the image would commit its edit): a drag, an outline drawn freehand, a
+    /// drag while one is drawn point by point (whose points are kept, to be gone on with once
+    /// it is shown again). The textures of its selection overlay go.
     pub(crate) fn leave_undrawn(&mut self, pass: u64) {
-        if self.save_run.is_some() {
-            return;
-        }
-        let undrawn = |d: &crate::doc::DocState| d.drawn + 1 < pass;
-        let docs = &self.docs;
-        self.given_back.retain(|&id| docs.iter().any(|d| d.id == id && undrawn(d)));
-        let given_back = &self.given_back;
-        for d in self.docs.iter_mut().filter(|d| undrawn(d) && !given_back.contains(&d.id)) {
+        for d in self.docs.iter_mut().filter(|d| d.drawn + 1 < pass) {
             d.give_up_drag();
-            if d.outlining.take().is_some() {
+            if crate::outline_tool::leave(d) {
                 d.revision += 1;
             }
             d.overlay = Default::default();
