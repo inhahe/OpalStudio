@@ -2139,7 +2139,14 @@ streamed into the PNG or JPEG encoder, so exporting at the canvas's size holds o
 never the whole image; at another size it holds the canvas once more (averaged in blocks
 first when shrinking by 2 or more; otherwise composited as one, tiles alike made once,
 cancellable between batches of tiles), with its edge pixels copied outward as far as the
-filter reaches, which the bands are drawn from. A JPEG is at most
+filter reaches, which the bands are drawn from. A PNG holds alpha only if a pixel written
+is not opaque at its depth (8-bit alpha 255, 16-bit 65535), so that an opaque picture
+comes out RGB, as it most likely went in, and a quarter smaller: it is written without
+alpha first and, once a pixel needs it, written again from the top with it
+(`image_files::png_of`), the bands made again from what they are drawn from
+(`Exported::rewind`; a transparent picture usually shows it in its first band), the
+progress counting each pixel once. So too the PNGs the `image` query answers with. A
+JPEG is at most
 65,535 pixels a side (the format's limit): the dialog says so and offers no export past
 it.
 

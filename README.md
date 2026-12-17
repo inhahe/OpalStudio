@@ -50,7 +50,8 @@ cargo test --workspace                     # all tests, interface tests included
   memory can be worked on, saved and opened again: past a share of it (a preference), or
   past what is free while something needing memory is done, the parts not looked at
   lately go to a scratch file on disk. Save as `.opal`;
-  export the canvas to PNG (8 or 16 bits) or JPEG, at its own size or another. Saving and
+  export the canvas to PNG (8 or 16 bits; with transparency only if some of it is not
+  opaque, so an opaque picture stays RGB) or JPEG, at its own size or another. Saving and
   exporting run in the background, so the window stays usable; the status bar shows how far
   they have got and can cancel them. A save that fails or is cancelled never damages the
   existing file. Drop files on the window to open them; several images open as tabs. An

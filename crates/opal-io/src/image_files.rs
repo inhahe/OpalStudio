@@ -2,7 +2,7 @@
 
 use crate::memory::{Free, Need};
 use crate::pixels::{from_srgb8, from_srgb16, pixels_to_rgba8, pixels_to_rgba16};
-use crate::{IoError, Progress, write_atomically};
+use crate::{IoError, Progress, write_atomically, written_atomically};
 use half::f16;
 use image::codecs::jpeg::JpegEncoder;
 use image::{DynamicImage, GenericImageView, ImageDecoder, ImageReader};
@@ -377,6 +377,12 @@ impl<'d> Exported<'d> {
         };
         Some(px)
     }
+
+    /// Makes the bands again from the top, from what it holds (the layers; at another size,
+    /// the image the result is drawn from, which is not made again).
+    pub fn rewind(&mut self) {
+        self.next = 0;
+    }
 }
 
 /// What an export at another size is drawn from: the canvas composited (averaged in whole
@@ -579,24 +585,25 @@ pub fn export_in(
         }
     }
     let encode_err = |message: String| IoError::Encode { path: path.to_owned(), message };
-    in_bands(doc, size, pool, progress, |width, height, bands| {
-        write_atomically(path, Some(progress), |out| match format {
-            ExportFormat::Png { sixteen_bit } => {
-                write_png(out, width, height, bands, *sixteen_bit, Some(doc.resolution), &embed.png)
+    in_bands(doc, size, pool, progress, |width, height, bands| match format {
+        // With alpha only if a pixel needs it (see `png_of`).
+        ExportFormat::Png { sixteen_bit } => png_of(bands, |bands, opaque| {
+            written_atomically(path, Some(progress), |out| {
+                write_png(out, width, height, bands, *sixteen_bit, opaque, Some(doc.resolution), &embed.png)
                     .map_err(|e| encode_err(e.to_string()))
-            }
-            ExportFormat::Jpeg { quality, background } => {
-                let bg = from_srgb8([background[0], background[1], background[2], 255]);
-                let rows = JpegRows::new(bands, width, height, bg);
-                // The metadata's segments put in as the encoder writes its own.
-                let mut with = crate::metadata::container::JpegWithMetadata::new(out, embed.jpeg.clone());
-                let mut encoder = JpegEncoder::new_with_quality(&mut with, (*quality).clamp(1, 100));
-                encoder.set_pixel_density(crate::density::jpeg_density(doc.resolution));
-                encoder.encode_image(&rows).map_err(|e| encode_err(e.to_string()))?;
-                drop(encoder);
-                with.finish().map(|_| ()).map_err(|e| IoError::io(path, e))
-            }
-        })
+            })
+        }),
+        ExportFormat::Jpeg { quality, background } => write_atomically(path, Some(progress), |out| {
+            let bg = from_srgb8([background[0], background[1], background[2], 255]);
+            let rows = JpegRows::new(bands, width, height, bg);
+            // The metadata's segments put in as the encoder writes its own.
+            let mut with = crate::metadata::container::JpegWithMetadata::new(out, embed.jpeg.clone());
+            let mut encoder = JpegEncoder::new_with_quality(&mut with, (*quality).clamp(1, 100));
+            encoder.set_pixel_density(crate::density::jpeg_density(doc.resolution));
+            encoder.encode_image(&rows).map_err(|e| encode_err(e.to_string()))?;
+            drop(encoder);
+            with.finish().map(|_| ()).map_err(|e| IoError::io(path, e))
+        }),
     })
     .unwrap_or_else(|| Err(IoError::Cancelled { path: path.to_owned() }))
 }
@@ -610,32 +617,125 @@ pub fn png_in_memory(
 ) -> Result<Vec<u8>, String> {
     in_bands(doc, size, pool, &Progress::default(), |width, height, bands| {
         let mut out = Vec::new();
-        write_png(&mut out, width, height, bands, false, None, &[]).map(|()| out).map_err(|e| e.to_string())
+        png_of(bands, |bands, opaque| {
+            out.clear();
+            write_png(&mut out, width, height, bands, false, opaque, None, &[]).map_err(|e| e.to_string())
+        })?;
+        Ok(out)
     })
     .unwrap_or_else(|| Err("cancelled".to_owned()))
+}
+
+/// Writes a PNG of `bands` with `write` (which writes it, without alpha if `opaque`, and
+/// says whether it kept what it wrote: see [`write_png`]), with alpha only if a pixel needs
+/// it, so that an opaque picture comes out as RGB, a quarter smaller than RGBA, as it most
+/// likely went in. Written without alpha first and, once a pixel turns out not to be
+/// opaque, again from the top with it: the bands made again (from the layers, or from the
+/// image an export at another size is drawn from, kept), which costs little, since a
+/// picture with transparency usually shows it in its first band.
+fn png_of<E>(bands: &mut Bands, mut write: impl FnMut(&mut Bands, bool) -> Result<bool, E>) -> Result<(), E> {
+    if !write(bands, true)? {
+        bands.rewind();
+        write(bands, false)?;
+    }
+    Ok(())
+}
+
+/// The bands of rows an image is made of, from the top (see [`in_bands`]): made on a
+/// thread of their own, one waiting beside the one taken, each told to the progress as it
+/// is first taken. [`rewind`](Self::rewind) makes them again from the top.
+struct Bands<'p> {
+    /// Each band as it is made, with the round it is of (none, once the last is made).
+    made: std::sync::mpsc::Receiver<(u32, Option<Vec<Pixel>>)>,
+    /// Asks for them again from the top.
+    again: std::sync::mpsc::Sender<()>,
+    /// How many times they have been asked for again: bands of an earlier round, made
+    /// before the ask, are passed over.
+    round: u32,
+    /// Whether this round's last band has been taken.
+    ended: bool,
+    progress: &'p Progress,
+    /// The pixels taken this round, and the most taken in any (what `progress` was told).
+    taken: u64,
+    told: u64,
+}
+
+impl Iterator for Bands<'_> {
+    type Item = Vec<Pixel>;
+
+    fn next(&mut self) -> Option<Vec<Pixel>> {
+        while !self.ended {
+            let (round, band) = self.made.recv().ok()?;
+            if round != self.round {
+                continue;
+            }
+            let Some(band) = band else {
+                self.ended = true;
+                break;
+            };
+            self.taken += band.len() as u64;
+            if self.taken > self.told {
+                self.progress.advance(self.taken - self.told);
+                self.told = self.taken;
+            }
+            return Some(band);
+        }
+        None
+    }
+}
+
+impl Bands<'_> {
+    /// Makes them again from the top (what was told to the progress not told again).
+    fn rewind(&mut self) {
+        self.round += 1;
+        self.ended = false;
+        self.taken = 0;
+        // (Their maker goes only once these do.)
+        let _ = self.again.send(());
+    }
 }
 
 /// Makes the canvas of `doc` (at `size`) a band of rows at a time, top to bottom, on a
 /// thread of its own that gives its parallel work to `pool` (rayon's global pool if
 /// `None`), and hands `take` the image's width and height and the bands as they come, each
-/// told to `progress` as it is taken. One band waits beside the one being taken; a `take`
-/// that stops early stops the bands. `None` if cancelled before it began.
+/// told to `progress` as it is taken (see [`Bands`], which `take` may have made again). One
+/// band waits beside the one being taken; once `take` is done, the bands stop. `None` if
+/// cancelled before it began.
 fn in_bands<R>(
     doc: &Document,
     size: Option<&ExportSize>,
     pool: Option<&rayon::ThreadPool>,
     progress: &Progress,
-    take: impl FnOnce(u32, u32, &mut dyn Iterator<Item = Vec<Pixel>>) -> R,
+    take: impl FnOnce(u32, u32, &mut Bands) -> R,
 ) -> Option<R> {
     let mut rows = Exported::new(doc, size, progress)?;
     let (width, height) = (rows.width, rows.height);
     Some(std::thread::scope(|scope| {
-        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        let (tx, made) = std::sync::mpsc::sync_channel(1);
+        let (again, asked) = std::sync::mpsc::channel::<()>();
         scope.spawn(move || {
             let mut make = move || {
-                while let Some(band) = rows.band() {
-                    if tx.send(band).is_err() {
+                let mut round = 0;
+                loop {
+                    // Asked for them again: once for each ask, as the taker counts its rounds.
+                    while asked.try_recv().is_ok() {
+                        round += 1;
+                        rows.rewind();
+                    }
+                    let band = rows.band();
+                    let last = band.is_none();
+                    if tx.send((round, band)).is_err() {
                         break;
+                    }
+                    // All made: until asked for them again, or the taker is done.
+                    if last {
+                        match asked.recv() {
+                            Ok(()) => {
+                                round += 1;
+                                rows.rewind();
+                            }
+                            Err(_) => break,
+                        }
                     }
                 }
             };
@@ -644,26 +744,30 @@ fn in_bands<R>(
                 None => make(),
             }
         });
-        let mut bands = rx.iter().inspect(|band| progress.advance(band.len() as u64));
+        let mut bands = Bands { made, again, round: 0, ended: false, progress, taken: 0, told: 0 };
         take(width, height, &mut bands)
     }))
 }
 
-/// Writes a `width × height` PNG with transparency, at 8 or (`sixteen`) 16 bits a channel,
-/// from `bands` of rows, top to bottom, recording `ppi` pixels per inch if given, and
-/// `chunks` (metadata's, each its type and data) before the image data.
+/// Writes a `width × height` PNG at 8 or (`sixteen`) 16 bits a channel, from `bands` of
+/// rows, top to bottom, recording `ppi` pixels per inch if given, and `chunks` (metadata's,
+/// each its type and data) before the image data. With transparency; or, if `opaque`,
+/// without, so long as every pixel is opaque at that depth: `Ok(false)` once one turns out
+/// not to be, what was written then not a PNG to keep.
+#[allow(clippy::too_many_arguments)]
 fn write_png(
     out: impl Write,
     width: u32,
     height: u32,
     bands: impl Iterator<Item = Vec<Pixel>>,
     sixteen: bool,
+    opaque: bool,
     ppi: Option<f64>,
     chunks: &[([u8; 4], Vec<u8>)],
-) -> Result<(), png::EncodingError> {
+) -> Result<bool, png::EncodingError> {
     let mut encoder = png::Encoder::new(out, width, height);
     encoder.set_pixel_dims(ppi.map(crate::density::png_dims));
-    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_color(if opaque { png::ColorType::Rgb } else { png::ColorType::Rgba });
     encoder.set_depth(if sixteen { png::BitDepth::Sixteen } else { png::BitDepth::Eight });
     encoder.set_compression(png::Compression::Balanced);
     encoder.set_filter(png::Filter::Adaptive);
@@ -673,15 +777,37 @@ fn write_png(
     }
     let mut stream = writer.stream_writer()?;
     for band in bands {
-        let bytes: Vec<u8> = if sixteen {
-            pixels_to_rgba16(&band).iter().flat_map(|v| v.to_be_bytes()).collect()
-        } else {
-            pixels_to_rgba8(&band)
+        let bytes = match (opaque, sixteen) {
+            (true, _) => match opaque_rgb(&band, sixteen) {
+                Some(bytes) => bytes,
+                None => return Ok(false),
+            },
+            (false, true) => pixels_to_rgba16(&band).iter().flat_map(|v| v.to_be_bytes()).collect(),
+            (false, false) => pixels_to_rgba8(&band),
         };
         stream.write_all(&bytes)?;
     }
     stream.finish()?;
-    writer.finish()
+    writer.finish()?;
+    Ok(true)
+}
+
+/// `pixels` as a PNG's RGB samples, 8-bit (or, if `sixteen`, 16-bit big-endian), if every
+/// one is opaque at that depth; `None` if one is not.
+fn opaque_rgb(pixels: &[Pixel], sixteen: bool) -> Option<Vec<u8>> {
+    if sixteen {
+        let rgba = pixels_to_rgba16(pixels);
+        if rgba.par_chunks_exact(4).any(|p| p[3] != u16::MAX) {
+            return None;
+        }
+        Some(rgba.chunks_exact(4).flat_map(|p| p[..3].iter().flat_map(|v| v.to_be_bytes())).collect())
+    } else {
+        let rgba = pixels_to_rgba8(pixels);
+        if rgba.par_chunks_exact(4).any(|p| p[3] != u8::MAX) {
+            return None;
+        }
+        Some(rgba.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect())
+    }
 }
 
 /// Bands of rows as the JPEG encoder reads them: 8-row blocks from the top, each pixel
@@ -1025,6 +1151,88 @@ mod tests {
                 assert_eq!(back.to_rgba8().into_raw(), pixels_to_rgba8(&whole));
             }
         }
+    }
+
+    /// A PNG file's bit depth and color type (2 RGB, 6 RGBA), from its header.
+    fn png_kind(png: &[u8]) -> (u8, u8) {
+        assert_eq!(&png[12..16], b"IHDR", "not a PNG's header");
+        (png[24], png[25])
+    }
+
+    /// A 40 × 600 document whose one layer covers its canvas, opaque but for pixel (5, 590)
+    /// (in the last band of rows), whose alpha is `alpha` there.
+    fn opaque_but_one(alpha: f32) -> Document {
+        use opal_core::tile::pixel_from_f32;
+        let (w, h) = (40u32, 600u32);
+        let px: Vec<Pixel> = (0..w * h)
+            .map(|i| {
+                let (x, y) = (i % w, i / w);
+                let a = if (x, y) == (5, 590) { alpha } else { 1.0 };
+                pixel_from_f32([a * x as f32 / 40.0, a * y as f32 / 600.0, a * 0.3, a])
+            })
+            .collect();
+        let mut ids = IdGen::default();
+        let mut d = Document::new(w, h);
+        let image = RasterImage::from_pixels(w, h, &px);
+        d.insert(Position { parent: None, index: 0 }, Layer::new_raster(ids.layer(), ids.object(), "l", image))
+            .unwrap();
+        d
+    }
+
+    #[test]
+    fn a_png_has_alpha_only_if_a_pixel_written_is_not_opaque() {
+        use std::sync::atomic::Ordering::Relaxed;
+        let path = temp("opaque.png");
+        let export = |d: &Document, sixteen_bit: bool, size: Option<&ExportSize>| {
+            let p = Progress::default();
+            export_in(d, &path, &ExportFormat::Png { sixteen_bit }, size, &Embed::default(), None, &p).unwrap();
+            // Its work counted once, though the bands were made again.
+            assert_eq!(p.done.load(Relaxed), p.total.load(Relaxed));
+            let bytes = std::fs::read(&path).unwrap();
+            (png_kind(&bytes), image::load_from_memory(&bytes).unwrap())
+        };
+        // Wholly opaque: RGB, 8 or 16 bits, its pixels as they are.
+        let opaque = opaque_but_one(1.0);
+        let whole = flatten(&opaque.layers, &opaque.canvas.rect());
+        let ((depth, kind), back) = export(&opaque, false, None);
+        assert_eq!((depth, kind), (8, 2), "an opaque picture was written with alpha");
+        assert_eq!(back.to_rgba8().into_raw(), pixels_to_rgba8(&whole));
+        let ((depth, kind), back) = export(&opaque, true, None);
+        assert_eq!((depth, kind), (16, 2));
+        assert_eq!(back.to_rgba16().into_raw(), pixels_to_rgba16(&whole));
+        // One pixel not opaque, in the last band: written again with alpha, all of it right.
+        let one = opaque_but_one(0.5);
+        let whole = flatten(&one.layers, &one.canvas.rect());
+        for sixteen_bit in [false, true] {
+            let ((_, kind), back) = export(&one, sixteen_bit, None);
+            assert_eq!(kind, 6, "a transparent pixel was dropped");
+            if sixteen_bit {
+                assert_eq!(back.to_rgba16().into_raw(), pixels_to_rgba16(&whole));
+            } else {
+                assert_eq!(back.to_rgba8().into_raw(), pixels_to_rgba8(&whole));
+            }
+        }
+        // So too at another size, made again from the image it is drawn from.
+        let size = ExportSize { width: 30, height: 450, sampling: Sampling::default() };
+        let (banded, ..) = flatten_canvas(&one, Some(&size));
+        let ((_, kind), back) = export(&one, false, Some(&size));
+        assert_eq!(kind, 6);
+        assert_eq!(back.to_rgba8().into_raw(), pixels_to_rgba8(&banded));
+        assert_eq!(export(&opaque, false, Some(&size)).0.1, 2);
+        // Opaque at a depth is opaque as written: alpha 0.9995 is 255 in 8 bits, not 65535 in 16.
+        let nearly = opaque_but_one(0.9995);
+        assert_eq!(export(&nearly, false, None).0.1, 2);
+        assert_eq!(export(&nearly, true, None).0.1, 6);
+        // The canvas past the layer, transparent: alpha.
+        let mut wider = opaque_but_one(1.0);
+        wider.canvas.width = 41;
+        assert_eq!(export(&wider, false, None).0.1, 6);
+        std::fs::remove_file(&path).unwrap();
+        // Made in memory too.
+        assert_eq!(png_kind(&png_in_memory(&opaque, None, None).unwrap()).1, 2);
+        let in_memory = png_in_memory(&one, None, None).unwrap();
+        assert_eq!(png_kind(&in_memory).1, 6);
+        assert_eq!(image::load_from_memory(&in_memory).unwrap().to_rgba8().into_raw(), pixels_to_rgba8(&whole));
     }
 
     #[test]

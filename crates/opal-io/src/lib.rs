@@ -152,6 +152,17 @@ pub fn write_atomically(
     progress: Option<&Progress>,
     write: impl FnOnce(&mut Out) -> Result<(), IoError>,
 ) -> Result<(), IoError> {
+    written_atomically(path, progress, |out| write(out).map(|()| true)).map(|_| ())
+}
+
+/// [`write_atomically`], unless `write` says that what it wrote is not to be kept
+/// (`Ok(false)`, which this answers too): then, as on an error, the temporary file is
+/// removed and `path` left as it was.
+pub fn written_atomically(
+    path: &Path,
+    progress: Option<&Progress>,
+    write: impl FnOnce(&mut Out) -> Result<bool, IoError>,
+) -> Result<bool, IoError> {
     let file_name = path
         .file_name()
         .ok_or_else(|| IoError::Unsupported { path: path.to_owned(), message: "not a file path".into() })?;
@@ -171,14 +182,16 @@ pub fn write_atomically(
     let result = (|| {
         let file = std::fs::File::create(&tmp).map_err(|e| IoError::io(&tmp, e))?;
         let mut out = std::io::BufWriter::new(Stoppable { file, progress });
-        write(&mut out)?;
+        if !write(&mut out)? {
+            return Ok(false);
+        }
         let file = out.into_inner().map_err(|e| IoError::io(&tmp, e.into_error()))?.file;
         file.sync_all().map_err(|e| IoError::io(&tmp, e))?;
         drop(file);
         if let Some(p) = progress {
             p.check(path)?;
         }
-        std::fs::rename(&tmp, path).map_err(|e| IoError::io(path, e))
+        std::fs::rename(&tmp, path).map(|()| true).map_err(|e| IoError::io(path, e))
     })();
     // Whatever failed once the write was cancelled failed because it was.
     match result {

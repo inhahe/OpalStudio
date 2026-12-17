@@ -148,13 +148,6 @@ input size. **Fix:** run SAM on a crop round the box and points (with a margin),
 `select_subject` with `intersect` runs on the selection's bounds, so a small object in a
 large picture gets the model's full resolution; the window's tool and the API alike.
 
-## Export writes RGBA even when the image is wholly opaque
-
-`crates/opal-io/src/image_files.rs` (`set_color(png::ColorType::Rgba)`, lines ~222 and
-~666). An opaque RGB picture opened, changed and exported came out RGBA, a quarter larger
-than it need be, and different in kind from what went in. **Fix:** write RGB (8 or 16 bits)
-when every pixel exported is opaque; check the other formats the same way.
-
 ## The `layers` query gives no bounds
 
 `crates/opal-app/src/api.rs` (`layer_json`, ~line 4497). Only `place` reports where a placed
