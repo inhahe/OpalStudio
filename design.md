@@ -1105,8 +1105,11 @@ and the box; the brushes, matting and decontamination are to come.
   the box is larger, a speck beside it there is taken away, as seen close up between a
   figure's legs). Given a box and points (the user's, or with points alone the box round what
   the canvas showed), the box alone is decoded too, and where the two answers differ the
-  box's is taken, unless a point the answer for both agrees with is in that part or a cell
-  from it: what a point added or took away (`decode`, `Found::agreeing`). Seen close up, an
+  box's is taken, unless a point the answer for both agrees with is in that part: what a point
+  added or took away (`decode`, `Found::agreeing`). (Not a point beside it: one on the object
+  near its edge would keep specks that edge touches. A part a point changed that reaches it
+  only through what both answers hold, a stick's end past the hand holding it, goes back to
+  the box's; a point on it brings it back.) Seen close up, an
   area the model is unsure of could come out speckled for the two together where the box
   alone left it clean, the specks joined to the object by their corners, which the clean-up
   keeps (measured on a hiker 160 × 490 in a 4032 × 3024 photograph, dark bushes between his

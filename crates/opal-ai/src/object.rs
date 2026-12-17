@@ -133,10 +133,14 @@ impl Found {
     /// What was found for a box and points (`pointed`), `self`, where it agrees with `boxed`,
     /// what was found for the box alone, and where a point made it differ: each part where the
     /// two differ (cells joined by a side or a corner) is `boxed`'s, unless a point `self`
-    /// agrees with is in it or a cell from it (a part a point added, or took away). Seen close
-    /// up, an area the model is unsure of (dark bushes between a figure's jeans) can come out
-    /// speckled for the box and points together where the box alone leaves it clean; and the
-    /// specks, joined to the object by their corners, are not cleaned away.
+    /// agrees with is in it (a part a point added, or took away). Seen close up, an area the
+    /// model is unsure of (dark bushes between a figure's jeans) can come out speckled for the
+    /// box and points together where the box alone leaves it clean; and the specks, joined to
+    /// the object by their corners, are not cleaned away. A point beside such a part, not in
+    /// it, does not keep it: a point on the object near its edge would keep the specks that
+    /// edge touches. (A part a point changed that touches the point only through the object
+    /// both have, such as a stick's end past the hand holding it, goes back to the box's: a
+    /// point on it brings it back.)
     fn agreeing(mut self, boxed: &Found, pointed: &Prompt) -> Found {
         let n = MASK_SIDE * MASK_SIDE;
         let differs: Vec<bool> = (0..n).map(|c| (self.logits[c] > 0.0) != (boxed.logits[c] > 0.0)).collect();
@@ -153,14 +157,12 @@ impl Found {
             },
         );
         let mut kept = vec![false; parts.len()];
-        for p in pointed.points.iter().filter(|p| (self.logits[cell_at(p.at)] > 0.0) == p.inside) {
-            let (x, y) = (cell_at(p.at) % MASK_SIDE, cell_at(p.at) / MASK_SIDE);
-            for cy in y.saturating_sub(1)..=(y + 1).min(MASK_SIDE - 1) {
-                for cx in x.saturating_sub(1)..=(x + 1).min(MASK_SIDE - 1) {
-                    if let Some(k) = kept.get_mut(part[cy * MASK_SIDE + cx]) {
-                        *k = true;
-                    }
-                }
+        for p in &pointed.points {
+            let c = cell_at(p.at);
+            if (self.logits[c] > 0.0) == p.inside
+                && let Some(k) = kept.get_mut(part[c])
+            {
+                *k = true;
             }
         }
         for (cells, _) in parts.iter().zip(&kept).filter(|(_, kept)| !**kept) {
@@ -386,14 +388,18 @@ mod tests {
             (x, y) == (150, 150) || (x, y) == (151, 151) || (152..154).contains(&x) && (152..154).contains(&y)
         };
         let arm = |x: usize, y: usize| (150..170).contains(&x) && (90..96).contains(&y);
+        // (And a speck of a cell beside the square's edge, a point in the square beside it.)
+        let beside = |x: usize, y: usize| (x, y) == (150, 120);
         let notch = |x: usize, y: usize| (50..60).contains(&x) && (50..60).contains(&y);
-        let both = Found::of(mask(&|x, y| (square(x, y) && !notch(x, y)) || speck(x, y) || arm(x, y), 5.0), 0.95);
+        let found = |x, y| (square(x, y) && !notch(x, y)) || speck(x, y) || arm(x, y) || beside(x, y);
+        let both = Found::of(mask(&found, 5.0), 0.95);
         let pointed = Prompt {
             points: vec![
                 Point { at: on(100, 100), inside: true },
                 Point { at: on(165, 93), inside: true },
                 Point { at: on(52, 52), inside: false },
                 Point { at: on(45, 105), inside: true },
+                Point { at: on(149, 120), inside: true },
             ],
             frame: Some([0.1, 0.1, 0.7, 0.7]),
         };
@@ -403,6 +409,7 @@ mod tests {
         let agreed = both.agreeing(&boxed, &pointed);
         assert!(at(&agreed, 150, 150) <= 0.0 && at(&agreed, 153, 153) <= 0.0, "the specks kept");
         assert!(at(&agreed, 160, 93) > 0.0, "what a point added taken away");
+        assert!(at(&agreed, 150, 120) <= 0.0, "a speck kept by a point beside it");
         assert!(at(&agreed, 55, 55) <= 0.0, "what a point took away put back");
         // Where the point's answer disagrees with the point itself, the box's is taken.
         assert!(at(&agreed, 45, 105) > 0.0, "the box's answer under a point not kept");
