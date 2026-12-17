@@ -112,7 +112,7 @@ pub struct Server {
 
 /// Where the pipe's name and the token are written, for clients to find.
 pub fn connection_file() -> Option<PathBuf> {
-    directories::ProjectDirs::from("", "", "Opal Studio").map(|d| d.config_dir().join("api.json"))
+    crate::config::settings_dir().map(|d| d.join("api.json"))
 }
 
 /// A random token: 32 bytes from the operating system's generator, in hex.

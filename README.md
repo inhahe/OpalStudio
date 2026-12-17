@@ -355,6 +355,10 @@ cargo test --workspace                     # all tests, interface tests included
   token. Connect an Assistant (File › Scripts) shows what to put in a client's settings
   either way. With no editor running, `--mcp` starts one of its own with no window, and
   says so: what it makes lasts as long as the server, so save or export it.
+- **A settings folder of its own.** Started with `OPAL_STUDIO_SETTINGS` naming a folder, the
+  editor keeps its preferences there instead of in your own settings folder, and so does
+  what scripts find it by: a second Opal Studio, kept apart from yours (to try things out,
+  or for tests), which scripts and `--mcp` started with the same variable reach.
 
 ## Layout
 

@@ -54,9 +54,19 @@ pub fn note_program() {
     let _ = opal_io::write_atomically(&path, None, |out| opal_io::write_all(out, json.as_bytes(), &path));
 }
 
-/// Where the settings are kept: `settings.json` in the per-user configuration folder.
+/// The settings folder: what `OPAL_STUDIO_SETTINGS` names (a second editor's of its own, kept
+/// apart from the user's), else the per-user configuration folder. Beside the settings it
+/// holds what scripts find the editor by (`api.json`) and the rest the editor keeps there.
+pub fn settings_dir() -> Option<PathBuf> {
+    match std::env::var_os("OPAL_STUDIO_SETTINGS").filter(|d| !d.is_empty()) {
+        Some(dir) => Some(std::path::absolute(&dir).unwrap_or_else(|_| dir.into())),
+        None => directories::ProjectDirs::from("", "", "Opal Studio").map(|d| d.config_dir().to_path_buf()),
+    }
+}
+
+/// Where the settings are kept: `settings.json` in the settings folder.
 pub fn settings_path() -> Option<PathBuf> {
-    directories::ProjectDirs::from("", "", "Opal Studio").map(|d| d.config_dir().join("settings.json"))
+    settings_dir().map(|d| d.join("settings.json"))
 }
 
 fn tool_by_id(id: &str) -> Option<ToolId> {

@@ -3725,7 +3725,11 @@ a close question on screen to be answered.
 Preferences, tool settings and tool presets (and the last New Image's size, background and
 resolution, the scripts run lately, and what was entered lately in each named number
 field) are kept in `settings.json` in the per-user
-configuration folder (`%APPDATA%\Opal Studio\config` on Windows). Only values changed from
+configuration folder (`%APPDATA%\Opal Studio\config` on Windows), or in the folder
+`OPAL_STUDIO_SETTINGS` names (`config::settings_dir`): a second editor's, kept apart from the
+user's, beside which go what the settings folder holds besides (the scripting connection's
+`api.json`, the MCP token, `program.json`); the Python package looks there too, and so the
+MCP shim. Only values changed from
 their defaults are written, so a default changed in a later version reaches everyone who
 never changed it. Loading reads entry by entry: an unknown or unreadable entry (one written
 by a newer version, say) is skipped and the rest still load. A file that cannot be read at

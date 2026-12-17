@@ -84,8 +84,12 @@ class _NotRunning(OpalError):
 
 
 def _settings_folder() -> Path:
-    """The user's settings folder for Opal Studio (as the editor's `directories` crate names
-    it; only Windows is built and tried yet)."""
+    """Opal Studio's settings folder: the one ``OPAL_STUDIO_SETTINGS`` names, as the editor
+    started with it keeps its settings there; else the user's own (as the editor's
+    `directories` crate names it; only Windows is built and tried yet)."""
+    given = os.environ.get("OPAL_STUDIO_SETTINGS")
+    if given:
+        return Path(given).absolute()
     if sys.platform == "win32":
         base = Path(os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming"))
         return base / "Opal Studio" / "config"
@@ -96,8 +100,8 @@ def _settings_folder() -> Path:
 
 def connection_file() -> Path:
     """Where the running editor writes its pipe's name and token: ``OPAL_STUDIO_API`` if it
-    is set (as it is for a script the editor runs), otherwise ``api.json`` in the user's
-    settings folder."""
+    is set (as it is for a script the editor runs), otherwise ``api.json`` in the settings
+    folder (``OPAL_STUDIO_SETTINGS``, if it is set)."""
     given = os.environ.get("OPAL_STUDIO_API")
     return Path(given) if given else _settings_folder() / "api.json"
 

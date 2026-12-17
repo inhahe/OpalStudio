@@ -9,7 +9,8 @@ name; over the pipe, a JSON-RPC method of the same name.
 ## Connecting
 
 The pipe's name and a token are in `api.json` in the user's settings folder
-(`%APPDATA%\Opal Studio\config` on Windows), or in the file `OPAL_STUDIO_API` names. Each
+(`%APPDATA%\Opal Studio\config` on Windows; an editor started with `OPAL_STUDIO_SETTINGS`
+keeps it in the folder that names), or in the file `OPAL_STUDIO_API` names. Each
 request and each response is one line of JSON-RPC 2.0. A connection's first request must be
 `hello`, with `token`; anything else is refused and the connection dropped. `hello` may also
 name a `script` (the Python package gives the running script's file name): the connection is
