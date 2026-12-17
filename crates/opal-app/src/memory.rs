@@ -7,7 +7,8 @@
 //! what the process may still commit if that is less (an allocation fails at the commit
 //! limit, which a small page file can bring below the physical memory free); on Linux,
 //! `MemAvailable` from `/proc/meminfo`. Elsewhere it is not known, and nothing is
-//! refused for want of memory.
+//! refused for want of memory. Tests see figures of their own instead (`testing`), so that
+//! their verdict does not hang on what else the computer is running.
 
 pub use opal_io::memory::{Free, Need};
 
@@ -43,9 +44,29 @@ pub fn total() -> Option<u64> {
     system().map(|(total, _)| total)
 }
 
-/// The memory this computer has, and how much of it is free now (on Windows the available
-/// physical memory, or what the process may still commit if that is less).
+/// The memory this computer has, and how much of it is free now: [`measured`]; but in tests
+/// figures of their own (`testing::SYSTEM`), so that what a test is let do does not hang on
+/// what else the computer runs beside it.
 fn system() -> Option<(u64, u64)> {
+    #[cfg(test)]
+    return Some(testing::SYSTEM);
+    #[cfg(not(test))]
+    measured()
+}
+
+/// The memory this computer has, and how much of it is free now, as the system says (on
+/// Windows the available physical memory, or what the process may still commit if that is
+/// less). In tests, what is free may be made to seem short (`testing::computer_short`).
+fn measured() -> Option<(u64, u64)> {
+    #[cfg(test)]
+    if let Some(free) = testing::computer_free() {
+        return measured_now().map(|(total, _)| (total, free));
+    }
+    measured_now()
+}
+
+/// [`measured`], as the system says.
+fn measured_now() -> Option<(u64, u64)> {
     #[cfg(windows)]
     {
         use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
@@ -65,9 +86,12 @@ fn system() -> Option<(u64, u64)> {
     }
 }
 
-/// The free space on the disk the scratch file goes on (the temporary folder's), if known.
+/// The free space on the disk the scratch file goes on (the temporary folder's), if known;
+/// in tests, room of their own (`testing::DISK`), as for [`system`].
 fn disk_free() -> Option<u64> {
-    #[cfg(windows)]
+    #[cfg(test)]
+    return Some(testing::DISK);
+    #[cfg(all(windows, not(test)))]
     {
         use std::os::windows::ffi::OsStrExt;
         use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
@@ -77,7 +101,7 @@ fn disk_free() -> Option<u64> {
         unsafe { GetDiskFreeSpaceExW(windows::core::PCWSTR(dir.as_ptr()), Some(&mut free), None, None) }.ok()?;
         Some(free)
     }
-    #[cfg(not(windows))]
+    #[cfg(all(not(windows), not(test)))]
     {
         None
     }
@@ -271,6 +295,43 @@ impl Measure {
 pub mod testing {
     use super::Free;
     use std::cell::Cell;
+    use std::sync::Mutex;
+
+    /// The memory tests take the computer to have, and how much of it free: 64 GiB, half of
+    /// it free (a computer's real figures, which other programs change, would make a test's
+    /// verdict hang on what runs beside it: see `super::system`).
+    pub(super) const SYSTEM: (u64, u64) = (64 << 30, 32 << 30);
+
+    /// The room tests take the scratch drive to have for tiles: a terabyte.
+    pub(super) const DISK: u64 = 1 << 40;
+
+    /// How much memory the computer seems to have free when measured (`super::measured`), if
+    /// a test has made it seem short.
+    static COMPUTER_FREE: Mutex<Option<u64>> = Mutex::new(None);
+
+    /// How much memory the computer is to seem to have free when measured: what a test set
+    /// ([`computer_short`]), else `OPAL_TEST_COMPUTER_FREE` (bytes), which runs every test as
+    /// if the computer were short of memory (none may depend on what it has); else the
+    /// system's own figure (`None`).
+    pub(super) fn computer_free() -> Option<u64> {
+        let set = *COMPUTER_FREE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        set.or_else(|| std::env::var("OPAL_TEST_COMPUTER_FREE").ok()?.trim().parse().ok())
+    }
+
+    /// Makes the computer seem to have only `free` bytes of memory free when measured, for
+    /// every thread, until what this returns is dropped.
+    pub fn computer_short(free: u64) -> Short {
+        *COMPUTER_FREE.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(free);
+        Short
+    }
+
+    pub struct Short;
+
+    impl Drop for Short {
+        fn drop(&mut self) {
+            *COMPUTER_FREE.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        }
+    }
 
     thread_local! {
         /// What [`free`](super::free) says on this thread, while pretended.
@@ -301,8 +362,20 @@ mod tests {
     #[test]
     #[cfg(any(windows, target_os = "linux"))]
     fn the_system_says_how_much_is_free() {
-        let free = free().expect("known on Windows and Linux");
-        assert!(free.memory > 0);
+        let (total, free) = measured().expect("known on Windows and Linux");
+        assert!(free > 0 && total >= free, "{free} of {total}");
+    }
+
+    #[test]
+    fn what_a_test_is_let_do_does_not_hang_on_what_the_computer_has_free() {
+        // The computer short of memory, as on 2026-12-16 with other programs holding most of
+        // it: work a test asks for is let in all the same, as the tests' own figures say.
+        let short = testing::computer_short(512 << 10);
+        let mut work = Allowance::now();
+        let admitted = work.take(Need::at_once(64 << 20)).and_then(|()| Measure::here().check(64 << 20));
+        drop(short);
+        assert_eq!(admitted, Ok(()));
+        assert_eq!(total(), Some(testing::SYSTEM.0));
     }
 
     #[test]
