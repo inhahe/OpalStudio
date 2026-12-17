@@ -376,7 +376,8 @@ pub fn params(cmd: Cmd) -> Option<&'static [Param]> {
             Param {
                 name: "path",
                 kind: Kind::Path,
-                help: "Where: an Opal Studio file (.opal is added unless it is there), by its absolute path.",
+                help: "Where: an Opal Studio file (.opal is added unless it is there), by its absolute path; \
+                       not the file of another image open.",
                 otherwise: Otherwise::Required,
             },
             OVERWRITE,
@@ -3023,7 +3024,11 @@ impl AppState {
             Cmd::SaveAs => {
                 let id = doc.expect("available");
                 let path = crate::state::with_extension(args.path("path"), "opal");
-                let own = self.doc(id).and_then(|d| d.path.as_ref()) == Some(&path);
+                if let Some(why) = self.save_refused(id, &path) {
+                    return now(Err(why));
+                }
+                let own =
+                    self.doc(id).and_then(|d| d.path.as_deref()).is_some_and(|p| crate::state::same_file(p, &path));
                 if !own && path.exists() && args.flag("overwrite") != Some(true) {
                     return now(Err(format!("{} is there already: give overwrite to write over it.", path.display())));
                 }
@@ -5988,6 +5993,28 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         panic!("call {n} was never answered");
+    }
+
+    #[test]
+    fn an_opal_file_a_script_opens_saves_to_itself_and_another_image_may_not_take_it() {
+        let mut st = AppState::new();
+        let folder = scratch();
+        let first = folder.path().join("first.opal");
+        let at = first.display().to_string();
+        call(&mut st, "new", json!({ "width": 8, "height": 8 })).unwrap();
+        call(&mut st, "save_as", json!({ "path": at })).unwrap();
+        call(&mut st, "close", json!({})).unwrap();
+        call(&mut st, "open", json!({ "path": at })).unwrap();
+        call(&mut st, "new_layer", json!({ "name": "Added" })).unwrap();
+        // Its own file: `save` asks for none.
+        call(&mut st, "save", json!({})).unwrap();
+        let layers = |p: &std::path::Path| opal_io::native::load(p, None).unwrap().doc.layers.len();
+        assert_eq!(layers(&first), 2, "not saved to its file");
+        // Another image is refused that file while it is open, told to write over or not.
+        call(&mut st, "new", json!({ "width": 4, "height": 4 })).unwrap();
+        let refused = call(&mut st, "save_as", json!({ "path": at, "overwrite": true })).unwrap_err();
+        assert!(refused.contains("\"first.opal\" is open as another image"), "{refused}");
+        assert_eq!(layers(&first), 2, "written over");
     }
 
     #[test]

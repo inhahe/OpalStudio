@@ -52,7 +52,10 @@ cargo test --workspace                     # all tests, interface tests included
   export the canvas to PNG (8 or 16 bits) or JPEG, at its own size or another. Saving and
   exporting run in the background, so the window stays usable; the status bar shows how far
   they have got and can cancel them. A save that fails or is cancelled never damages the
-  existing file. Drop files on the window to open them; several images open as tabs.
+  existing file. Drop files on the window to open them; several images open as tabs. An
+  image opened from a file saves back to it without asking; a file is never open as two
+  images (opening it again shows it), and no image can be saved over a file another open
+  image has, so neither loses the other's changes.
 - **Units and resolution.** Sizes and positions can be shown and typed in pixels,
   points, picas, inches, feet, yards, millimeters, centimeters or meters (Preferences ›
   Interface, or the menu beside any size): every image has a resolution (pixels per inch,

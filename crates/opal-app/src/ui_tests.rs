@@ -3022,6 +3022,52 @@ fn quitting_waits_for_a_close_question_on_screen() {
 }
 
 #[test]
+fn save_all_saves_an_opened_file_where_it_is_and_asks_only_about_an_image_without_one() {
+    let _gpu = gpu_lock();
+    let mut h = harness();
+    let dir = std::env::temp_dir().join(format!("opal-save-all-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    // A file saved last time under the name suggested for a new image, opened again and
+    // changed; and a new image, changed.
+    let opened = dir.join("Untitled 1.opal");
+    {
+        let mut ids = opal_core::document::IdGen::default();
+        let mut doc = opal_core::document::Document::new(8, 8);
+        let layer = opal_core::document::Layer::new_raster(
+            ids.layer(),
+            ids.object(),
+            "Background",
+            opal_core::raster::RasterImage::new(),
+        );
+        doc.insert(opal_core::document::Position { parent: None, index: 0 }, layer).unwrap();
+        opal_io::native::save(&doc, &ids, &[], &opened, &Default::default()).unwrap();
+    }
+    h.state_mut().state_mut().open_path(&opened);
+    h.run();
+    command(&mut h, Cmd::NewLayer);
+    image_of(&mut h, 8, 8);
+    command(&mut h, Cmd::NewLayer);
+    let st = h.state_mut().state_mut();
+    assert_eq!(st.dirty_docs().len(), 2);
+    let new = dir.join("new.opal");
+    st.save_as_answer = Some(new.clone());
+    st.queue.push(Cmd::Exit);
+    h.run();
+    h.get_by_label("Save all").click();
+    h.run();
+    until_written(&mut h);
+    let st = h.state().state();
+    // Asked once, about the new image, by a name of its own (not the opened file's).
+    assert_eq!(st.save_as_asked, ["Untitled 2.opal"]);
+    let layers = |p: &std::path::Path| opal_io::native::load(p, None).unwrap().doc.layers.len();
+    assert_eq!(layers(&opened), 2, "the opened image was not saved to its file");
+    assert_eq!(layers(&new), 2);
+    assert!(st.exit_confirmed || st.exit_requested, "did not go on quitting");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn two_saves_as_that_fail_give_back_the_file_the_image_had() {
     let _gpu = gpu_lock();
     let mut h = harness();

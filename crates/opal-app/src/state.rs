@@ -243,6 +243,12 @@ pub struct AppState {
     pub exit_requested: bool,
     /// Saves and exports, written off the interface thread.
     pub writer: crate::writer::Writer,
+    /// For tests, in place of the Save As dialog: the names it was asked with, and the file
+    /// it answers with next (none: the dialog cancelled).
+    #[cfg(test)]
+    pub(crate) save_as_asked: Vec<String>,
+    #[cfg(test)]
+    pub(crate) save_as_answer: Option<PathBuf>,
     /// Quitting waits for files being written ("Save all" in the quit question, or quitting
     /// while they were) and for an edit under way: it goes ahead when they are done, unless a
     /// write fails.
@@ -491,6 +497,10 @@ impl AppState {
             exit_confirmed: false,
             exit_requested: false,
             writer: crate::writer::Writer::default(),
+            #[cfg(test)]
+            save_as_asked: Vec::new(),
+            #[cfg(test)]
+            save_as_answer: None,
             exit_after_work: false,
             close_queue: VecDeque::new(),
             settings_changed: None,
@@ -1067,10 +1077,17 @@ impl AppState {
         self.new_untitled(doc, ids, "New image");
     }
 
-    /// Opens `doc` as a new, untitled image.
+    /// Opens `doc` as a new, untitled image: "Untitled n", n counting up, past any name an
+    /// open image has (an image opened from "Untitled 1.opal", say). Saving it suggests its
+    /// name as the file's, which so is never the file of an image open.
     pub(crate) fn new_untitled(&mut self, doc: Document, ids: IdGen, label: &str) {
-        self.untitled += 1;
-        let title = format!("Untitled {}", self.untitled);
+        let title = loop {
+            self.untitled += 1;
+            let title = format!("Untitled {}", self.untitled);
+            if !self.docs.iter().any(|d| d.stem() == title) {
+                break title;
+            }
+        };
         self.add_doc(title, doc, ids, label);
     }
 
@@ -1150,9 +1167,27 @@ impl AppState {
         self.read_then(to_read, None, answer, then, ctx);
     }
 
-    /// The image whose file `path` is, if it is open.
+    /// The image whose file `path` is, if it is open: named so, or otherwise (see
+    /// [`same_file`]), so that a file is never open as two images, each saving over the other.
     fn open_already(&self, path: &Path) -> Option<DocId> {
-        self.docs.iter().find(|d| d.path.as_deref() == Some(path)).map(|d| d.id)
+        self.docs.iter().find(|d| d.path.as_deref().is_some_and(|p| same_file(p, path))).map(|d| d.id)
+    }
+
+    /// The image other than `id` whose file `path` is, if one is open (see [`same_file`]).
+    pub(crate) fn file_open_as(&self, path: &Path, id: DocId) -> Option<DocId> {
+        let theirs = |d: &&DocState| d.id != id && d.path.as_deref().is_some_and(|p| same_file(p, path));
+        self.docs.iter().find(theirs).map(|d| d.id)
+    }
+
+    /// Why image `id` may not be saved to `path`, if it may not: another image open has that
+    /// file, and saving over it would leave both writing to it, the last write losing the
+    /// other's changes (closed first, it can be saved over).
+    pub(crate) fn save_refused(&self, id: DocId, path: &Path) -> Option<String> {
+        let other = self.file_open_as(path, id)?;
+        let title = self.doc(other).map_or_else(|| file_title(path), |d| d.title.clone());
+        Some(format!(
+            "\"{title}\" is open as another image. Close that image first, or save this one under another name."
+        ))
     }
 
     /// Opens a file, reading it here (see [`open_later`](Self::open_later) for reading it in
@@ -1240,20 +1275,36 @@ impl AppState {
     /// it is written (off the interface thread), `then` is done. Returns whether the write
     /// was started (not if no file was chosen).
     pub fn save(&mut self, id: DocId, choose: bool, then: Then, ctx: &egui::Context) -> bool {
-        let Some(d) = self.doc_mut(id) else { return false };
+        let Some(d) = self.doc(id) else { return false };
         let path = match (&d.path, choose) {
             (Some(p), false) => p.clone(),
-            _ => {
-                let mut dialog = rfd::FileDialog::new().set_title("Save As").add_filter("Opal Studio file", &["opal"]);
-                dialog = dialog.set_file_name(format!("{}.opal", d.stem()));
-                match dialog.save_file() {
-                    Some(p) => with_extension(p, "opal"),
-                    None => return false,
-                }
-            }
+            _ => match self.ask_where_to_save(format!("{}.opal", d.stem())) {
+                Some(p) => with_extension(p, "opal"),
+                None => return false,
+            },
         };
+        if let Some(why) = self.save_refused(id, &path) {
+            self.message(MessageKind::Error, "Could not save", why);
+            return false;
+        }
         self.save_to(id, path, then, ctx);
         true
+    }
+
+    /// The Save As dialog, suggesting the file name `name`: the file chosen, or `None` if it
+    /// was cancelled. (Tests answer it themselves: `save_as_answer`.)
+    fn ask_where_to_save(&mut self, name: String) -> Option<PathBuf> {
+        #[cfg(test)]
+        {
+            self.save_as_asked.push(name);
+            self.save_as_answer.take()
+        }
+        #[cfg(not(test))]
+        rfd::FileDialog::new()
+            .set_title("Save As")
+            .add_filter("Opal Studio file", &["opal"])
+            .set_file_name(name)
+            .save_file()
     }
 
     /// Saves document `id` to `path` (off the interface thread), then does `then`. The image
@@ -1582,6 +1633,12 @@ fn tile_budget(percent: f64, total: Option<u64>) -> Option<u64> {
     total.map(|t| (t as f64 * percent.clamp(0.0, 100.0) / 100.0) as u64)
 }
 
+/// Whether `a` and `b` name the same file: the very same path, or, the file being there, the
+/// same once resolved (in another case on Windows, relative or absolute, through a link).
+pub(crate) fn same_file(a: &Path, b: &Path) -> bool {
+    a == b || matches!((std::fs::canonicalize(a), std::fs::canonicalize(b)), (Ok(x), Ok(y)) if x == y)
+}
+
 /// The name a file is shown under.
 pub(crate) fn file_title(path: &Path) -> String {
     path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned())
@@ -1616,6 +1673,175 @@ mod budget_tests {
         // As a run with no window has it (see `headless`), as well as the window.
         st.between_frames(false);
         assert_eq!(st.active().unwrap().history.budget(), 500_000_000);
+    }
+}
+
+#[cfg(test)]
+mod save_tests {
+    use super::*;
+
+    /// A folder of its own for test `name`, emptied.
+    fn folder(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("opal-save-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// An Opal Studio file at `path`, of one white layer.
+    fn opal_file(path: &Path) {
+        let mut ids = IdGen::default();
+        let mut doc = Document::new(16, 8);
+        let image = RasterImage::filled(&IRect::from_size(16, 8), pixel_from_f32([1.0; 4]));
+        doc.insert(
+            Position { parent: None, index: 0 },
+            Layer::new_raster(ids.layer(), ids.object(), "Background", image),
+        )
+        .unwrap();
+        opal_io::native::save(&doc, &ids, &[], path, &Default::default()).unwrap();
+    }
+
+    fn written(st: &mut AppState) {
+        for _ in 0..2000 {
+            st.poll_writes(false);
+            if !st.writer.busy() {
+                st.poll_writes(false);
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        panic!("the writes never finished");
+    }
+
+    /// The layers' names in the file at `path`.
+    fn names_in(path: &Path) -> Vec<String> {
+        opal_io::native::load(path, None).unwrap().doc.layers.iter().map(|l| l.name.clone()).collect()
+    }
+
+    /// Adds a layer to the active image, as the New Layer command does.
+    fn edit(st: &mut AppState) {
+        st.run(Cmd::NewLayer, &egui::Context::default());
+    }
+
+    #[test]
+    fn an_image_opened_from_an_opal_file_saves_to_it_without_asking_however_it_was_opened() {
+        let dir = folder("opened");
+        let ctx = egui::Context::default();
+        // From the command line, or with Explorer's Open (`open_path`); through the Open dialog,
+        // dropped on the window, or handed on by another instance (`open_later`); as a
+        // reference (`open_reference`). Scripts' `open` is `open_later` too (see api.rs).
+        let ways: [(&str, fn(&mut AppState, &Path, &egui::Context)); 3] = [
+            ("command line", |st, path, _| st.open_path(path)),
+            ("open dialog", |st, path, ctx| {
+                st.open_later(vec![path.to_owned()], None, ctx);
+                crate::opening::testing::wait(st);
+            }),
+            ("reference", |st, path, ctx| {
+                st.open_reference(path.to_owned(), ctx);
+                crate::opening::testing::wait(st);
+            }),
+        ];
+        for (way, open) in ways {
+            let path = dir.join(format!("{way}.opal"));
+            opal_file(&path);
+            let mut st = AppState::new();
+            open(&mut st, &path, &ctx);
+            let id = st.active_doc.unwrap_or_else(|| panic!("{way}: not opened"));
+            assert_eq!(st.doc(id).unwrap().path.as_deref(), Some(path.as_path()), "{way}: opened without its file");
+            edit(&mut st);
+            assert!(st.doc(id).unwrap().is_dirty());
+            assert!(st.save(id, false, Then::Nothing, &ctx), "{way}: not saved");
+            written(&mut st);
+            assert!(st.save_as_asked.is_empty(), "{way}: asked where to save: {:?}", st.save_as_asked);
+            assert!(!st.doc(id).unwrap().is_dirty(), "{way}: not marked saved");
+            assert_eq!(names_in(&path), ["Background", "Layer 2"], "{way}: the file was not written");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_file_another_image_has_open_is_not_saved_over() {
+        let dir = folder("taken");
+        let ctx = egui::Context::default();
+        let taken = dir.join("photo.opal");
+        opal_file(&taken);
+        let mut st = AppState::new();
+        st.open_path(&taken);
+        let a = st.active_doc.unwrap();
+        edit(&mut st);
+        st.create_image(&NewImage { width: 4, height: 4, background: Background::White, resolution: 72.0 });
+        let b = st.active_doc.unwrap();
+        // The Save As dialog answered with the other image's file (Windows asked whether to
+        // replace it, and was told yes).
+        st.save_as_answer = Some(taken.clone());
+        assert!(!st.save(b, false, Then::Nothing, &ctx), "saved over the other image's file");
+        written(&mut st);
+        let said = st.messages.back().map(|m| (m.title.clone(), m.body.clone()));
+        assert!(
+            said.as_ref()
+                .is_some_and(|(t, b)| t == "Could not save" && b.contains("\"photo.opal\" is open as another image")),
+            "{said:?}"
+        );
+        assert_eq!(st.doc(b).unwrap().path, None);
+        assert_eq!(names_in(&taken), ["Background"], "the file was written over");
+        // Named otherwise (a relative way to it), it is the same file.
+        let sub = dir.join("sub");
+        std::fs::create_dir_all(&sub).unwrap();
+        st.save_as_answer = Some(sub.join("..").join("photo.opal"));
+        assert!(!st.save(b, true, Then::Nothing, &ctx), "saved over it named another way");
+        // The image that has it saves to it still; and once it is closed, the file is free.
+        assert!(st.save(a, false, Then::Nothing, &ctx));
+        written(&mut st);
+        assert_eq!(names_in(&taken), ["Background", "Layer 2"]);
+        st.close_now(a);
+        st.save_as_answer = Some(taken.clone());
+        assert!(st.save(b, false, Then::Nothing, &ctx));
+        written(&mut st);
+        assert_eq!(st.doc(b).unwrap().path.as_deref(), Some(taken.as_path()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_file_opened_by_another_name_for_it_shows_the_image_it_is_open_as() {
+        let dir = folder("again");
+        let path = dir.join("photo.opal");
+        opal_file(&path);
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        let mut st = AppState::new();
+        st.open_path(&path);
+        let first = st.active_doc.unwrap();
+        st.create_image(&NewImage { width: 4, height: 4, background: Background::White, resolution: 72.0 });
+        // The same file named another way: opened as a second image, each would save over the
+        // other.
+        st.open_path(&dir.join("sub").join("..").join("photo.opal"));
+        assert_eq!(st.docs.len(), 2, "opened twice");
+        assert_eq!(st.active_doc, Some(first), "the image it is open as is not shown");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_new_image_is_never_named_after_an_image_open() {
+        let dir = folder("untitled");
+        let ctx = egui::Context::default();
+        // Saved last time under the name suggested for it, and opened again.
+        let path = dir.join("Untitled 1.opal");
+        opal_file(&path);
+        let mut st = AppState::new();
+        st.open_path(&path);
+        let opened = st.active_doc.unwrap();
+        st.create_image(&NewImage { width: 4, height: 4, background: Background::White, resolution: 72.0 });
+        let new = st.active_doc.unwrap();
+        assert_eq!(st.doc(new).unwrap().title, "Untitled 2");
+        // Saving it suggests its own name, not the opened image's file.
+        edit(&mut st);
+        st.save_as_answer = None;
+        assert!(!st.save(new, false, Then::Nothing, &ctx), "saved with the dialog cancelled");
+        assert_eq!(st.save_as_asked, ["Untitled 2.opal"]);
+        // Closed, the name is free again; numbers still count up.
+        st.close_now(opened);
+        st.create_image(&NewImage { width: 4, height: 4, background: Background::White, resolution: 72.0 });
+        assert_eq!(st.active().unwrap().title, "Untitled 3");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

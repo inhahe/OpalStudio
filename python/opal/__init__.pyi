@@ -54,7 +54,7 @@ class Editor:
         """Save the image under a new name.
 
         document: The image, by id. Default: the active image.
-        path: Where: an Opal Studio file (.opal is added unless it is there), by its absolute path.
+        path: Where: an Opal Studio file (.opal is added unless it is there), by its absolute path; not the file of another image open.
         overwrite: Write over a file already there (otherwise that is refused). Default: false.
         """
     def export(self, *, document: int | None = None, path: str | os.PathLike[str], width: float | str | Expr | None = None, height: float | str | Expr | None = None, unit: Literal["px", "pt", "pc", "in", "ft", "yd", "mm", "cm", "m"] = "px", overwrite: bool = False, sixteen_bit: bool | None = None, quality: int | str | Expr | None = None, metadata: Literal["all", "no place", "copyright", "none"] | None = None) -> Any:

@@ -71,7 +71,7 @@ Save the image under a new name.
 | Parameter | Kind | |
 |---|---|---|
 | `document` | document | The image, by id. Default: the active image. |
-| `path` (required) | path | Where: an Opal Studio file (.opal is added unless it is there), by its absolute path. |
+| `path` (required) | path | Where: an Opal Studio file (.opal is added unless it is there), by its absolute path; not the file of another image open. |
 | `overwrite` | bool | Write over a file already there (otherwise that is refused). Default: false. |
 
 ### `export`

@@ -3549,6 +3549,15 @@ tile rows; and the rename is skipped. Any failure after a cancel counts as the c
 image takes the file chosen at once (so a save asked for before the first is written goes
 there too; a failure or cancel gives it back the file it had), and once written it is
 marked saved at the history state written, so an edit made meanwhile leaves it unsaved.
+An image with a file saves to it without asking (Save, the close question's Save, the quit
+question's Save all); only Save As, and an image without one, ask. A file is never open as
+two images, which would each save over the other's changes: opening a file open already,
+named so or otherwise (another case, a relative path, a link: `state::same_file`), shows the
+image it is open as, and saving an image to a file another open image has is refused (once
+that one is closed, it may be saved over). A new image is "Untitled n", n counting up past
+any name an open image has, so the file name its save suggests (its name and `.opal`) is
+never that of an image open: an image opened from "Untitled 1.opal", the name suggested
+last time, makes the next new image "Untitled 2".
 A save writes the image as it shows: an edit in progress is applied first (`AppState::save_to`),
 and so is an open box, unless the edit changes nothing a file keeps, or is what a dialog
 still open shows (a modifier's preview, `Pending::preview`), which its OK or Cancel decides:
