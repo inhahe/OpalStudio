@@ -38,4 +38,6 @@
   plain rebuilds; the **minor** for new features or noticeable changes to existing ones; the
   **major** for breaking changes, or for a milestone overhaul (a redesigned interface, a
   substantially reworked set of features) even when nothing is actually incompatible.
-  Changes to documentation or tests alone change nothing released, and bump nothing.
+  **Before 1.0, a breaking change bumps the minor, not the major** (a script relying on
+  the old behaviour, say): 1.0 is a milestone the user chooses, not something an API detail
+  forces. Changes to documentation or tests alone change nothing released, and bump nothing.
