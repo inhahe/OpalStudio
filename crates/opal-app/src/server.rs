@@ -263,11 +263,14 @@ pub fn is_running(file: &Path) -> bool {
 /// this process opens them itself; one the user asks to quit before it has opened them
 /// keeps them (see `AppState::handed_on`).
 pub fn hand_to_running(file: &Path, files: &[PathBuf]) -> bool {
+    // Named by their absolute paths, the only ones it takes (see `handed_path`).
+    let Ok(paths) = files.iter().map(std::path::absolute).collect::<std::io::Result<Vec<PathBuf>>>() else {
+        return false;
+    };
     let Ok(info) = read_connection_file(file) else { return false };
     let Hello::Answered(mut conn) = hello_to(&info, true, CONNECT_TRIES) else { return false };
     allow_to_front(info.pid);
-    for f in files {
-        let path = std::path::absolute(f).unwrap_or_else(|_| f.clone());
+    for path in paths {
         let open = json!({ "jsonrpc": "2.0", "method": "open", "params": { "path": path.display().to_string() } });
         if conn.get_mut().write_all(format!("{open}\n").as_bytes()).is_err() {
             return false;
@@ -549,14 +552,20 @@ fn keep_or_refuse(
     answer: &Sender<Result<Value, String>>,
     kept: &mut Vec<PathBuf>,
 ) {
-    let path = params.get("path").and_then(Value::as_str).filter(|_| handed);
-    let _ = answer.send(match path {
+    let _ = answer.send(match handed_path(params).filter(|_| handed) {
         Some(path) => {
-            kept.push(PathBuf::from(path));
+            kept.push(path);
             Ok(json!({}))
         }
         None => Err("The editor is closing.".to_owned()),
     });
+}
+
+/// The file an `open` with `params` from a connection handing on files names, if it is named
+/// by its absolute path, as another editor names it ([`hand_to_running`]): nothing else is
+/// taken from such a connection.
+fn handed_path(params: &Map<String, Value>) -> Option<PathBuf> {
+    params.get("path").and_then(Value::as_str).map(PathBuf::from).filter(|p| p.is_absolute())
 }
 
 impl Drop for Server {
@@ -759,6 +768,13 @@ fn serve_connection(conn: Stream, shared: &Shared) {
                     (Some(method), Some(_)) if hello.is_some_and(|(_, counted)| !counted) && method != "open" => {
                         Err((NOT_ALLOWED, "This connection only opens files.".to_owned()))
                     }
+                    // What it hands on may be handed on again, as a new editor's arguments
+                    // (`app::hand_on`): a file named whole, as another editor names it.
+                    (Some(_), Some(params))
+                        if hello.is_some_and(|(_, counted)| !counted) && handed_path(&params).is_none() =>
+                    {
+                        Err((NOT_ALLOWED, "This connection opens files named by their absolute paths.".to_owned()))
+                    }
                     (Some(method), Some(params)) if crate::api::role_of(&method) == Some(Role::Connection) => {
                         let answer = connection_answer(shared, &method, &params, &mut step, &mut ended_idle);
                         if let Some(s) = &mut step {
@@ -958,6 +974,11 @@ mod tests {
         format!(r#"{{"jsonrpc":"2.0","id":1,"method":"hello","params":{{"token":"{token}"}}}}"#)
     }
 
+    /// The hello of a connection that only opens files, as another editor's handing them on.
+    fn files_hello_line(token: &str) -> String {
+        format!(r#"{{"jsonrpc":"2.0","id":1,"method":"hello","params":{{"token":"{token}","files":true}}}}"#)
+    }
+
     #[test]
     fn disconnecting_drops_everyone_and_keeps_them_out_until_let_in() {
         let file = std::env::temp_dir().join(format!("opal-api-drop-{}.json", std::process::id()));
@@ -993,8 +1014,7 @@ mod tests {
         let back = Client::connect(&pipe).send(&hello_line(&new)).unwrap();
         assert!(back["error"]["message"].as_str().is_some_and(|m| m.contains("disconnected")), "{back}");
         let mut opener = Client::connect(&pipe);
-        let files = format!(r#"{{"jsonrpc":"2.0","id":1,"method":"hello","params":{{"token":"{new}","files":true}}}}"#);
-        assert!(opener.send(&files).unwrap().get("result").is_some());
+        assert!(opener.send(&files_hello_line(&new)).unwrap().get("result").is_some());
         let other = opener.send(r#"{"jsonrpc":"2.0","id":2,"method":"documents"}"#).unwrap();
         assert!(other["error"]["message"].as_str().is_some_and(|m| m.contains("only opens files")), "{other}");
         assert_eq!(server.clients(), 0, "one that only opens files counts as no script");
@@ -1203,13 +1223,11 @@ mod tests {
         let file = folder.path().join("api.json");
         let mut server = Server::start(file.clone(), egui::Context::default()).unwrap();
         let (pipe, token) = info(&file);
-        let hello =
-            format!(r#"{{"jsonrpc":"2.0","id":1,"method":"hello","params":{{"token":"{token}","files":true}}}}"#);
         // Let in just before the editor ends, its file coming after; and one let in that never
         // hands on anything, nor goes.
         let [mut late, mut stuck] = [Client::connect(&pipe), Client::connect(&pipe)];
         for c in [&mut late, &mut stuck] {
-            assert!(c.send(&hello).unwrap().get("result").is_some());
+            assert!(c.send(&files_hello_line(&token)).unwrap().get("result").is_some());
         }
         let photo = folder.path().join("late.png");
         let open = json!({ "jsonrpc": "2.0", "method": "open", "params": { "path": photo.display().to_string() } });
@@ -1223,6 +1241,28 @@ mod tests {
         assert!(waited < HANDED_WITHIN + Duration::from_secs(1), "held up {waited:?} by a connection that never went");
         comes.join().unwrap();
         drop(stuck);
+    }
+
+    #[test]
+    fn a_connection_handing_on_files_hands_on_only_files_named_by_their_absolute_paths() {
+        let folder = crate::state::testing::folder();
+        let file = folder.path().join("api.json");
+        let mut server = Server::start(file.clone(), egui::Context::default()).unwrap();
+        let (pipe, token) = info(&file);
+        let mut client = Client::connect(&pipe);
+        assert!(client.send(&files_hello_line(&token)).unwrap().get("result").is_some());
+        // What an editor ending would hand to a new one as its arguments, as the user quits.
+        let sent = std::thread::spawn(move || {
+            ["--headless", "--python", "relative.png"].map(|path| {
+                let open = json!({ "jsonrpc": "2.0", "id": 2, "method": "open", "params": { "path": path } });
+                client.send(&open.to_string()).expect("answered")
+            })
+        });
+        let taken = server.take_handed();
+        for answer in sent.join().unwrap() {
+            assert!(answer["error"]["message"].as_str().is_some_and(|m| m.contains("absolute")), "{answer}");
+        }
+        assert!(taken.is_empty(), "taken to hand on: {taken:?}");
     }
 
     #[test]

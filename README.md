@@ -54,7 +54,10 @@ cargo test --workspace                     # all tests, interface tests included
   opaque, so an opaque picture stays RGB) or JPEG, at its own size or another. Saving and
   exporting run in the background, so the window stays usable; the status bar shows how far
   they have got and can cancel them. A save that fails or is cancelled never damages the
-  existing file. Drop files on the window to open them; several images open as tabs. An
+  existing file. Drop files on the window to open them, or name them on the command line
+  (`opal-studio a.png b.png`; after `--`, every argument is a file, even one whose name
+  begins with `-`), which opens them in the Opal Studio already running, if one is; several
+  images open as tabs. An
   image opened from a file saves back to it without asking; a file is never open as two
   images (opening it again shows it), and no image can be saved over a file another open
   image has, so neither loses the other's changes. Quitting with unsaved images asks about

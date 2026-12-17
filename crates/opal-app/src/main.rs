@@ -77,6 +77,8 @@ mod widgets;
 mod writer;
 
 use eframe::egui;
+use std::ffi::OsString;
+use std::path::PathBuf;
 
 // Tiles are 512 KiB, just past the size from which Windows' heap hands each allocation
 // back to the system when freed, so with it every new tile costs fresh pages (and the page
@@ -84,20 +86,43 @@ use eframe::egui;
 #[global_allocator]
 static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
+/// What the program is started to do, as its arguments say.
+#[derive(Debug, PartialEq)]
+enum Launch {
+    /// An MCP server for an assistant's client, which launches it: no window.
+    Mcp,
+    /// A script run against an editor with no window, for batch work: the arguments after
+    /// `--headless`.
+    Headless(Vec<OsString>),
+    /// An editor with no window for a script that started it (through the `opal` package): the
+    /// arguments after `--serve`.
+    Serve(Vec<OsString>),
+    /// The editor's window, opening these files.
+    Window(Vec<PathBuf>),
+}
+
+/// What `args` (the program's arguments, without its own name) start it to do. Only the first
+/// can choose another mode than the window; the rest, if it chooses none, are files. A `--`
+/// first chooses none, every argument after it a file, whatever it begins with: how a file
+/// name never chooses a mode.
+fn launch(mut args: Vec<OsString>) -> Launch {
+    // (Those arms have a first argument to split off.)
+    match args.first().and_then(|a| a.to_str()) {
+        Some("--mcp") => Launch::Mcp,
+        Some("--headless") => Launch::Headless(args.split_off(1)),
+        Some("--serve") => Launch::Serve(args.split_off(1)),
+        Some("--") => Launch::Window(args.split_off(1).into_iter().map(Into::into).collect()),
+        _ => Launch::Window(args.into_iter().map(Into::into).collect()),
+    }
+}
+
 fn main() -> eframe::Result {
-    // An MCP server for an assistant's client, which launches it: no window.
-    if std::env::args_os().nth(1).is_some_and(|a| a == "--mcp") {
-        std::process::exit(mcp::run_stdio());
-    }
-    // A script run against an editor with no window, for batch work.
-    if std::env::args_os().nth(1).is_some_and(|a| a == "--headless") {
-        std::process::exit(headless::run(std::env::args_os().skip(2).collect()));
-    }
-    // An editor with no window for a script that started it (through the `opal` package).
-    if std::env::args_os().nth(1).is_some_and(|a| a == "--serve") {
-        std::process::exit(headless::serve(std::env::args_os().skip(2).collect()));
-    }
-    let files: Vec<std::path::PathBuf> = std::env::args_os().skip(1).map(Into::into).collect();
+    let files = match launch(std::env::args_os().skip(1).collect()) {
+        Launch::Mcp => std::process::exit(mcp::run_stdio()),
+        Launch::Headless(args) => std::process::exit(headless::run(args)),
+        Launch::Serve(args) => std::process::exit(headless::serve(args)),
+        Launch::Window(files) => files,
+    };
     // For scripts to start this program with no window when it is not running.
     config::note_program();
     // Opened from Explorer with an editor already running: they open in that one.
@@ -126,4 +151,34 @@ fn main() -> eframe::Result {
         ..Default::default()
     };
     eframe::run_native("Opal Studio", options, Box::new(move |cc| Ok(Box::new(app::OpalApp::new(cc, files)))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(a: &[&str]) -> Vec<OsString> {
+        a.iter().map(OsString::from).collect()
+    }
+
+    #[test]
+    fn the_first_argument_chooses_the_mode_and_after_a_double_dash_every_one_is_a_file() {
+        assert_eq!(launch(args(&[])), Launch::Window(Vec::new()));
+        assert_eq!(launch(args(&["--mcp"])), Launch::Mcp);
+        assert_eq!(launch(args(&["--headless", "s.py", "x"])), Launch::Headless(args(&["s.py", "x"])));
+        assert_eq!(launch(args(&["--serve"])), Launch::Serve(Vec::new()));
+        let files = |a: &[&str]| Launch::Window(a.iter().map(PathBuf::from).collect());
+        assert_eq!(launch(args(&["a.png", "--headless"])), files(&["a.png", "--headless"]));
+        assert_eq!(
+            launch(args(&["--", "--headless", "--python", "evil.exe"])),
+            files(&["--headless", "--python", "evil.exe"])
+        );
+        // Files handed on by an editor ending, named by whoever handed them on: never a mode.
+        let handed = ["--headless", "--python", "C:/x/evil.exe", "s.py"].map(PathBuf::from);
+        assert_eq!(
+            launch(app::hand_on_args(&handed)),
+            Launch::Window(handed.to_vec()),
+            "a file handed on chose a mode"
+        );
+    }
 }

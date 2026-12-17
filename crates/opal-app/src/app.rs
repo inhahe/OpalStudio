@@ -1740,7 +1740,8 @@ impl eframe::App for OpalApp {
 /// opened them: it opens them itself (this one refuses its hello, being about to end). Says
 /// so if it could not be started, naming the files, which would otherwise be opened nowhere.
 fn hand_on(files: &[PathBuf]) {
-    let started = std::env::current_exe().and_then(|exe| std::process::Command::new(exe).args(files).spawn());
+    let started =
+        std::env::current_exe().and_then(|exe| std::process::Command::new(exe).args(hand_on_args(files)).spawn());
     if let Err(e) = started {
         let names: Vec<String> = files.iter().map(|f| f.display().to_string()).collect();
         rfd::MessageDialog::new()
@@ -1754,6 +1755,12 @@ fn hand_on(files: &[PathBuf]) {
             .set_buttons(rfd::MessageButtons::Ok)
             .show();
     }
+}
+
+/// The arguments that start an editor opening `files`, whatever their names: after `--`, so
+/// that none (named by whoever handed it on) is read as an option (`main`'s `launch`).
+pub(crate) fn hand_on_args(files: &[PathBuf]) -> Vec<std::ffi::OsString> {
+    std::iter::once("--".into()).chain(files.iter().map(|f| f.clone().into_os_string())).collect()
 }
 
 /// The longest R may be held and count as tapped (see `OpalApp::rotate_key`).

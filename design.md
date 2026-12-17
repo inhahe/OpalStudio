@@ -2089,7 +2089,9 @@ the selection itself (see *Transform Selection*).
   a notification began tells. A file asked for again while it is read
   opens once. A reader that fails unexpectedly (a decoder's panic) says so of its file; the
   others are read still. Files named on the command line are read before the window opens,
-  there being nothing to keep answering yet.
+  there being nothing to keep answering yet. Only the first argument can choose a mode
+  other than the window (`--mcp`, `--headless`, `--serve`: `main`'s `launch`); the rest are
+  files, and after a `--` first every argument is one, whatever it begins with.
 - **One history state:** the whole session in the box, from paste to commit, is one entry
   ("Paste" or "Transform"). Cancel leaves the document as it was.
 - **The clipboard:** PNG first (keeping 16-bit color and transparency), then the other
@@ -3513,14 +3515,16 @@ server. Both rest on one language-neutral API.
   second one serves none until the first has gone (it looks every 2 seconds whether
   `api.json` is, and every 15 asks the first, which may have ended without removing it),
   and one started with files hands them to the first, over a `hello` with `files` (which
-  may only open them, and is let in even while scripts are shut out), lets it come to the
+  may only open them, each named by its absolute path, and is let in even while scripts
+  are shut out), lets it come to the
   front, and quits; an editor that is quitting refuses every hello, so the new one opens
   them itself. Files handed on before the user asked to quit, and not opened yet (waiting
   for a dialog, say), are kept rather than refused (`AppState::handed_on`): opened if the
   quit does not go ahead, once the user is free (as any file handed on is); else, with any
   still waiting as the editor ends (`Server::take_handed`), handed to an editor it starts
-  for them (`app::hand_on`), which opens them itself (and if none can be started, a message
-  names them). A connection handing on files passes on one at a time, the next once the
+  for them (`app::hand_on`, after `--`, so that no name, which whoever handed it on chose,
+  is read as an option: `--headless --python PROGRAM` would run a program), which opens
+  them itself (and if none can be started, a message names them). A connection handing on files passes on one at a time, the next once the
   last is answered, so the editor ending waits for those still open to pass on the rest and
   go (another editor writes them all at once, and goes), for at most 2 seconds; a hello is
   refused or counted among them under one lock (`Clients::quitting`, `Clients::handing`),
