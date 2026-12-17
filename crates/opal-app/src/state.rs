@@ -1306,9 +1306,10 @@ impl AppState {
     /// was started (not if no file was chosen).
     pub fn save(&mut self, id: DocId, choose: bool, then: Then, ctx: &egui::Context) -> bool {
         let Some(d) = self.doc(id) else { return false };
+        let image = d.title.clone();
         let path = match (&d.path, choose) {
             (Some(p), false) => p.clone(),
-            _ => match self.ask_where_to_save(self.suggested_name(id)) {
+            _ => match self.ask_where_to_save(self.suggested_name(id), &image) {
                 Some(p) => with_extension(p, "opal"),
                 None => return false,
             },
@@ -1341,17 +1342,20 @@ impl AppState {
         name
     }
 
-    /// The Save As dialog, suggesting the file name `name`: the file chosen, or `None` if it
-    /// was cancelled. (Tests answer it themselves: `save_as_answer`.)
-    fn ask_where_to_save(&mut self, name: String) -> Option<PathBuf> {
+    /// The Save As dialog for the image titled `image`, suggesting the file name `name`: the
+    /// file chosen, or `None` if it was cancelled. The dialog's title names the image, since
+    /// the quit question's Save all may ask about several in turn and the window behind it is
+    /// not redrawn while it is open. (Tests answer it themselves: `save_as_answer`.)
+    fn ask_where_to_save(&mut self, name: String, image: &str) -> Option<PathBuf> {
         #[cfg(test)]
         {
+            let _ = image;
             self.save_as_asked.push(name);
             self.save_as_answer.take()
         }
         #[cfg(not(test))]
         rfd::FileDialog::new()
-            .set_title("Save As")
+            .set_title(format!("Save \"{image}\" As"))
             .add_filter("Opal Studio file", &["opal"])
             .set_file_name(name)
             .save_file()

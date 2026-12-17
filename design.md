@@ -3737,7 +3737,9 @@ any name an open image has, so the file name its save suggests (its name and `.o
 never that of an image open: an image opened from "Untitled 1.opal", the name suggested
 last time, makes the next new image "Untitled 2"; and the name Save As suggests, if it is
 the file name of another image open (one opened after the image was made), takes the first
-number after it that is free ("Untitled 1 2.opal"). Files not yet there (a save still to be
+number after it that is free ("Untitled 1 2.opal"). The dialog's title names the image it
+asks about (`Save "Untitled 2" As`), as Save all may ask about several in turn and the window
+cannot be redrawn while it is open. Files not yet there (a save still to be
 written) are told apart by their folder, resolved, and name, in any case on Windows. A
 failed save that would give an image back a file another image has opened since gives it
 none.
