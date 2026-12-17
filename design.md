@@ -1838,7 +1838,11 @@ the selection itself (see *Transform Selection*).
   when committed. Pasting with no document open makes a new image of the clipboard.
 - **Where it starts:** centered on the view at its own size, or shrunk to fit the canvas
   when larger (a setting). Paste in Place (Ctrl+Shift+V) puts a copy made in Opal Studio
-  back where it was copied from, and anything else at the canvas's top-left corner.
+  back where it was copied from, and anything else at the canvas's top-left corner. A
+  script's paste or place, which cannot see the view, starts centered on the canvas at its
+  own size (a placed file's print size, if asked), whatever the setting, so that what it
+  says it gets: its `fit` fits it to the canvas when asked (`inside`, `cover`, or `shrink`,
+  inside only if larger), and its answer says where the box ended.
 - **Handles:** drag inside the box to move; corners scale, edges scale one side, and a
   handle above the box rotates around its center. The aspect ratio is locked by default;
   Shift, or the lock button on the box, frees it. Ctrl scales from the center. Shift while
@@ -1971,8 +1975,10 @@ the selection itself (see *Transform Selection*).
   fit it, as it lies, inside the rectangle or over it, centered (the same fitting as the
   box's Fit and Fill buttons do with the canvas: `transform::fitted`), and *Stretch*, which
   makes the box exactly the rectangle, upright. Scripts' `fit` goes through the same code
-  (`api::place_box`). A mirrored box's points are where their names say (its height runs
-  the other way from its frame's).
+  (`api::place_box`), with `shrink` besides (inside, but never enlarged:
+  `transform::fitted_by`), and given no sides, fits the box to the canvas, as Fit and Fill
+  do. A mirrored box's points are where their names say (its height runs the other way
+  from its frame's).
 - **Place** (File, Ctrl+Alt+O) opens the transform box on an image file, as a paste of it
   (onto a new layer named after the file; the history state is "Place"), by default at
   the file's **print size**, as most image editors place (scaled by its resolution against
@@ -3297,9 +3303,14 @@ server. Both rest on one language-neutral API.
   and `transform`, each with the box's `x`, `y` (its top-left corner from the canvas's),
   `width`, `height` (one alone keeps the proportions; both stretch the box's own sides to
   them, or, with `fit`, fit the box, turned as it is, inside or over the rectangle they
-  make on the canvas, centered), the `anchor` (which point of the box, and of the rectangle, `x` and `y` give, and what a size
+  make on the canvas, centered, or inside it only if larger; given neither, `fit` takes the
+  canvas), the `anchor` (which point of the box, and of the rectangle, `x` and `y` give, and what a size
   or angle scales and turns about: the reference point's names), `angle`, and for a paste
-  `into_active`; they answer with the layer and the box (at that point). What a box applies is made in the call's groups, as any change is (a script run, a
+  `into_active`; a paste or place starts centered on the canvas at its own size (never
+  fitted to the canvas by the preference that fits the window's), a paste in place where
+  its copy came from. They answer with the layer and the box (at that point; its size and
+  angle), which their help says (`api::api_help`, added to a command's description where
+  a call differs from the window's command or answers something worth saying). What a box applies is made in the call's groups, as any change is (a script run, a
   step), the asynchronous paste's too. Changes the API alone makes: `put_pixels`, `crop` (a
   rectangle of the canvas, which may be turned), and `set_preference` (any but those of
   scripting, which would let a script or assistant choose what runs scripts or open the

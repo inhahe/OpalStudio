@@ -311,9 +311,11 @@ cargo test --workspace                     # all tests, interface tests included
   number may be an expression, as in the fields, worked out when the call runs
   (`editor.transform(x="x + 1cm")`, `editor.place(path=p, x="Logo.right + 5mm")`), or
   built with the package's own `opal.layer`, `opal.canvas`, `opal.box`, `opal.fn` and
-  units (`x=opal.layer(logo).right + opal.mm(5)`); `place`,
-  `paste` and `transform` take the box's exact position and size (fitted inside or
-  covering a rectangle, if asked), `crop` a rectangle, and `preferences` and
+  units (`x=opal.layer(logo).right + opal.mm(5)`); `place` and `paste` bring an image in
+  at its own size, centered on the canvas (fitted to the canvas only if asked: `fit`), and
+  they and `transform` take the box's exact position and size (fitted inside or covering a
+  rectangle, or shrunk into it only if larger, if asked) and answer with where it ended,
+  `crop` a rectangle, and `preferences` and
   `set_preference` read and change the preferences (but for those of scripting). `editor.pixels()` gives an image's pixels, or a layer's,
   as a numpy array, and `editor.put_pixels(array)` puts some in, as a new layer or into a
   layer; on Windows they pass through shared memory, so even large images move at once.

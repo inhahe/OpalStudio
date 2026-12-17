@@ -294,7 +294,8 @@ impl AppState {
             return;
         };
         self.show_doc(target);
-        self.begin_pasted(&pasted, in_place, PasteAs { kind: Kind::Paste, name: "Pasted image".into(), print: None });
+        let how = PasteAs { kind: Kind::Paste, name: "Pasted image".into(), print: None };
+        self.begin_pasted(&pasted, in_place, how, answer.is_some());
         if let Some(a) = answer {
             let d = self.doc_mut(target).expect("shown above");
             let before = std::mem::replace(&mut d.groups, a.groups);
@@ -310,11 +311,13 @@ impl AppState {
     /// the active layer, as `how` says: where it was copied from (`in_place`, which a file
     /// placed at a print size cannot be), or else centered on the part of the canvas in
     /// view, at the size `how.print` says or else its own unless that is larger than the
-    /// canvas (and the preference fits it).
-    pub(crate) fn begin_pasted(&mut self, pasted: &Pasted, in_place: bool, how: PasteAs) {
+    /// canvas (and the preference fits it). For a script's call (`scripted`), which cannot
+    /// see the view, it is centered on the canvas instead, and never fitted to it: the call
+    /// says how to fit it, if it is to be.
+    pub(crate) fn begin_pasted(&mut self, pasted: &Pasted, in_place: bool, how: PasteAs, scripted: bool) {
         assert!(!in_place || how.print.is_none(), "a paste in place is put where it was, unscaled");
         let sampling = prefs::sampling(&self.prefs, "transform");
-        let fit_large = self.prefs.bool("transform.fit_large");
+        let fit_large = !scripted && self.prefs.bool("transform.fit_large");
         let d = self.active_mut().expect("checked above");
         let canvas = d.doc().canvas.rect();
         let (w, h) = (f64::from(pasted.width), f64::from(pasted.height));
@@ -323,7 +326,8 @@ impl AppState {
             (true, None) => Affine::translate(canvas.x0 as f64, canvas.y0 as f64),
             (false, _) => {
                 // Centered on the part of the canvas in view (turned or not), else on the canvas.
-                let [cx, cy] = d.view.shown_middle(&canvas.to_f()).unwrap_or_else(|| canvas.to_f().center());
+                let in_view = if scripted { None } else { d.view.shown_middle(&canvas.to_f()) };
+                let [cx, cy] = in_view.unwrap_or_else(|| canvas.to_f().center());
                 let [kx, ky] = match how.print {
                     Some(p) if p.on => p.print,
                     Some(p) => p.pixels,
@@ -354,22 +358,24 @@ impl AppState {
         print_size: bool,
     ) -> Result<Vec<String>, String> {
         let imported = opal_io::image_files::import(path, crate::memory::free()).map_err(|e| e.to_string())?;
-        self.place_imported(path, imported, name, print_size)
+        self.place_imported(path, imported, name, print_size, false)
     }
 
     /// Opens the transform box on the active document with the image file at `path`, read
     /// already (`imported`), on a new layer called `name` (or after the file), placed as a
-    /// paste is: what Place does once a file is chosen. At its print size if `print_size`
-    /// (scaled by its resolution against the image's, each way), else pixel for pixel; the
-    /// box's button switches between the two. A file that does not say its resolution, or
-    /// says one the image's is too far from to scale by, is placed pixel for pixel. What the
-    /// file's reading said comes back as warnings.
+    /// paste is (for a script's call if `scripted`: see
+    /// [`begin_pasted`](Self::begin_pasted)): what Place does once a file is chosen. At its
+    /// print size if `print_size` (scaled by its resolution against the image's, each way),
+    /// else pixel for pixel; the box's button switches between the two. A file that does not
+    /// say its resolution, or says one the image's is too far from to scale by, is placed
+    /// pixel for pixel. What the file's reading said comes back as warnings.
     pub(crate) fn place_imported(
         &mut self,
         path: &std::path::Path,
         imported: opal_io::image_files::Imported,
         name: Option<&str>,
         print_size: bool,
+        scripted: bool,
     ) -> Result<Vec<String>, String> {
         let pasted = Pasted {
             width: imported.width,
@@ -382,7 +388,7 @@ impl AppState {
         let mut warnings = pasted.warnings.clone();
         let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned());
         let name = name.map(str::to_owned).or(stem).unwrap_or_else(|| "Placed image".to_owned());
-        let fit_large = self.prefs.bool("transform.fit_large");
+        let fit_large = !scripted && self.prefs.bool("transform.fit_large");
         let d = self.active().expect("Place needs an image");
         let (ppi, canvas) = (d.doc().resolution, d.doc().canvas.rect());
         let (w, h) = (f64::from(pasted.width), f64::from(pasted.height));
@@ -405,7 +411,7 @@ impl AppState {
                 None
             }
         });
-        self.begin_pasted(&pasted, false, PasteAs { kind: Kind::Place, name, print });
+        self.begin_pasted(&pasted, false, PasteAs { kind: Kind::Place, name, print }, scripted);
         Ok(warnings)
     }
 
@@ -599,7 +605,7 @@ impl AppState {
             st.show_doc(target);
             let placed = match read.into_iter().next() {
                 Some((path, Ok(crate::opening::ReadFile::Image(imported)))) => {
-                    st.place_imported(&path, *imported, name.as_deref(), print_size)
+                    st.place_imported(&path, *imported, name.as_deref(), print_size, apply.is_some())
                 }
                 Some((path, Ok(crate::opening::ReadFile::Native(_)))) => Err(format!(
                     "{} is an Opal Studio file: Place takes PNG and JPEG images.",

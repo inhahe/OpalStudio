@@ -122,7 +122,8 @@ pub struct Param {
 pub struct Method {
     /// What it is called by (the command's name in the registry, in snake case).
     pub name: String,
-    pub help: &'static str,
+    /// What it does: a command's description in the registry, and what [`api_help`] adds.
+    pub help: String,
     pub params: &'static [Param],
     /// The command it carries out; `None` for a query, or a change the API alone makes.
     pub cmd: Option<Cmd>,
@@ -254,14 +255,14 @@ const BOX_X: Param = Param {
     kind: Kind::Length { min: -FAR, max: FAR },
     help: "Where the box's anchor point (its top-left corner, unless anchor says) goes, across from the point \
            from_layer and from_anchor give (the canvas's top-left corner, unless they say).",
-    otherwise: Otherwise::Now("where the command puts it"),
+    otherwise: Otherwise::Now("where the box is"),
 };
 const BOX_Y: Param = Param {
     name: "y",
     kind: Kind::Length { min: -FAR, max: FAR },
     help: "Where the box's anchor point (its top-left corner, unless anchor says) goes, down from the point \
            from_layer and from_anchor give (the canvas's top-left corner, unless they say).",
-    otherwise: Otherwise::Now("where the command puts it"),
+    otherwise: Otherwise::Now("where the box is"),
 };
 const BOX_WIDTH: Param = Param {
     name: "width",
@@ -275,6 +276,45 @@ const BOX_HEIGHT: Param = Param {
     help: "The box's height.",
     otherwise: Otherwise::Now("in proportion to the width given, or as it is"),
 };
+/// A paste's or a placed file's box, which starts centered on the canvas at the image's
+/// own size (see [`api_help`]).
+const PASTE_X: Param = Param { otherwise: Otherwise::Now("centered on the canvas"), ..BOX_X };
+const PASTE_Y: Param = Param { otherwise: Otherwise::Now("centered on the canvas"), ..BOX_Y };
+const PASTE_WIDTH: Param = Param {
+    otherwise: Otherwise::Now(
+        "in proportion to the height given, or the image's own width, never shrunk to the canvas unless fit says",
+    ),
+    ..BOX_WIDTH
+};
+const PASTE_HEIGHT: Param = Param {
+    otherwise: Otherwise::Now(
+        "in proportion to the width given, or the image's own height, never shrunk to the canvas unless fit says",
+    ),
+    ..BOX_HEIGHT
+};
+const PLACE_WIDTH: Param = Param {
+    otherwise: Otherwise::Now(
+        "in proportion to the height given, or the file's own width (its print width, if print_size says), never \
+         shrunk to the canvas unless fit says",
+    ),
+    ..BOX_WIDTH
+};
+const PLACE_HEIGHT: Param = Param {
+    otherwise: Otherwise::Now(
+        "in proportion to the width given, or the file's own height (its print height, if print_size says), never \
+         shrunk to the canvas unless fit says",
+    ),
+    ..BOX_HEIGHT
+};
+/// A paste in place's box, which starts where its copy came from.
+const IN_PLACE_X: Param = Param {
+    otherwise: Otherwise::Now("where the copy came from (one made in Opal Studio), else the canvas's left edge"),
+    ..BOX_X
+};
+const IN_PLACE_Y: Param = Param {
+    otherwise: Otherwise::Now("where the copy came from (one made in Opal Studio), else the canvas's top edge"),
+    ..BOX_Y
+};
 const BOX_ANGLE: Param = Param {
     name: "angle",
     kind: Kind::Angle { min: -360.0, max: 360.0 },
@@ -283,10 +323,13 @@ const BOX_ANGLE: Param = Param {
 };
 const BOX_FIT: Param = Param {
     name: "fit",
-    kind: Kind::Choice(&["stretch", "inside", "cover"]),
-    help: "With both width and height given: stretch it to them (along its own sides, turned as it is); or keep \
-           its proportions and fit it, as it is turned, inside the rectangle they make on the canvas (placed \
-           by its anchor point at x and y), or make it cover that rectangle, centered on it.",
+    kind: Kind::Choice(&["stretch", "inside", "cover", "shrink"]),
+    help: "How the box takes width and height, given both: stretch, to exactly them (along its own sides, turned \
+           as it is); inside, its proportions kept, fitted as it is turned inside the rectangle they make on the \
+           canvas (placed by its anchor point at x and y), centered on it; cover, its proportions kept, covering \
+           that rectangle, centered on it; shrink, as inside but never enlarged (a box that fits already is only \
+           centered on it). Given neither, inside, cover and shrink fit it to the canvas instead (placed so, if x \
+           and y are given), as the box's Fit and Fill buttons do; stretch leaves it as it is.",
     otherwise: Otherwise::Value("\"stretch\""),
 };
 const BOX_ANCHOR: Param = Param {
@@ -311,6 +354,13 @@ const FROM_ANCHOR: Param = Param {
     kind: Kind::Choice(&ANCHOR_NAMES),
     help: "Which point of the canvas (or of from_layer) x and y count from.",
     otherwise: Otherwise::Value("\"top-left\""),
+};
+/// The image a paste goes into.
+const PASTE_DOCUMENT: Param = Param {
+    name: "document",
+    kind: Kind::Document,
+    help: "The image, by id.",
+    otherwise: Otherwise::Now("the active image; with none open, the paste becomes a new image"),
 };
 const INTO_ACTIVE: Param = Param {
     name: "into_active",
@@ -659,17 +709,26 @@ pub fn params(cmd: Cmd) -> Option<&'static [Param]> {
             LAYER,
             Param { name: "name", kind: Kind::Text, help: "Its new name.", otherwise: Otherwise::Required },
         ],
-        Paste | PasteInPlace => &[
-            Param {
-                name: "document",
-                kind: Kind::Document,
-                help: "The image, by id.",
-                otherwise: Otherwise::Now("the active image; with none open, the paste becomes a new image"),
-            },
-            BOX_X,
-            BOX_Y,
-            BOX_WIDTH,
-            BOX_HEIGHT,
+        Paste => &[
+            PASTE_DOCUMENT,
+            PASTE_X,
+            PASTE_Y,
+            PASTE_WIDTH,
+            PASTE_HEIGHT,
+            BOX_ANGLE,
+            BOX_FIT,
+            BOX_ANCHOR,
+            FROM_LAYER,
+            FROM_ANCHOR,
+            INTO_ACTIVE,
+            UNIT,
+        ],
+        PasteInPlace => &[
+            PASTE_DOCUMENT,
+            IN_PLACE_X,
+            IN_PLACE_Y,
+            PASTE_WIDTH,
+            PASTE_HEIGHT,
             BOX_ANGLE,
             BOX_FIT,
             BOX_ANCHOR,
@@ -700,10 +759,10 @@ pub fn params(cmd: Cmd) -> Option<&'static [Param]> {
                        not say its resolution is placed pixel for pixel either way.",
                 otherwise: Otherwise::Now("the preference (Transform › Place at the file's print size)"),
             },
-            BOX_X,
-            BOX_Y,
-            BOX_WIDTH,
-            BOX_HEIGHT,
+            PASTE_X,
+            PASTE_Y,
+            PLACE_WIDTH,
+            PLACE_HEIGHT,
             BOX_ANGLE,
             BOX_FIT,
             BOX_ANCHOR,
@@ -2040,9 +2099,10 @@ pub fn methods() -> &'static [Method] {
 fn make_methods() -> Vec<Method> {
     let commands = Cmd::ALL.into_iter().filter_map(|cmd| {
         let params = params(cmd)?;
+        let help = cmd.info().description;
         Some(Method {
             name: snake(&format!("{cmd:?}")),
-            help: cmd.info().description,
+            help: api_help(cmd).map_or_else(|| help.to_owned(), |more| format!("{help} {more}")),
             params,
             cmd: Some(cmd),
             role: Role::Command,
@@ -2052,8 +2112,43 @@ fn make_methods() -> Vec<Method> {
     let others = others.chain(CHANGES.iter().map(|&(name, help, params)| (name, help, params, Role::Command)));
     let others = others.chain(CONNECTION.iter().map(|&(name, help, params)| (name, help, params, Role::Connection)));
     commands
-        .chain(others.map(|(name, help, params, role)| Method { name: name.to_owned(), help, params, cmd: None, role }))
+        .chain(others.map(|(name, help, params, role)| Method {
+            name: name.to_owned(),
+            help: help.to_owned(),
+            params,
+            cmd: None,
+            role,
+        }))
         .collect()
+}
+
+/// What the API's help on command `cmd` says after its description in the registry (which
+/// is written for the window): how a call of it differs from the command there, and what it
+/// answers.
+fn api_help(cmd: Cmd) -> Option<String> {
+    let box_answer = "where its box ended (box: x and y of its anchor point, from the point x and y count from; its \
+                      width and height; its angle, in degrees clockwise)";
+    let pasted = "; with no image open, with the new image (document) it made";
+    Some(match cmd {
+        Cmd::Paste => format!(
+            "The box is applied at once: it starts at the image's own size, centered on the canvas (never shrunk to \
+             fit it, whatever the preference: fit says how to fit it), then takes the numbers given. Answers with \
+             the layer it went onto (layer) and {box_answer}{pasted}."
+        ),
+        Cmd::PasteInPlace => format!(
+            "The box is applied at once: it starts at the image's own size, where it was copied from (a copy made in \
+             Opal Studio; anything else at the canvas's top-left corner), then takes the numbers given. Answers \
+             with the layer it went onto (layer) and {box_answer}{pasted}."
+        ),
+        Cmd::Place => format!(
+            "The box is applied at once: it starts at the file's own size (its print size, if print_size says), \
+             centered on the canvas, never shrunk to fit it, whatever the preference (Transform › Shrink large \
+             pastes to fit): fit says how to fit it. Then it takes the numbers given. Answers with the layer it \
+             went onto (layer) and {box_answer}."
+        ),
+        Cmd::Transform => format!("The box is applied at once. Answers with the layers (layers) and {box_answer}."),
+        _ => return None,
+    })
 }
 
 /// The arguments of a call, checked against its method's parameters, with the values that
@@ -2287,16 +2382,19 @@ fn takes_box(method: &Method) -> bool {
     method.params.iter().any(|p| p.name == "from_anchor") && method.params.iter().any(|p| p.name == "x")
 }
 
-/// How a box given both a width and a height takes them.
+/// How a box given both a width and a height takes them; given neither, how it takes the
+/// canvas (see [`BOX_FIT`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Fit {
-    /// Stretched to them.
+    /// Stretched to them (given neither, left as it is).
     #[default]
     Stretch,
     /// As large as fits inside them, in its own proportions, centered on them.
     Inside,
     /// As small as covers them, in its own proportions, centered on them.
     Cover,
+    /// As [`Inside`](Self::Inside), but never enlarged.
+    Shrink,
 }
 
 impl BoxArgs {
@@ -2334,6 +2432,7 @@ impl BoxArgs {
             fit: match args.text("fit") {
                 Some("inside") => Fit::Inside,
                 Some("cover") => Fit::Cover,
+                Some("shrink") => Fit::Shrink,
                 _ => Fit::Stretch,
             },
             at: crate::box_fields::point(args.text("anchor").unwrap_or("top-left")),
@@ -2370,6 +2469,13 @@ impl BoxArgs {
         Ok(out)
     }
 
+    /// Whether the box is fitted to a rectangle (see [`BOX_FIT`]), whose numbers these are
+    /// rather than the box's: the one the width and height make, or with neither, the
+    /// canvas.
+    fn fits(&self) -> bool {
+        self.fit != Fit::Stretch && self.width.is_some() == self.height.is_some()
+    }
+
     /// The box `p` (as the document has it, its position that of the point [`at`](Self::at))
     /// with these numbers put in, counted from [`from`](Self::from); its size as given, or
     /// kept in proportion. (A fit inside or covering a rectangle is [`place_box`]'s.)
@@ -2393,12 +2499,14 @@ impl BoxArgs {
 }
 
 /// Puts the transform box open on `d` where `place` says, or says why it cannot go there,
-/// leaving it as it was. Given both sides to fit inside or cover, the box is turned as
-/// asked, then fitted, as it is turned, into the rectangle they make on the canvas (placed
-/// by its point `at` at `x` and `y`, or at the box's own); otherwise its numbers are put in
-/// (see [`BoxArgs::applied`]).
+/// leaving it as it was. To be fitted (see [`BOX_FIT`]), the box is turned as asked, then
+/// fitted, as it is turned, into the rectangle the sides given make on the canvas, or with
+/// none given the canvas's (placed by its point `at` at `x` and `y` if they are given, else
+/// at the box's own point, or where the canvas is); otherwise its numbers are put in (see
+/// [`BoxArgs::applied`]).
 pub(crate) fn place_box(d: &mut crate::doc::DocState, place: &BoxArgs) -> Result<(), String> {
     let corner = place.from;
+    let canvas = d.doc().canvas.rect().to_f();
     let s = d.transform.as_ref().expect("a box is open");
     let at = place.at;
     let p = s.params_at(at);
@@ -2408,15 +2516,23 @@ pub(crate) fn place_box(d: &mut crate::doc::DocState, place: &BoxArgs) -> Result
     let given = place;
     let place = &place.worked_out(d.history.doc(), d.doc().resolution, own)?;
     let s = d.transform.as_ref().expect("a box is open");
-    let m = match (place.fit, place.width, place.height) {
-        (Fit::Inside | Fit::Cover, Some(w), Some(h)) => {
-            let turned = s.edited(&p, &crate::transform::Params { angle: place.angle.unwrap_or(p.angle), ..p }, at);
-            let x = place.x.map_or(p.x, |x| corner[0] + x) - at[0] * w;
-            let y = place.y.map_or(p.y, |y| corner[1] + y) - at[1] * h;
-            let rect = opal_core::geom::FRect::new(x, y, x + w, y + h);
-            crate::transform::fitted(turned, &s.frame, &rect, place.fit == Fit::Cover)
-        }
-        _ => s.edited(&p, &place.applied(&p), at),
+    let m = if place.fits() {
+        // The rectangle's sides, and where its point `at` is unless x and y say.
+        let (w, h, own) = match (place.width, place.height) {
+            (Some(w), Some(h)) => (w, h, [p.x, p.y]),
+            _ => {
+                let (w, h) = (canvas.width(), canvas.height());
+                (w, h, [canvas.x0 + at[0] * w, canvas.y0 + at[1] * h])
+            }
+        };
+        let turned = s.edited(&p, &crate::transform::Params { angle: place.angle.unwrap_or(p.angle), ..p }, at);
+        let x = place.x.map_or(own[0], |x| corner[0] + x) - at[0] * w;
+        let y = place.y.map_or(own[1], |y| corner[1] + y) - at[1] * h;
+        let rect = opal_core::geom::FRect::new(x, y, x + w, y + h);
+        let most = if place.fit == Fit::Shrink { 1.0 } else { f64::INFINITY };
+        crate::transform::fitted_by(turned, &s.frame, &rect, place.fit == Fit::Cover, most)
+    } else {
+        s.edited(&p, &place.applied(&p), at)
     };
     if let Some(why) = d.box_refused(&m) {
         let mut why = why.to_owned();
@@ -2428,7 +2544,7 @@ pub(crate) fn place_box(d: &mut crate::doc::DocState, place: &BoxArgs) -> Result
     // and position of a rectangle the box was fitted into, which are not the box's.
     let s = d.transform.as_mut().expect("a box is open");
     let anchor = crate::box_fields::index_of(at);
-    let fitted = place.fit != Fit::Stretch && place.width.is_some() && place.height.is_some();
+    let fitted = place.fits();
     for t in given.typed.iter().filter(|t| !fitted || t.field == BoxNumber::Angle) {
         let side = matches!(t.field, BoxNumber::Width | BoxNumber::Height);
         let keep = side && place.width.is_none() != place.height.is_none();
@@ -6313,6 +6429,53 @@ mod tests {
     }
 
     #[test]
+    fn a_script_places_and_pastes_an_image_larger_than_the_canvas_as_it_is_unless_fit_says() {
+        use crate::clipboard::{Pasted, TestClipboard};
+        let _turn = crate::background::testing::turn();
+        let mut st = AppState::new();
+        assert!(st.prefs.bool("transform.fit_large"), "the window shrinks large pastes, which scripts' do not");
+        now(&mut st, "new", json!({ "width": 200, "height": 100 })).unwrap();
+        let dir = scratch();
+        let big = png_in(&dir, "big.png", 400, 300);
+        // At its own size, centered on the canvas, whatever the preference.
+        let placed = call(&mut st, "place", json!({ "path": big })).unwrap();
+        assert_eq!(box_of(&placed), [-100.0, -100.0, 400.0, 300.0], "{placed}");
+        // Fitted inside the canvas, or covering it, only when asked: given no sides, fit
+        // takes the canvas.
+        let inside = call(&mut st, "place", json!({ "path": big, "fit": "inside" })).unwrap();
+        let close = |b: [f64; 4], want: [f64; 4]| b.iter().zip(want).all(|(a, w)| (a - w).abs() < 1e-9);
+        assert!(close(box_of(&inside), [100.0 / 3.0, 0.0, 400.0 / 3.0, 100.0]), "{inside}");
+        let cover = call(&mut st, "place", json!({ "path": big, "fit": "cover" })).unwrap();
+        assert!(close(box_of(&cover), [0.0, -25.0, 200.0, 150.0]), "{cover}");
+        // Shrink fits a large one as inside does, and leaves a small one as it is, centered.
+        let shrunk = call(&mut st, "place", json!({ "path": big, "fit": "shrink" })).unwrap();
+        assert!(close(box_of(&shrunk), box_of(&inside)), "{shrunk}");
+        let small = png_in(&dir, "small.png", 40, 20);
+        let kept = call(&mut st, "place", json!({ "path": small, "fit": "shrink" })).unwrap();
+        assert_eq!(box_of(&kept), [80.0, 40.0, 40.0, 20.0], "{kept}");
+        // Inside a rectangle given, shrink never enlarges it either.
+        let given = json!({ "path": small, "x": 0, "y": 0, "width": 100, "height": 100, "fit": "shrink" });
+        assert_eq!(box_of(&call(&mut st, "place", given).unwrap()), [30.0, 40.0, 40.0, 20.0]);
+        // A paste too: at its own size, centered on the canvas (not on the view).
+        let px = vec![opal_core::tile::pixel_from_f32([0.0, 0.0, 1.0, 1.0]); 400 * 300];
+        let image = Pasted {
+            width: 400,
+            height: 300,
+            image: RasterImage::from_pixels(400, 300, &px),
+            from: None,
+            resolution: None,
+            warnings: Vec::new(),
+        };
+        st.clipboard = Box::new(TestClipboard { image: Some(image), ..Default::default() });
+        let pasted = call(&mut st, "paste", json!({})).unwrap();
+        assert_eq!(box_of(&pasted), [-100.0, -100.0, 400.0, 300.0], "{pasted}");
+        // The window's Place still shrinks it, as its preference says.
+        st.place_file(std::path::Path::new(&big), None, true).unwrap();
+        let s = st.active().unwrap().transform.as_ref().unwrap().params();
+        assert!(close([s.x, s.y, s.width, s.height], box_of(&inside)), "{s:?}");
+    }
+
+    #[test]
     fn a_paste_read_off_the_interface_thread_is_placed_with_no_window() {
         // As --headless and the editor --mcp starts run it: between frames, nothing else, and
         // with a message no one will ever dismiss.
@@ -6641,10 +6804,13 @@ mod tests {
         let place = |st: &mut AppState, path: &str, on: bool| {
             box_of(&call(st, "place", json!({ "path": path, "print_size": on })).unwrap())
         };
-        // The canvas's pixels at half its resolution print twice its size, and are fitted
-        // back to exactly the canvas.
+        // The canvas's pixels at half its resolution print twice its size: so a script's call
+        // places them (centered on the canvas), and fitted inside it, as asked, exactly the
+        // canvas.
         let half = jpeg_in(&dir, "half.jpg", 400, 300, Some([100, 100]));
-        assert_eq!(place(&mut st, &half, true), [0.0, 0.0, 400.0, 300.0]);
+        assert_eq!(place(&mut st, &half, true), [-200.0, -150.0, 800.0, 600.0]);
+        let fitted = call(&mut st, "place", json!({ "path": half, "print_size": true, "fit": "shrink" })).unwrap();
+        assert_eq!(box_of(&fitted), [0.0, 0.0, 400.0, 300.0]);
         // Larger than the canvas at its print size only: fitted to it there, its own size
         // pixel for pixel, and the switch gives each, either way. (The call commits its
         // box; this leaves it open.)

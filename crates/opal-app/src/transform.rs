@@ -91,8 +91,8 @@ pub struct PasteInto {
 
 /// A placed file's print size against its pixels: the scale, across and down, that placing
 /// it at each gives it (its print size: the image's resolution ÷ the file's, each way; then
-/// either fitted to the canvas, if the preference fits large pastes and it is larger), and
-/// which the box is at.
+/// either fitted to the canvas, if the preference fits large pastes, it is larger, and the
+/// user placed it, not a script), and which the box is at.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PrintSize {
     pub print: [f64; 2],
@@ -414,6 +414,12 @@ impl Session {
 /// canvas, turned as it is) or, with `fill`, makes it cover `rect`, centered on it, scaled
 /// evenly from how it is (so its angle, proportions and any shear stay).
 pub fn fitted(m: Affine, frame: &FRect, rect: &FRect, fill: bool) -> Affine {
+    fitted_by(m, frame, rect, fill, f64::INFINITY)
+}
+
+/// [`fitted`], scaled by at most `most` from how it is (a box shrunk to fit inside `rect`
+/// with `most` 1, but never enlarged: one inside it already is only centered on it).
+pub fn fitted_by(m: Affine, frame: &FRect, rect: &FRect, fill: bool, most: f64) -> Affine {
     let Some(inv) = m.inverse() else { return m };
     let c = rect.center();
     let mid = m.apply(frame.center());
@@ -441,6 +447,7 @@ pub fn fitted(m: Affine, frame: &FRect, rect: &FRect, fill: bool) -> Affine {
     if !k.is_finite() {
         return m;
     }
+    let k = k.min(most);
     m.then(Affine::translate(c[0] - mid[0], c[1] - mid[1])).then(Affine::scale(k, k).about(c[0], c[1]))
 }
 
