@@ -101,13 +101,3 @@ to see its masks are right.
 each time the editor starts. Waits on a non-Windows build. **Fix:** the keyring stores for
 macOS (`apple-native-keyring-store`) and Linux (the Secret Service, through
 `dbus-secret-service-keyring-store`), chosen by target, as the Windows one is.
-
-## Closing the window while it is minimized loses unsaved images
-
-`crates/opal-app/src/app.rs` (`handle_exit`, run in `ui`). Found 2026-12-17: with an
-unsaved image open and the window minimized, a close (the taskbar's Close window, a
-`WM_CLOSE`) ended the editor at once, without asking about the image. eframe 0.37 runs no
-`ui` for a minimized window, only `App::logic`, and closes the window unless that logic
-sends `CancelClose`; `handle_exit`, which asks about unsaved images (and waits for edits and
-writes under way), is in `ui`. **Fix:** handle a close request in `logic`, and bring the
-window up when it must ask.

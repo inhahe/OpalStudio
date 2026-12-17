@@ -1483,6 +1483,16 @@ impl eframe::App for OpalApp {
         } else if self.server_waits {
             self.take_over_serving(ctx);
         }
+        // Closed while minimized (from the taskbar), the window closes unless this asks it
+        // not to: what is unsaved is asked about, the window brought up to ask it. (Shown, the
+        // frame does this, once its commands have run.)
+        if hidden {
+            let closing = self.st.exit_requested || ctx.input(|i| i.viewport().close_requested());
+            self.handle_exit(ctx);
+            if closing && self.st.confirm.is_some() {
+                self.st.raise_window = true;
+            }
+        }
         if std::mem::take(&mut self.st.raise_window) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);

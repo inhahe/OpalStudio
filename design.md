@@ -1456,6 +1456,9 @@ curve editors.
 - Files dropped on it open as images, in the order dropped, but not while a dialog is open
   (one opened behind it would become the image the dialog acts on): they wait for it to
   close (`AppState::open_dropped`), in the frame its closing brings.
+- Closing it asks about unsaved images first, and waits for edits and writes under way
+  (`OpalApp::handle_exit`); minimized, when eframe runs no frame and would close it unless
+  the app's logic says not to, that logic asks (`App::logic`), bringing the window up to ask.
 
 ### Comparing
 

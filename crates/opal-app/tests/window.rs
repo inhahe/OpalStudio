@@ -1,6 +1,7 @@
 //! The editor with its window serves scripts whatever the window's state: minimized (when
 //! eframe draws no frame, and only runs the app's logic), it answers calls at once, and a file
 //! handed to it by another editor started with one opens there and brings the window back.
+//! Closed while minimized, it asks about unsaved images rather than losing them.
 //!
 //! The editor runs with a settings folder of the test's own (`OPAL_STUDIO_SETTINGS`), so that
 //! neither the user's settings nor the editor they may have running are touched.
@@ -12,10 +13,10 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
-use windows::Win32::Foundation::{HWND, LPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GW_OWNER, GetWindow, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, SW_MINIMIZE,
-    ShowWindow,
+    EnumWindows, GW_OWNER, GetWindow, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, PostMessageW,
+    SW_MINIMIZE, ShowWindow, WM_CLOSE,
 };
 
 /// The editor started, stopped when dropped (whether the test passed or not).
@@ -114,27 +115,24 @@ impl Client {
     }
 }
 
-#[test]
-fn a_minimized_editor_answers_calls_and_opens_files_handed_to_it() {
-    let settings = tempfile::Builder::new().prefix("opal-window-test-").tempdir().unwrap();
-    let picture = settings.path().join("picture.png");
-    let handed = settings.path().join("handed.png");
-    for p in [&picture, &handed] {
-        image::RgbaImage::from_pixel(12, 8, image::Rgba([40, 120, 200, 255])).save(p).unwrap();
-    }
-    let start = |files: &[&Path]| {
-        use std::os::windows::process::CommandExt;
-        // (No console window of its own, which a debug build, a console program, would get.)
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        Command::new(env!("CARGO_BIN_EXE_opal-studio"))
-            .args(files)
-            .env("OPAL_STUDIO_SETTINGS", settings.path())
-            .creation_flags(CREATE_NO_WINDOW)
-            .spawn()
-            .expect("started")
-    };
-    let mut editor = Editor(start(&[]));
-    let file = settings.path().join("api.json");
+/// Starts this build's editor with its window, in settings folder `settings`, handed `files`.
+fn start(settings: &Path, files: &[&Path]) -> Child {
+    use std::os::windows::process::CommandExt;
+    // (No console window of its own, which a debug build, a console program, would get.)
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    Command::new(env!("CARGO_BIN_EXE_opal-studio"))
+        .args(files)
+        .env("OPAL_STUDIO_SETTINGS", settings)
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+        .expect("started")
+}
+
+/// An editor started in settings folder `settings`, its window minimized once it has settled;
+/// its window, and a connection to it, past hello.
+fn minimized_editor(settings: &Path) -> (Editor, HWND, Client) {
+    let mut editor = Editor(start(settings, &[]));
+    let file = settings.join("api.json");
     let pid = editor.0.id();
     let window = wait_for(&mut editor, Duration::from_secs(60), "its window showed and it served scripts", || {
         window_of(pid).filter(|_| file.is_file())
@@ -144,32 +142,64 @@ fn a_minimized_editor_answers_calls_and_opens_files_handed_to_it() {
     let mut client = Client::connect(&file);
     assert_eq!(client.ask("documents", json!({}))["result"], json!([]));
     std::thread::sleep(Duration::from_secs(1));
-    // SAFETY: a window handle the system gave, of a process this test started.
-    let minimized = || unsafe { IsIconic(window).as_bool() };
     wait_for(&mut editor, Duration::from_secs(10), "the window was minimized", || {
-        // SAFETY: as above.
+        // SAFETY: a window handle the system gave, of a process this test started.
         unsafe {
             let _ = ShowWindow(window, SW_MINIMIZE);
         }
         std::thread::sleep(Duration::from_millis(250));
-        minimized().then_some(())
+        minimized(window).then_some(())
     });
     // Settled minimized: eframe draws no frames for it.
     std::thread::sleep(Duration::from_millis(500));
+    (editor, window, client)
+}
+
+/// Whether `window` is minimized.
+fn minimized(window: HWND) -> bool {
+    // SAFETY: a plain query of a window handle the system gave; false once it has gone.
+    unsafe { IsIconic(window).as_bool() }
+}
+
+#[test]
+fn a_minimized_editor_answers_calls_and_opens_files_handed_to_it() {
+    let settings = tempfile::Builder::new().prefix("opal-window-test-").tempdir().unwrap();
+    let picture = settings.path().join("picture.png");
+    let handed = settings.path().join("handed.png");
+    for p in [&picture, &handed] {
+        image::RgbaImage::from_pixel(12, 8, image::Rgba([40, 120, 200, 255])).save(p).unwrap();
+    }
+    let (mut editor, window, mut client) = minimized_editor(settings.path());
     let opened = client.ask("open", json!({ "path": picture.display().to_string() }));
     assert!(opened.get("result").is_some(), "{opened}");
     let made = client.ask("new", json!({ "width": 20, "height": 10 }));
     assert!(made.get("result").is_some(), "{made}");
     let docs = client.ask("documents", json!({}));
     assert_eq!(docs["result"].as_array().map(Vec::len), Some(2), "{docs}");
-    assert!(minimized(), "the window had to be shown for the calls to be answered");
+    assert!(minimized(window), "the window had to be shown for the calls to be answered");
     // Another editor started with a file hands it to this one, which opens it and comes back.
-    let mut second = start(&[&handed]);
+    let mut second = start(settings.path(), &[&handed]);
     let ended = second.wait().expect("ended");
     assert!(ended.success(), "the editor handed the file ended with {ended}");
     wait_for(&mut editor, Duration::from_secs(10), "the file handed over was opened", || {
         let docs = client.ask("documents", json!({}));
         (docs["result"].as_array().map(Vec::len) == Some(3)).then_some(())
     });
-    wait_for(&mut editor, Duration::from_secs(5), "the window came back", || (!minimized()).then_some(()));
+    wait_for(&mut editor, Duration::from_secs(5), "the window came back", || (!minimized(window)).then_some(()));
+}
+
+#[test]
+fn closing_a_minimized_editor_with_unsaved_images_asks_first() {
+    let settings = tempfile::Builder::new().prefix("opal-window-test-").tempdir().unwrap();
+    let (mut editor, window, mut client) = minimized_editor(settings.path());
+    assert!(client.ask("new", json!({ "width": 20, "height": 10 })).get("result").is_some());
+    assert!(client.ask("new_layer", json!({})).get("result").is_some());
+    // As the taskbar's Close window does.
+    // SAFETY: a window handle the system gave, of a process this test started.
+    unsafe { PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0)) }.expect("posted");
+    wait_for(&mut editor, Duration::from_secs(5), "the window came back to ask", || {
+        (!minimized(window)).then_some(())
+    });
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(editor.0.try_wait().unwrap().is_none(), "it closed, the unsaved image lost");
 }
