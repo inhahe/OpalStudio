@@ -126,3 +126,19 @@ points made it worse (holes, stray specks). The model sees the whole canvas at i
 input size. **Fix:** run SAM on a crop round the box and points (with a margin), as
 `select_subject` with `intersect` runs on the selection's bounds, so a small object in a
 large picture gets the model's full resolution; the window's tool and the API alike.
+
+## The app's tests fail when the computer is short of memory
+
+`crates/opal-app/src/memory.rs` (`free`: the available physical memory less a twentieth of
+the total), which every edit, export, `image` call and model run checks before it begins
+(`Allowance::now`, `Measure::check`). Found 2026-12-16: with other programs holding about
+45 of the computer's 62 GB, `cargo test -p opal-app --bin opal-studio` failed 22 to 49
+tests at a time ("This would need about 922 KB of memory, but only 524 KB is free"; the AI
+tests' models refused to run; the Python package's export refused), all of which passed
+on four test threads, or with the memory free. The tests measure the real computer, so
+their verdict depends on what else runs beside them. **Fix:** in test builds, have `free`
+report plenty unless a test pretends otherwise (`testing::pretend_free`, which the tests
+of memory limits already use) or asks for the real figure (as
+`the_system_says_how_much_is_free` does, which would read `system` itself); then check
+that no test relied on the real figure, the scratch store's disk and reclaimable figures
+included.
