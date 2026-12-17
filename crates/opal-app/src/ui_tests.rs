@@ -2451,8 +2451,12 @@ fn a_paste_for_a_closed_image_says_nothing_about_the_clipboard() {
     let mut h = harness();
     image_of(&mut h, 300, 200);
     let st = h.state_mut().state_mut();
-    st.reading = Some(read_back(st, Ok(None)));
+    // The image closed while its paste's clipboard is still being read.
+    let (tell, rx) = std::sync::mpsc::channel();
+    st.reading = Some(crate::state::Reading { rx, result: None, ..read_back(st, Ok(None)) });
     st.queue.push(Cmd::Close);
+    h.run();
+    tell.send(Ok(None)).unwrap();
     h.run();
     let st = h.state().state();
     assert!(st.messages.is_empty(), "a message about a clipboard nobody is pasting from");

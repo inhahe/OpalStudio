@@ -102,21 +102,6 @@ each time the editor starts. Waits on a non-Windows build. **Fix:** the keyring 
 macOS (`apple-native-keyring-store`) and Linux (the Secret Service, through
 `dbus-secret-service-keyring-store`), chosen by target, as the Windows one is.
 
-## Script and MCP calls wait while the window is minimized
-
-`crates/opal-app/src/server.rs` (the connection thread wakes the interface with
-`ctx.request_repaint()` and the call is carried out between frames) and `app.rs`. Found
-2026-12-15 driving the windowed editor through `opal-studio --mcp`: with its main window
-minimized (`GetWindowRect` -21333,-21333, 158 × 26 at 150 %, though `IsIconic` said no), an
-`open` call had no answer for about four minutes. It ran at once, with the rest of the
-script, the moment the window was restored without being activated
-(`ShowWindow(SW_SHOWNOACTIVATE)`). Probable cause, not yet confirmed: eframe does not run
-`update` while the window is minimized, so no frame comes to carry the call out. **Fix:**
-serve calls whatever the window's state (minimized, covered, on another virtual desktop):
-carry them out off the frame loop when no frame comes, as `headless::serve_windowless`
-does, without spinning while idle; a regression test that minimizes the window and makes a
-call.
-
 ## `select_object` gives coarse masks on a large picture
 
 `crates/opal-app/src/api.rs` (`select_object_by_args`, ~line 3679), and the AI Object

@@ -92,6 +92,45 @@ pub fn serve_windowless(
     }
 }
 
+/// How long an editor whose window is minimized goes on carrying out calls once woken.
+/// eframe draws no frame for such a window, and runs the app's logic at most every 100 ms
+/// when asked to; meanwhile no frame waits to be drawn, so carrying calls out for as long
+/// holds up only the window's own messages (restoring it), for no longer.
+const HIDDEN_FOR: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// Serves `server`'s clients with `st` while the window is minimized, once the call last
+/// served there has been (`Server::serve` said it served one): the calls that follow it,
+/// each carried out as soon as it comes (waited for, not looked for again and again), and
+/// what the window does between frames, every millisecond or so while work a call waits for
+/// is under way; for up to [`HIDDEN_FOR`], and only as long as calls come within it or such
+/// work is under way.
+pub fn serve_while_hidden(server: &mut Server, st: &mut AppState, ctx: &egui::Context) {
+    let until = std::time::Instant::now() + HIDDEN_FOR;
+    loop {
+        let left = until.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            return;
+        }
+        // Calls waiting for the user (a dialog left open, a box), not for work: theirs.
+        if st.scripts_wait(false) && !st.editing() {
+            return;
+        }
+        let soon = std::time::Duration::from_millis(1).min(left);
+        let came = if st.editing() {
+            // A call parked by an edit under way, which a wait would return at once for.
+            std::thread::sleep(soon);
+            false
+        } else {
+            server.wait(if st.work_under_way() { soon } else { left })
+        };
+        if !came && !st.work_under_way() {
+            return;
+        }
+        st.between_frames(false);
+        server.serve(st, ctx, false);
+    }
+}
+
 /// Runs headless with the arguments after `--headless`; the process's exit code.
 pub fn run(given: Vec<OsString>) -> i32 {
     use_parent_console();

@@ -390,16 +390,20 @@ impl Server {
     }
 
     /// Carries out the requests passed on since the last frame, and answers those whose
-    /// files have been written. Called by the interface thread every frame, `pointer_held`
-    /// saying whether the user holds a button down. While the user is busy with something a
+    /// files have been written. Called by the interface thread every frame, and whenever a
+    /// frame is asked for while the window is minimized and none is drawn (`OpalApp`'s
+    /// `logic`), `pointer_held` saying whether the user holds a button down on the window.
+    /// While the user is busy with something a
     /// request could change under them (a dialog, a drag, a transform box), or an edit is
     /// under way (`AppState::scripts_wait`, asked before the first request and after each),
     /// the requests wait. Once the user has asked to quit, they are refused.
     ///
     /// A frame that carries out a request goes on with those that arrive meanwhile, for a
     /// few milliseconds ([`SERVE_FOR`]): a script calling one method after another then
-    /// makes many calls a frame, not one.
-    pub fn serve(&mut self, st: &mut AppState, ctx: &egui::Context, pointer_held: bool) {
+    /// makes many calls a frame, not one. Whether it carried out a call, or passed on an
+    /// answer (a client then likely to call again soon).
+    pub fn serve(&mut self, st: &mut AppState, ctx: &egui::Context, pointer_held: bool) -> bool {
+        let mut served = false;
         let quitting = st.exit_requested || st.exit_after_work;
         // Told to those saying hello, which are refused meanwhile.
         self.shared.quitting.store(quitting, Ordering::Relaxed);
@@ -409,6 +413,7 @@ impl Server {
             let until = Instant::now() + SERVE_FOR;
             let mut next = self.waiting.take().or_else(|| self.requests.try_recv().ok());
             while let Some(r) = next {
+                served = true;
                 match r {
                     Request::Ended { group, label, step } => st.group_ended(group, &label, step),
                     Request::Call { answer, generation: theirs, .. } if theirs != generation => {
@@ -438,18 +443,21 @@ impl Server {
         }
         for (n, result) in st.answers_while(busy(st), quitting) {
             if let Some(answer) = self.later.remove(&n) {
+                served = true;
                 let _ = answer.send(result);
             }
         }
+        served
     }
 
     /// Waits up to `timeout` for a request, which the next [`serve`](Self::serve) carries
-    /// out first: how an editor with no window, which no repaint wakes, sleeps until it is
-    /// called.
-    pub fn wait(&mut self, timeout: Duration) {
+    /// out first: how an editor with no frame to draw, which a repaint does not wake (or
+    /// wakes only now and then), sleeps until it is called. Whether one is waiting.
+    pub fn wait(&mut self, timeout: Duration) -> bool {
         if self.waiting.is_none() {
             self.waiting = self.requests.recv_timeout(timeout).ok();
         }
+        self.waiting.is_some()
     }
 
     /// The next request, if it is not yet `until` and one comes within [`NEXT_WITHIN`] (but

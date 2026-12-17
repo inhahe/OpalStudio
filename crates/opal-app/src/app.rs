@@ -1462,6 +1462,33 @@ impl eframe::App for OpalApp {
         crate::outline_tool::take_reshape_keys(&mut self.st.docs, raw_input);
     }
 
+    /// What is done whatever the window shows: run by eframe before each frame, and, while
+    /// the window is minimized (when it draws no frame, nor runs `ui`), on its own whenever a
+    /// frame is asked for (at most every 100 ms). The work under way is looked after, and
+    /// scripts' and assistants' calls are carried out (see design.md, *Scripting*), so that
+    /// they are answered whether the window is shown, covered or minimized.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // No button is held on a window not shown (whose input, the last frame's, may still
+        // say one is: the window was minimized as it was held, say).
+        let hidden = ctx.input(|i| i.viewport().visible() == Some(false));
+        let held = !hidden && ctx.input(|i| i.pointer.any_down());
+        self.save_settings_if_due(ctx);
+        self.st.between_frames(held);
+        self.st.console.poll(ctx);
+        // After the writes, whose answers it passes on.
+        if let Some(server) = &mut self.server {
+            if server.serve(&mut self.st, ctx, held) && hidden {
+                crate::headless::serve_while_hidden(server, &mut self.st, ctx);
+            }
+        } else if self.server_waits {
+            self.take_over_serving(ctx);
+        }
+        if std::mem::take(&mut self.st.raise_window) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        }
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         if !self.fitted_to_monitor {
@@ -1558,23 +1585,14 @@ impl eframe::App for OpalApp {
         // given way to the image being edited): images opened go into its tabs.
         self.last_active = self.st.active_doc;
         self.handle_exit(&ctx);
-        self.save_settings_if_due(&ctx);
-        self.st.between_frames(ctx.input(|i| i.pointer.any_down()));
-        self.st.console.poll(&ctx);
-        // After the writes, whose answers it passes on.
-        if let Some(server) = &mut self.server {
-            if std::mem::take(&mut self.st.let_scripts_in) {
-                server.let_in();
-            }
-            server.serve(&mut self.st, &ctx, ctx.input(|i| i.pointer.any_down()));
-        } else if self.server_waits {
-            self.take_over_serving(&ctx);
+        // (Scripts let in by this frame, a script Run Script began among them, before it
+        // says hello.)
+        if let Some(server) = &self.server
+            && std::mem::take(&mut self.st.let_scripts_in)
+        {
+            server.let_in();
         }
         self.sync_mcp_http();
-        if std::mem::take(&mut self.st.raise_window) {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
-            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-        }
         self.st.thumbs.end_frame();
         // What operations on documents asked to say.
         let notices: Vec<String> = self.st.docs.iter_mut().filter_map(|d| d.notice.take()).collect();

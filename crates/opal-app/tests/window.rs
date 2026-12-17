@@ -1,0 +1,175 @@
+//! The editor with its window serves scripts whatever the window's state: minimized (when
+//! eframe draws no frame, and only runs the app's logic), it answers calls at once, and a file
+//! handed to it by another editor started with one opens there and brings the window back.
+//!
+//! The editor runs with a settings folder of the test's own (`OPAL_STUDIO_SETTINGS`), so that
+//! neither the user's settings nor the editor they may have running are touched.
+
+#![cfg(windows)]
+
+use serde_json::{Value, json};
+use std::io::{BufRead, BufReader, Write};
+use std::path::Path;
+use std::process::{Child, Command};
+use std::time::{Duration, Instant};
+use windows::Win32::Foundation::{HWND, LPARAM};
+use windows::Win32::UI::WindowsAndMessaging::{
+    EnumWindows, GW_OWNER, GetWindow, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, SW_MINIMIZE,
+    ShowWindow,
+};
+
+/// The editor started, stopped when dropped (whether the test passed or not).
+struct Editor(Child);
+
+impl Drop for Editor {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// The editor's window, of process `pid`: a top-level window of its own called Opal Studio,
+/// visible, owned by no other.
+fn window_of(pid: u32) -> Option<HWND> {
+    struct Search {
+        pid: u32,
+        found: Option<HWND>,
+    }
+    unsafe extern "system" fn each(hwnd: HWND, lparam: LPARAM) -> windows::core::BOOL {
+        // SAFETY: `lparam` is the `Search` `window_of` passed, alive while EnumWindows runs.
+        let search = unsafe { &mut *(lparam.0 as *mut Search) };
+        let (mut pid, mut title) = (0, [0u16; 64]);
+        // SAFETY: plain queries of a window handle the system gave; they fail harmlessly if it
+        // has gone meanwhile.
+        let (visible, owned, len) = unsafe {
+            GetWindowThreadProcessId(hwnd, Some(&mut pid));
+            let owned = GetWindow(hwnd, GW_OWNER).is_ok_and(|o| !o.is_invalid());
+            (IsWindowVisible(hwnd).as_bool(), owned, GetWindowTextW(hwnd, &mut title))
+        };
+        let titled = String::from_utf16_lossy(&title[..len.max(0) as usize]) == "Opal Studio";
+        if pid == search.pid && visible && !owned && titled {
+            search.found = Some(hwnd);
+            return false.into();
+        }
+        true.into()
+    }
+    let mut search = Search { pid, found: None };
+    // SAFETY: the callback reads `search` only while EnumWindows runs. (It "fails" when the
+    // callback stops it early, having found the window.)
+    let _ = unsafe { EnumWindows(Some(each), LPARAM(&mut search as *mut Search as isize)) };
+    search.found
+}
+
+/// Waits up to `within` for `ready` to give something; fails, saying `what`, past that, or
+/// once `editor` has ended.
+fn wait_for<T>(editor: &mut Editor, within: Duration, what: &str, mut ready: impl FnMut() -> Option<T>) -> T {
+    let until = Instant::now() + within;
+    loop {
+        if let Some(t) = ready() {
+            return t;
+        }
+        if let Ok(Some(status)) = editor.0.try_wait() {
+            panic!("the editor ended ({status}) before {what}");
+        }
+        assert!(Instant::now() < until, "{what} did not happen within {within:?}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// A connection to the editor, past hello.
+struct Client {
+    conn: Option<BufReader<std::fs::File>>,
+}
+
+impl Client {
+    /// Connects to the editor connection file `file` names, and says hello with its token.
+    fn connect(file: &Path) -> Client {
+        let info: Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+        let pipe = info["pipe"].as_str().unwrap();
+        let conn = std::fs::OpenOptions::new().read(true).write(true).open(pipe).unwrap();
+        let mut client = Client { conn: Some(BufReader::new(conn)) };
+        let hello = client.ask("hello", json!({ "token": info["token"] }));
+        assert!(hello.get("result").is_some(), "{hello}");
+        client
+    }
+
+    /// Calls `method` with `params`, and waits for its answer, a few seconds at most: what a
+    /// call to an editor whose calls wait for a frame would never get while it is minimized.
+    /// (Written and read on a thread of its own, which a call never answered leaves blocked
+    /// until the editor ends.)
+    fn ask(&mut self, method: &str, params: Value) -> Value {
+        let mut conn = self.conn.take().expect("a call before was never answered");
+        let line = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params }).to_string();
+        let (tell, told) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut answer = String::new();
+            let read = conn.get_mut().write_all(format!("{line}\n").as_bytes()).and_then(|()| conn.read_line(&mut answer));
+            let _ = tell.send((conn, read.map(|_| answer)));
+        });
+        let (conn, answer) = told
+            .recv_timeout(Duration::from_secs(10))
+            .unwrap_or_else(|_| panic!("{method} had no answer within 10 s"));
+        self.conn = Some(conn);
+        serde_json::from_str(&answer.expect("read")).expect("JSON")
+    }
+}
+
+#[test]
+fn a_minimized_editor_answers_calls_and_opens_files_handed_to_it() {
+    let settings = tempfile::Builder::new().prefix("opal-window-test-").tempdir().unwrap();
+    let picture = settings.path().join("picture.png");
+    let handed = settings.path().join("handed.png");
+    for p in [&picture, &handed] {
+        image::RgbaImage::from_pixel(12, 8, image::Rgba([40, 120, 200, 255])).save(p).unwrap();
+    }
+    let start = |files: &[&Path]| {
+        use std::os::windows::process::CommandExt;
+        // (No console window of its own, which a debug build, a console program, would get.)
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        Command::new(env!("CARGO_BIN_EXE_opal-studio"))
+            .args(files)
+            .env("OPAL_STUDIO_SETTINGS", settings.path())
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .expect("started")
+    };
+    let mut editor = Editor(start(&[]));
+    let file = settings.path().join("api.json");
+    let pid = editor.0.id();
+    let window = wait_for(&mut editor, Duration::from_secs(60), "its window showed and it served scripts", || {
+        window_of(pid).filter(|_| file.is_file())
+    });
+    // Answered while shown, and then left to settle (its first frames fit it to its monitor,
+    // which would undo a minimize made meanwhile).
+    let mut client = Client::connect(&file);
+    assert_eq!(client.ask("documents", json!({}))["result"], json!([]));
+    std::thread::sleep(Duration::from_secs(1));
+    // SAFETY: a window handle the system gave, of a process this test started.
+    let minimized = || unsafe { IsIconic(window).as_bool() };
+    wait_for(&mut editor, Duration::from_secs(10), "the window was minimized", || {
+        // SAFETY: as above.
+        unsafe {
+            let _ = ShowWindow(window, SW_MINIMIZE);
+        }
+        std::thread::sleep(Duration::from_millis(250));
+        minimized().then_some(())
+    });
+    // Settled minimized: eframe draws no frames for it.
+    std::thread::sleep(Duration::from_millis(500));
+    let opened = client.ask("open", json!({ "path": picture.display().to_string() }));
+    assert!(opened.get("result").is_some(), "{opened}");
+    let made = client.ask("new", json!({ "width": 20, "height": 10 }));
+    assert!(made.get("result").is_some(), "{made}");
+    let docs = client.ask("documents", json!({}));
+    assert_eq!(docs["result"].as_array().map(Vec::len), Some(2), "{docs}");
+    assert!(minimized(), "the window had to be shown for the calls to be answered");
+    // Another editor started with a file hands it to this one, which opens it and comes back.
+    let mut second = start(&[&handed]);
+    let ended = second.wait().expect("ended");
+    assert!(ended.success(), "the editor handed the file ended with {ended}");
+    wait_for(&mut editor, Duration::from_secs(10), "the file handed over was opened", || {
+        let docs = client.ask("documents", json!({}));
+        (docs["result"].as_array().map(Vec::len) == Some(3)).then_some(())
+    });
+    wait_for(&mut editor, Duration::from_secs(5), "the window came back", || (!minimized()).then_some(()));
+}

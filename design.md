@@ -3382,7 +3382,16 @@ server. Both rest on one language-neutral API.
 - **Carrying out a call.** Between frames, as the interface would, without a dialog (a
   frame goes on with the calls that follow one another for a few milliseconds, looking for
   the next rather than sleeping, since a sleep shorter than the timer's tick lasts the
-  tick; so a script makes thousands of calls a second, not one a frame). What a dialog
+  tick; so a script makes thousands of calls a second, not one a frame). Calls, and what
+  the window does between frames (the work under way looked after, the settings saved), are
+  the app's logic (`App::logic`), which eframe runs before each frame and, for a window
+  minimized, on its own: it draws no frame for one, nor runs `ui`, only that logic when a
+  frame is asked for (the call's connection asks for one), at most every 100 ms. So calls
+  are served whatever the window's state, shown, covered or minimized; and, minimized, a
+  call woken goes on with those that follow it and the work they wait for, waiting for the
+  next rather than looking, for up to 100 ms (`headless::serve_while_hidden`: nothing is
+  drawn meanwhile, and only the window's own messages wait), so that a script is not held
+  to a call every 100 ms. No button is taken to be held on a minimized window. What a dialog
   would have said comes back with the call: an error or a refusal (which the interface
   tells as information) as its failure, a warning or a status-bar notice as its `notes`;
   for a notification, which no one answers, it is told in a dialog after all. A refused
