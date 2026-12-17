@@ -9,7 +9,7 @@ use eframe::egui;
 use opal_core::composite::composite_within;
 use opal_core::document::{IdGen, Layer, LayerId, Position};
 use opal_core::geom::Affine;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::sync::Arc;
 
 /// A copy on its way to the clipboard.
@@ -295,16 +295,20 @@ impl AppState {
         };
         self.show_doc(target);
         let how = PasteAs { kind: Kind::Paste, name: "Pasted image".into(), print: None };
-        self.begin_pasted(&pasted, in_place, how, answer.is_some());
-        if let Some(a) = answer {
-            let d = self.doc_mut(target).expect("shown above");
+        let Some(a) = answer else { return self.begin_pasted(&pasted, in_place, how, false) };
+        // Drawn into, or put above, the layer the call named, if it did.
+        let placed = self.standing_in(target, a.layer, |st| {
+            st.begin_pasted(&pasted, in_place, how, true);
+            let d = st.doc_mut(target).expect("shown above");
             let before = std::mem::replace(&mut d.groups, a.groups);
-            let placed = self.apply_box(&a.place, a.into_active);
-            if let Some(d) = self.doc_mut(target) {
+            let placed = st.apply_box(&a.place, a.into_active);
+            if let Some(d) = st.doc_mut(target) {
                 d.groups = before;
             }
-            self.answered.push((a.n, placed.map(|v| crate::api::with_notes(v, notes))));
-        }
+            placed
+        });
+        let placed = placed.map_err(|why| format!("Paste: {why}")).and_then(|placed| placed);
+        self.answered.push((a.n, placed.map(|v| crate::api::with_notes(v, notes))));
     }
 
     /// Opens the transform box on the active document with `pasted` on a new layer above
@@ -525,7 +529,7 @@ impl AppState {
         else {
             return;
         };
-        self.open_as_layers_later(paths, None, ctx);
+        self.open_as_layers_later(paths, None, None, ctx);
     }
 
     /// [`layers_read`](Self::layers_read), the files read on a worker thread (see
@@ -536,6 +540,7 @@ impl AppState {
         &mut self,
         paths: Vec<std::path::PathBuf>,
         answer: Option<(u64, Vec<u64>)>,
+        above: Option<LayerId>,
         ctx: &egui::Context,
     ) {
         let target = self.active_doc;
@@ -545,7 +550,12 @@ impl AppState {
             if let Some(t) = target {
                 st.show_doc(t);
             }
-            match st.layers_read(read, target) {
+            // Above the layer the call named, if it did (and that image is still open).
+            let read = match target.filter(|&t| above.is_some() && st.doc(t).is_some()) {
+                Some(t) => st.standing_in(t, above, |st| st.layers_read(read, target)).and_then(|read| read),
+                None => st.layers_read(read, target),
+            };
+            match read {
                 Ok((made, said)) => {
                     let ids: Vec<u64> = made.iter().map(|l| l.0).collect();
                     let document = st.active_doc.expect("one now").0;
@@ -582,17 +592,16 @@ impl AppState {
 
     /// [`place_imported`](Self::place_imported), the file read on a worker thread (see
     /// [`read_then`](Self::read_then)), into the image active now; then `apply` (a script's
-    /// call: where its box goes, and whether into the active layer), answering call `answer`
-    /// with what applying gives, or telling the user what should be said.
+    /// call, answered with what applying gives), or telling the user what should be said.
     pub(crate) fn place_later(
         &mut self,
         path: std::path::PathBuf,
         name: Option<String>,
         print_size: bool,
-        apply: Option<(u64, Vec<u64>, crate::api::BoxArgs, bool)>,
+        apply: Option<PlaceAnswer>,
         ctx: &egui::Context,
     ) {
-        let answer = apply.as_ref().map(|(n, groups, ..)| (*n, groups.clone()));
+        let answer = apply.as_ref().map(|a| (a.n, a.groups.clone()));
         let heard = self.calling.as_ref().is_none_or(|c| c.heard);
         // (Place needs an image, which its availability sees to; a call is answered still.)
         let Some(target) = self.active_doc else {
@@ -603,44 +612,62 @@ impl AppState {
         };
         let then: crate::opening::Then = Box::new(move |st: &mut AppState, read| {
             st.show_doc(target);
-            let placed = match read.into_iter().next() {
-                Some((path, Ok(crate::opening::ReadFile::Image(imported)))) => {
-                    st.place_imported(&path, *imported, name.as_deref(), print_size, apply.is_some())
-                }
-                Some((path, Ok(crate::opening::ReadFile::Native(_)))) => Err(format!(
-                    "{} is an Opal Studio file: Place takes PNG and JPEG images.",
-                    crate::state::file_title(&path)
-                )),
-                Some((_, Err(why))) => Err(why),
-                None => Err("Nothing was read.".to_owned()),
-            };
-            match (placed, apply) {
-                (Ok(warnings), Some((_, _, place, into))) => {
-                    // A notification's answer nobody reads: what placing says goes to the user.
-                    let notes = if heard {
-                        warnings.into_iter().map(|w| format!("Placed: {w}")).collect()
-                    } else {
-                        for w in warnings {
-                            st.message(MessageKind::Warning, "Placed", w);
-                        }
-                        Vec::new()
-                    };
-                    st.apply_box(&place, into).map(|v| crate::api::with_notes(v, notes))
-                }
-                (Err(why), Some(_)) => Err(format!("place: {why}")),
-                (Ok(warnings), None) => {
-                    for w in warnings {
-                        st.message(MessageKind::Warning, "Placed", w);
-                    }
-                    Ok(json!({}))
-                }
-                (Err(why), None) => {
-                    st.message(MessageKind::Error, "Could not place the image", why);
-                    Ok(json!({}))
-                }
-            }
+            let layer = apply.as_ref().and_then(|a| a.layer);
+            // Drawn into, or put above, the layer the call named, if it did.
+            let placed = st.standing_in(target, layer, |st| st.place_read(read, name, print_size, apply, heard));
+            placed.map_err(|why| format!("place: {why}")).and_then(|placed| placed)
         });
         self.read_then(vec![path], Some(target), answer, false, then, ctx);
+    }
+
+    /// Places the file `read` (see [`place_later`](Self::place_later)) in the active image,
+    /// called `name` (or after the file), at its print size if `print_size`; then `apply` (a
+    /// script's call, `heard` unless a notification), answered with what applying gives. Else
+    /// tells the user what should be said.
+    fn place_read(
+        &mut self,
+        read: crate::opening::Read,
+        name: Option<String>,
+        print_size: bool,
+        apply: Option<PlaceAnswer>,
+        heard: bool,
+    ) -> Result<Value, String> {
+        let placed = match read.into_iter().next() {
+            Some((path, Ok(crate::opening::ReadFile::Image(imported)))) => {
+                self.place_imported(&path, *imported, name.as_deref(), print_size, apply.is_some())
+            }
+            Some((path, Ok(crate::opening::ReadFile::Native(_)))) => Err(format!(
+                "{} is an Opal Studio file: Place takes PNG and JPEG images.",
+                crate::state::file_title(&path)
+            )),
+            Some((_, Err(why))) => Err(why),
+            None => Err("Nothing was read.".to_owned()),
+        };
+        match (placed, apply) {
+            (Ok(warnings), Some(PlaceAnswer { place, into, .. })) => {
+                // A notification's answer nobody reads: what placing says goes to the user.
+                let notes = if heard {
+                    warnings.into_iter().map(|w| format!("Placed: {w}")).collect()
+                } else {
+                    for w in warnings {
+                        self.message(MessageKind::Warning, "Placed", w);
+                    }
+                    Vec::new()
+                };
+                self.apply_box(&place, into).map(|v| crate::api::with_notes(v, notes))
+            }
+            (Err(why), Some(_)) => Err(format!("place: {why}")),
+            (Ok(warnings), None) => {
+                for w in warnings {
+                    self.message(MessageKind::Warning, "Placed", w);
+                }
+                Ok(json!({}))
+            }
+            (Err(why), None) => {
+                self.message(MessageKind::Error, "Could not place the image", why);
+                Ok(json!({}))
+            }
+        }
     }
 
     /// Opens the clipboard's image as a new image of its own size.
@@ -687,6 +714,18 @@ impl AppState {
 fn fit_scale(w: f64, h: f64, canvas: &opal_core::geom::IRect, fit_large: bool) -> f64 {
     let (cw, ch) = (canvas.width() as f64, canvas.height() as f64);
     if fit_large && (w > cw || h > ch) { (cw / w).min(ch / h) } else { 1.0 }
+}
+
+/// A script's call that a placed file answers: its number, the groups it is in (a script run,
+/// a step), which the placing's history state joins, where its box goes, whether it goes into
+/// the active layer, and the layer it goes by in place of the active one if the call named
+/// one (drawn into, or its new layer put above).
+pub struct PlaceAnswer {
+    pub n: u64,
+    pub groups: Vec<u64>,
+    pub place: crate::api::BoxArgs,
+    pub into: bool,
+    pub layer: Option<LayerId>,
 }
 
 /// Image files for tests.

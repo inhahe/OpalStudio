@@ -180,6 +180,14 @@ const LAYER: Param = Param {
     help: "The layer, by id: what it acts on, which leaves the layers selected as they are (select_layers chooses those).",
     otherwise: Otherwise::Now("the active layer"),
 };
+/// Where a new layer goes, in place of just above the active one.
+const ABOVE: Param = Param {
+    name: "above",
+    kind: Kind::Layer,
+    help: "The layer it goes just above (above the locked group that layer is in, if it is in one), by id, rather \
+           than the active one; which leaves the layers selected as they are, the new one not among them.",
+    otherwise: Otherwise::Now("the active layer (the top, with none active)"),
+};
 /// How a color sampler shows its colour.
 const SHOWN_AS: Param = Param {
     name: "shown_as",
@@ -376,8 +384,24 @@ const PASTE_DOCUMENT: Param = Param {
 const INTO_ACTIVE: Param = Param {
     name: "into_active",
     kind: Kind::Bool,
-    help: "Draw it into the pixels of the active layer (a plain, unlocked one) rather than onto a new layer.",
+    help: "Draw it into the pixels of the active layer (a plain, unlocked one), or of the one layer names, rather \
+           than onto a new layer.",
     otherwise: Otherwise::Value("false"),
+};
+/// The layer a paste or placed file is drawn into with into_active.
+const INTO_LAYER: Param = Param {
+    name: "layer",
+    kind: Kind::Layer,
+    help: "With into_active, the layer it is drawn into (a plain, unlocked one), by id, rather than the active one; \
+           which leaves the layers selected as they are.",
+    otherwise: Otherwise::Now("the active layer"),
+};
+/// Where the new layer of a paste or placed file goes.
+const PASTE_ABOVE: Param = Param {
+    help: "Unless into_active, the layer the new one goes just above (above the locked group that layer is in, if \
+           it is in one), by id, rather than the active one; which leaves the layers selected as they are, the new \
+           one not among them.",
+    ..ABOVE
 };
 
 /// Where Resize Canvas puts the old canvas in the new, by name, row by row: the one at `i` is
@@ -431,13 +455,21 @@ pub fn params(cmd: Cmd) -> Option<&'static [Param]> {
             help: "The file, by its absolute path: an Opal Studio file, a PNG or a JPEG.",
             otherwise: Otherwise::Required,
         }],
-        OpenAsLayers => &[Param {
-            name: "paths",
-            kind: Kind::Paths,
-            help: "The files, PNG or JPEG, by their absolute paths, the first the lowest layer: into the \
-                   active image, or a new one if none is open.",
-            otherwise: Otherwise::Required,
-        }],
+        OpenAsLayers => &[
+            Param {
+                name: "paths",
+                kind: Kind::Paths,
+                help: "The files, PNG or JPEG, by their absolute paths, the first the lowest layer: into the \
+                       active image, or a new one if none is open.",
+                otherwise: Otherwise::Required,
+            },
+            Param {
+                help: "The layer they go just above (above the locked group that layer is in, if it is in one), \
+                       by id, rather than the active one, in the active image; which leaves the layers selected as \
+                       they are, the new ones not among them.",
+                ..ABOVE
+            },
+        ],
         Save => &[DOCUMENT, HISTORY],
         SaveAs => &[
             DOCUMENT,
@@ -518,7 +550,7 @@ pub fn params(cmd: Cmd) -> Option<&'static [Param]> {
         StraightenLayers => &[DOCUMENT, LAYERS],
         ClearMeasurement | ClearColorSamplers => &[DOCUMENT],
         ResetColors | SwapColors => &[],
-        FillPrimary | FillSecondary => &[DOCUMENT],
+        FillPrimary | FillSecondary => &[DOCUMENT, LAYER],
         Trim => &[
             DOCUMENT,
             Param {
@@ -540,7 +572,9 @@ pub fn params(cmd: Cmd) -> Option<&'static [Param]> {
             Param { name: "left", kind: Kind::Bool, help: "Trim the left.", otherwise: Otherwise::Value("true") },
             Param { name: "right", kind: Kind::Bool, help: "Trim the right.", otherwise: Otherwise::Value("true") },
         ],
-        Undo | Redo | Copy | CopyMerged | MergeVisible | StampVisible | Flatten | CropToContent | RevealAll
+        Copy => &[DOCUMENT, LAYERS],
+        StampVisible => &[DOCUMENT, ABOVE],
+        Undo | Redo | CopyMerged | MergeVisible | Flatten | CropToContent | RevealAll
         | RotateCw | RotateCcw | Rotate180 | FlipHorizontal | FlipVertical | ReapplyAllPlacements | SelectAll
         | Deselect | Reselect | InvertSelection | CropToSelection => &[DOCUMENT],
         SelectLayerPixels => &[DOCUMENT, LAYER, COMBINE],
@@ -613,6 +647,7 @@ pub fn params(cmd: Cmd) -> Option<&'static [Param]> {
         NewLayer | NewGroup => &[
             DOCUMENT,
             Param { name: "name", kind: Kind::Text, help: "Its name.", otherwise: Otherwise::Now("a numbered one") },
+            ABOVE,
         ],
         Duplicate | LayerViaCopy | LayerViaCut | GroupLayers | DeleteLayer | MergeSelected | Rasterize
         | BringToFront | SendToBack | ReverseLayers | TransformAgain | TransformAgainCopy => &[DOCUMENT, LAYERS],
@@ -733,6 +768,8 @@ pub fn params(cmd: Cmd) -> Option<&'static [Param]> {
             FROM_LAYER,
             FROM_ANCHOR,
             INTO_ACTIVE,
+            INTO_LAYER,
+            PASTE_ABOVE,
             UNIT,
         ],
         PasteInPlace => &[
@@ -747,6 +784,8 @@ pub fn params(cmd: Cmd) -> Option<&'static [Param]> {
             FROM_LAYER,
             FROM_ANCHOR,
             INTO_ACTIVE,
+            INTO_LAYER,
+            PASTE_ABOVE,
             UNIT,
         ],
         Place => &[
@@ -781,6 +820,8 @@ pub fn params(cmd: Cmd) -> Option<&'static [Param]> {
             FROM_LAYER,
             FROM_ANCHOR,
             INTO_ACTIVE,
+            INTO_LAYER,
+            PASTE_ABOVE,
             UNIT,
         ],
         SaveSelection => &[
@@ -1582,8 +1623,9 @@ const CHANGES: &[(&str, &str, &[Param])] = &[
     ),
     (
         "put_pixels",
-        "Puts pixels into an image, at a place on its canvas: as a new layer above the active one, or into a pixel \
-     layer, replacing its pixels there. They come in shared memory the caller made, or in base64.",
+        "Puts pixels into an image, at a place on its canvas: as a new layer above the active one (or the one \
+         above names), or into a pixel layer, replacing its pixels there. They come in shared memory the caller \
+         made, or in base64.",
         &[
             DOCUMENT,
             Param {
@@ -1624,6 +1666,12 @@ const CHANGES: &[(&str, &str, &[Param])] = &[
                 kind: Kind::Text,
                 help: "The new layer's name.",
                 otherwise: Otherwise::Now("a numbered one"),
+            },
+            Param {
+                help: "For a new layer (not with layer), the layer it goes just above (above the locked group that \
+                       layer is in, if it is in one), by id, rather than the active one; which leaves the layers \
+                       selected as they are.",
+                ..ABOVE
             },
         ],
     ),
@@ -1668,9 +1716,9 @@ const CHANGES: &[(&str, &str, &[Param])] = &[
         "select_layers",
         "Selects layers in the Layers panel, as clicking them there does, one of them the active layer: the one \
          paint, bucket_fill, magic_wand (sampling the layer), fill_primary, fill_secondary, a paste into_active and \
-         the commands given no layer act on, and new layers go above. Naming layers in other calls leaves the \
-         selection as it is; this is how a script chooses it. Not a step of history (no layer selection is). \
-         Answers with the layers selected and the active one.",
+         the commands given no layer act on, and new layers go above, when the call names none (layer, layers or \
+         above). Naming layers in a call leaves the selection as it is; this is how a script chooses it for the \
+         user. Not a step of history (no layer selection is). Answers with the layers selected and the active one.",
         &[
             DOCUMENT,
             Param {
@@ -1738,11 +1786,12 @@ const CHANGES: &[(&str, &str, &[Param])] = &[
     ),
     (
         "paint",
-        "Paints a stroke through points on the active layer with the primary color, as the Brush does (or \
-         erases, as the Eraser does): within the selection, if anything is selected; one history state. The \
-         tip as the tool's settings say, unless given.",
+        "Paints a stroke through points on the active layer (or the one named) with the primary color, as the \
+         Brush does (or erases, as the Eraser does): within the selection, if anything is selected; one history \
+         state. The tip as the tool's settings say, unless given.",
         &[
             DOCUMENT,
+            LAYER,
             Param {
                 name: "points",
                 kind: Kind::Points { min: 1 },
@@ -1790,11 +1839,12 @@ const CHANGES: &[(&str, &str, &[Param])] = &[
     ),
     (
         "bucket_fill",
-        "Fills what is like the pixel at x, y with the primary color, on the active layer, as the Fill tool \
-         does: the pixels within the tolerance of its color wholly, those across the softness beyond it in \
-         part, joined to it or anywhere, on the canvas and within the selection. One history state.",
+        "Fills what is like the pixel at x, y with the primary color, on the active layer (or the one named), as \
+         the Fill tool does: the pixels within the tolerance of its color wholly, those across the softness \
+         beyond it in part, joined to it or anywhere, on the canvas and within the selection. One history state.",
         &[
             DOCUMENT,
+            LAYER,
             Param {
                 name: "x",
                 kind: Kind::Number { min: f64::MIN, max: f64::MAX },
@@ -1830,7 +1880,7 @@ const CHANGES: &[(&str, &str, &[Param])] = &[
             Param {
                 name: "sample",
                 kind: Kind::Choice(&["layer", "image"]),
-                help: "What decides which pixels are like it: the active layer as it would show alone (a pasted \
+                help: "What decides which pixels are like it: the layer filled as it would show alone (a pasted \
                        image kept whole too), or the image as it shows.",
                 otherwise: Otherwise::Now("the Fill tool's"),
             },
@@ -1846,10 +1896,17 @@ const CHANGES: &[(&str, &str, &[Param])] = &[
         "magic_wand",
         "Selects the pixels like the one at x, y, as the Magic Wand does: those within the tolerance of its \
          color wholly, those across the softness beyond it in part, joined to it or anywhere, judged by the \
-         active layer as it would show alone or by the image as it shows. Answers with what is selected \
-         then, as the selection query does.",
+         active layer (or the one named) as it would show alone or by the image as it shows. Answers with what \
+         is selected then, as the selection query does.",
         &[
             DOCUMENT,
+            Param {
+                name: "layer",
+                kind: Kind::Layer,
+                help: "The layer judged by, by id, rather than the active one (sample \"layer\", which naming it \
+                       chooses unless sample is given); which leaves the layers selected as they are.",
+                otherwise: Otherwise::Now("the active layer"),
+            },
             Param {
                 name: "x",
                 kind: Kind::Number { min: f64::MIN, max: f64::MAX },
@@ -1885,9 +1942,9 @@ const CHANGES: &[(&str, &str, &[Param])] = &[
             Param {
                 name: "sample",
                 kind: Kind::Choice(&["layer", "image"]),
-                help: "What decides which pixels are like it: the active layer as it would show alone, or the image \
-                       as it shows.",
-                otherwise: Otherwise::Now("the Magic Wand's"),
+                help: "What decides which pixels are like it: the active layer (or the one named) as it would show \
+                       alone, or the image as it shows.",
+                otherwise: Otherwise::Now("the Magic Wand's; \"layer\" if a layer is named"),
             },
             Param {
                 name: "sample_size",
@@ -2468,6 +2525,10 @@ impl Args {
 
     fn layer(&self) -> Option<LayerId> {
         self.opt_int("layer").map(|l| LayerId(l as u64))
+    }
+
+    fn above(&self) -> Option<LayerId> {
+        self.opt_int("above").map(|l| LayerId(l as u64))
     }
 
     fn layers(&self) -> Option<Vec<LayerId>> {
@@ -3054,7 +3115,14 @@ impl AppState {
     /// the layers stay as the change left them (a merge's result selected, say).
     pub(crate) fn layers_back(&mut self, call: &Calling) {
         let (Some(id), Some((_, views))) = (call.layers_back, &call.view) else { return };
-        let Some((_, (active, selected))) = views.iter().find(|(d, _)| *d == id) else { return };
+        let Some((_, theirs)) = views.iter().find(|(d, _)| *d == id) else { return };
+        self.select_again(id, theirs);
+    }
+
+    /// Selects again in image `id` the layers `theirs` says were selected (and makes its
+    /// active one active again): those no longer there left out; if none of them is, the
+    /// layers stay as they are.
+    fn select_again(&mut self, id: DocId, (active, selected): &(Option<LayerId>, std::collections::HashSet<LayerId>)) {
         let Some(d) = self.doc_mut(id) else { return };
         let there = |l: &LayerId| d.doc().layer(*l).is_some();
         let kept: std::collections::HashSet<LayerId> = selected.iter().copied().filter(there).collect();
@@ -3069,6 +3137,28 @@ impl AppState {
         {
             d.make_active(top);
         }
+    }
+
+    /// Does `work` with layer `layer` of image `id` the active one in place of the user's (the
+    /// layer a call named for what is put in once read, when the call has returned: a paste, a
+    /// file placed or opened as layers, pixels), the user's layers selected again after it; or
+    /// with the layers as they are, given none. Why not, if that layer is no longer there.
+    pub(crate) fn standing_in<T>(
+        &mut self,
+        id: DocId,
+        layer: Option<LayerId>,
+        work: impl FnOnce(&mut AppState) -> T,
+    ) -> Result<T, String> {
+        let Some(layer) = layer else { return Ok(work(self)) };
+        let d = self.doc_mut(id).ok_or("The image was closed meanwhile.")?;
+        if d.doc().layer(layer).is_none() {
+            return Err(format!("There is no layer {} in the image (it was removed meanwhile).", layer.0));
+        }
+        let theirs = d.layer_selection_state();
+        d.select_layers(&[layer], layer);
+        let done = work(self);
+        self.select_again(id, &theirs);
+        Ok(done)
     }
 
     /// Puts the user back on image `id`, if it is open still, as a call refused after the
@@ -3280,7 +3370,10 @@ impl AppState {
                 Err(why) => return now(Err(why)),
             }
         }
-        if let Err(why) = self.target(args) {
+        // What is put in once read (a paste, a file placed or opened as layers), once the call has
+        // returned, takes the layer it goes by with it instead (`standing_in`).
+        let read_later = pastes || matches!(cmd, Cmd::Place | Cmd::OpenAsLayers);
+        if !read_later && let Err(why) = self.target(args) {
             return now(Err(why));
         }
         // Aligning goes by what the call says it aligns to, not by the Move tool's setting.
@@ -3319,9 +3412,12 @@ impl AppState {
                     .filter_map(Value::as_str)
                     .map(PathBuf::from)
                     .collect();
+                if let Err(why) = self.layer_there(None, args.above()) {
+                    return now(Err(format!("open_as_layers: {why}")));
+                }
                 let n = self.later_answer();
                 let groups = self.active().map(|d| d.groups.clone()).unwrap_or_default();
-                self.open_as_layers_later(paths, Some((n, groups)), ctx);
+                self.open_as_layers_later(paths, Some((n, groups)), args.above(), ctx);
                 Reply::Later(n)
             }
             Cmd::Open => {
@@ -3514,18 +3610,19 @@ impl AppState {
                         Err(why) => return now(Err(why)),
                     },
                 };
+                let name = snake(&format!("{cmd:?}"));
+                let into_active = args.flag("into_active") == Some(true);
+                let layer = match self.stand_in(target, args, into_active) {
+                    Ok(layer) => layer,
+                    Err(why) => return now(Err(format!("{name}: {why}"))),
+                };
                 let groups = target.and_then(|t| self.doc(t)).map(|d| d.groups.clone()).unwrap_or_default();
                 let place = match BoxArgs::of(args, params, target.and_then(|t| self.doc(t)).map(|d| d.history.doc())) {
                     Ok(place) => place,
-                    Err(why) => return now(Err(format!("{}: {why}", snake(&format!("{cmd:?}"))))),
+                    Err(why) => return now(Err(format!("{name}: {why}"))),
                 };
                 self.next_answer += 1;
-                let answer = crate::state::PasteAnswer {
-                    n: self.next_answer,
-                    place,
-                    into_active: args.flag("into_active") == Some(true),
-                    groups,
-                };
+                let answer = crate::state::PasteAnswer { n: self.next_answer, place, into_active, layer, groups };
                 let n = answer.n;
                 self.paste_answering(cmd == Cmd::PasteInPlace, target, Some(answer), ctx);
                 // Answered at once if the clipboard was read at once, else once it is.
@@ -3540,9 +3637,14 @@ impl AppState {
                 let print_size =
                     args.flag("print_size").unwrap_or_else(|| self.prefs.bool("transform.place_print_size"));
                 let into = args.flag("into_active") == Some(true);
+                let layer = match self.stand_in(self.active_doc, args, into) {
+                    Ok(layer) => layer,
+                    Err(why) => return now(Err(format!("place: {why}"))),
+                };
                 let n = self.later_answer();
                 let groups = self.active().map(|d| d.groups.clone()).unwrap_or_default();
-                self.place_later(args.path("path"), name, print_size, Some((n, groups, place, into)), ctx);
+                let apply = crate::paste::PlaceAnswer { n, groups, place, into, layer };
+                self.place_later(args.path("path"), name, print_size, Some(apply), ctx);
                 Reply::Later(n)
             }
             Cmd::Transform => {
@@ -3664,14 +3766,14 @@ impl AppState {
     }
 
     /// Makes the layers `args` names the selected ones (the first named the active one, or
-    /// the one `layer` names), so that the command acts on them: each must be in the active
-    /// image. The user's are selected again once the change is made (see
-    /// [`layers_back`](Self::layers_back)).
+    /// the one `layer` names, or `above`, which a new layer goes above), so that the command
+    /// acts on them: each must be in the active image. The user's are selected again once the
+    /// change is made (see [`layers_back`](Self::layers_back)).
     fn target(&mut self, args: &Args) -> Result<(), String> {
-        let ids = match (args.layer(), args.layers()) {
-            (Some(one), _) => vec![one],
-            (None, Some(many)) => many,
-            (None, None) => return Ok(()),
+        let ids = match (args.layer(), args.layers(), args.above()) {
+            (Some(one), ..) | (None, None, Some(one)) => vec![one],
+            (None, Some(many), _) => many,
+            (None, None, None) => return Ok(()),
         };
         let d = self.active_mut().ok_or("No image is open.")?;
         if let Some(missing) = ids.iter().find(|id| d.doc().layer(**id).is_none()) {
@@ -3683,6 +3785,36 @@ impl AppState {
             c.layers_back = Some(id);
         }
         Ok(())
+    }
+
+    /// The layer a paste or a placed file goes by in place of the active one, as `args` name it
+    /// (`layer`, drawn into with `into_active`; else `above`, which its new layer goes just
+    /// above), if they name one, in image `id`: why not, if they name it for the other way, or
+    /// it is not there.
+    fn stand_in(&self, id: Option<DocId>, args: &Args, into_active: bool) -> Result<Option<LayerId>, String> {
+        let layer = match (args.layer(), args.above(), into_active) {
+            (Some(_), _, false) => {
+                return Err("layer names the one into_active draws into; above says where a new layer goes.".into());
+            }
+            (_, Some(_), true) => {
+                return Err("above says where a new layer goes, which into_active makes none of; layer names the \
+                            one drawn into."
+                    .into());
+            }
+            (layer, above, _) => layer.or(above),
+        };
+        self.layer_there(id, layer)?;
+        Ok(layer)
+    }
+
+    /// Whether `layer`, if one is named, is in image `id` (else the active one): why not, if not.
+    fn layer_there(&self, id: Option<DocId>, layer: Option<LayerId>) -> Result<(), String> {
+        let Some(layer) = layer else { return Ok(()) };
+        let d = id.or(self.active_doc).and_then(|id| self.doc(id)).ok_or("No image is open.")?;
+        match d.doc().layer(layer) {
+            Some(_) => Ok(()),
+            None => Err(format!("There is no layer {} in the image.", layer.0)),
+        }
     }
 
     /// Changes the metadata of the image `args` names as their `changes` say, as one history
@@ -3780,7 +3912,7 @@ impl AppState {
                 Some(p) if p.active.is_some() => d.toggle_paste_into_active(),
                 Some(_) => {
                     d.cancel_transform();
-                    return Err("There is no plain, unlocked active layer to put it into.".to_owned());
+                    return Err("There is no plain, unlocked active layer (or layer named) to put it into.".to_owned());
                 }
                 None => {}
             }
@@ -4062,6 +4194,7 @@ impl AppState {
     fn paint_by_args(&mut self, args: &Args) -> Result<Value, String> {
         let id = self.which(args)?;
         self.show_doc(id);
+        self.target(args).map_err(|why| format!("paint: {why}"))?;
         let erase = args.flag("erase") == Some(true);
         let tool = if erase { crate::tools::ToolId::Eraser } else { crate::tools::ToolId::Brush };
         let mut o = crate::paint_tool::Options::of(self, tool).expect("a tool that paints strokes");
@@ -4092,6 +4225,9 @@ impl AppState {
             Err(why) => return Reply::Now(Err(why)),
         };
         self.show_doc(id);
+        if let Err(why) = self.target(args) {
+            return Reply::Now(Err(format!("bucket_fill: {why}")));
+        }
         let mut o = crate::paint_tool::FillOptions::of(self.tool_settings(crate::tools::ToolId::Fill));
         o.like = given_likeness(args, o.like);
         o.contiguous = args.flag("contiguous").unwrap_or(o.contiguous);
@@ -4116,11 +4252,28 @@ impl AppState {
             Err(why) => return Reply::Now(Err(why)),
         };
         self.show_doc(id);
+        // A layer named is the one judged by.
+        match (args.layer(), args.text("sample")) {
+            (Some(_), Some("image")) => {
+                return Reply::Now(Err(
+                    "magic_wand: a layer is named to be judged by, and sample says the image is.".into()
+                ));
+            }
+            (Some(_), _) => {
+                if let Err(why) = self.target(args) {
+                    return Reply::Now(Err(format!("magic_wand: {why}")));
+                }
+            }
+            (None, _) => {}
+        }
         let mut o = crate::wand_tool::Options::of(self.tool_settings(crate::tools::ToolId::Wand));
         o.like = given_likeness(args, o.like);
         o.contiguous = args.flag("contiguous").unwrap_or(o.contiguous);
         if let Some(sample) = args.text("sample") {
             o.sample_image = sample == "image";
+        }
+        if args.layer().is_some() {
+            o.sample_image = false;
         }
         if let Some(side) = args.opt_number("sample_size") {
             match crate::color_match::sample_reach(side as u32).filter(|_| side.fract() == 0.0) {
@@ -4650,7 +4803,13 @@ impl AppState {
             Err(why) => return now(Err(why)),
         };
         let d = self.doc(id).expect("found");
-        let target = args.layer();
+        let (target, above) = (args.layer(), args.above());
+        if target.is_some() && above.is_some() {
+            return now(Err("put_pixels: layer names the one they go into, above where a new one goes: not both.".into()));
+        }
+        if let Err(why) = self.layer_there(Some(id), above) {
+            return now(Err(format!("put_pixels: {why}")));
+        }
         // Asked again once the pixels are ready: the layer may have changed meanwhile.
         if let Some(t) = target
             && let Err(why) = pixels_go_into(d.doc(), t)
@@ -4704,7 +4863,12 @@ impl AppState {
                     made(&raw)
                 }
             };
-            let finish: Finish = Box::new(move |st| put_pixels_now(st, id, target, rect, content, name, groups));
+            let finish: Finish = Box::new(move |st| {
+                match st.standing_in(id, above, |st| put_pixels_now(st, id, target, rect, content, name, groups)) {
+                    Ok(put) => put,
+                    Err(why) => Err(format!("put_pixels: {why}")),
+                }
+            });
             Ok(Made { done: Done::Finish(finish), keep: None })
         })
     }
@@ -5205,7 +5369,7 @@ mod tests {
              width: int | None = None, height: int | None = None, \
              format: Literal[\"srgb8\", \"srgb16\", \"linear\"] = \"srgb8\") -> Any: ...\n\
              \x20   def put_pixels(self, pixels: Any, document: int | None = None, layer: int | None = None, \
-             x: int = 0, y: int = 0, name: str | None = None) -> int: ...\n\
+             x: int = 0, y: int = 0, name: str | None = None, above: int | None = None) -> int: ...\n\
              \x20   def disconnect(self) -> None: ...\n\
              \x20   def __enter__(self) -> Editor: ...\n\
              \x20   def __exit__(self, *exc: Any) -> None: ...\n",
@@ -6583,6 +6747,126 @@ mod tests {
     }
 
     #[test]
+    fn a_layer_named_is_what_paint_fills_and_pastes_go_by_and_new_layers_go_above() {
+        use crate::clipboard::{Pasted, TestClipboard};
+        let _turn = crate::background::testing::turn();
+        let mut st = AppState::new();
+        st.edit_wait = std::time::Duration::ZERO;
+        let ctx = egui::Context::default();
+        // Answered, after as many frames as it takes (a paste read slowly, an edit, a write).
+        let done = |st: &mut AppState, name: &str, given: Value| -> Result<Value, String> {
+            let n = match st.call(name, &args(given), &ctx) {
+                Reply::Now(r) => return r,
+                Reply::Later(n) => n,
+            };
+            for _ in 0..1000 {
+                st.between_frames(false);
+                if let Some((_, r)) = st.answers().into_iter().find(|(m, _)| *m == n) {
+                    return r;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            panic!("{name} was never answered")
+        };
+        done(&mut st, "new", json!({ "width": 20, "height": 20, "background": "transparent" })).unwrap();
+        let bg = done(&mut st, "layers", json!({})).unwrap()[0]["layer"].as_u64().unwrap();
+        let new = |st: &mut AppState, name: &str| {
+            now(st, "new_layer", json!({ "name": name })).unwrap()["layer"].as_u64().unwrap()
+        };
+        let (a, b) = (new(&mut st, "a"), new(&mut st, "b"));
+        st.active_mut().unwrap().select_only(LayerId(b));
+        let chosen = |st: &AppState| {
+            let d = st.active().unwrap();
+            (d.selected_layers().iter().map(|l| l.0).collect::<Vec<_>>(), d.active_layer().map(|l| l.0))
+        };
+        let user = (vec![b], Some(b));
+        // Each layer's name, top first, and whether it holds anything (by id).
+        let names = |st: &mut AppState| -> Vec<String> {
+            let layers = now(st, "layers", json!({})).unwrap();
+            layers.as_array().unwrap().iter().map(|l| l["name"].as_str().unwrap().to_owned()).collect()
+        };
+        let holds = |st: &mut AppState, id: u64| -> bool {
+            let layers = now(st, "layers", json!({})).unwrap();
+            let l = layers.as_array().unwrap().iter().find(|l| l["layer"] == json!(id)).unwrap().clone();
+            !l["bounds"].is_null()
+        };
+        // Painted, filled and bucket-filled: on the layer named, the user's still chosen.
+        done(&mut st, "paint", json!({ "layer": a, "points": [[5, 5]], "size": 3 })).unwrap();
+        assert!(holds(&mut st, a) && !holds(&mut st, b), "painted elsewhere");
+        done(&mut st, "fill_primary", json!({ "layer": bg })).unwrap();
+        assert!(holds(&mut st, bg) && !holds(&mut st, b), "filled elsewhere");
+        done(&mut st, "bucket_fill", json!({ "layer": b, "x": 15, "y": 15 })).unwrap();
+        assert!(holds(&mut st, b), "not bucket-filled");
+        assert_eq!(chosen(&st), user, "painting or filling a layer named chose it");
+        now(&mut st, "undo", json!({})).unwrap();
+        // The wand judged by the layer named (its dab alone), the image refused with it.
+        let wand = done(&mut st, "magic_wand", json!({ "layer": a, "x": 5, "y": 5, "tolerance": 0 })).unwrap();
+        assert!(wand["bounds"][2].as_i64().is_some_and(|w| w < 10), "judged by more than the dab: {wand}");
+        let refused = now(&mut st, "magic_wand", json!({ "layer": a, "x": 5, "y": 5, "sample": "image" }));
+        assert!(refused.unwrap_err().contains("sample says the image"));
+        assert_eq!(chosen(&st), user, "the wand chose the layer it judged by");
+        now(&mut st, "deselect", json!({})).unwrap();
+        // New layers above the layer named, the user's still chosen.
+        now(&mut st, "new_layer", json!({ "name": "c", "above": bg })).unwrap();
+        assert_eq!(names(&mut st), ["b", "a", "c", "Background"]);
+        let pixel = base64(&[255, 0, 0, 255]);
+        let put = json!({ "above": a, "width": 1, "height": 1, "format": "srgb8", "data": pixel, "name": "put" });
+        done(&mut st, "put_pixels", put).unwrap();
+        assert_eq!(names(&mut st), ["b", "put", "a", "c", "Background"]);
+        done(&mut st, "stamp_visible", json!({ "above": bg })).unwrap();
+        assert_eq!(names(&mut st), ["b", "put", "a", "c", "Stamp", "Background"]);
+        assert_eq!(chosen(&st), user, "a new layer above another chose it");
+        // Copied from the layer named.
+        done(&mut st, "copy", json!({ "layers": [a] })).unwrap();
+        assert_eq!(chosen(&st), user, "copying a layer named chose it");
+        // A paste read slowly, put above the layer named (or into it) once read.
+        let px = vec![opal_core::tile::pixel_from_f32([0.0, 0.0, 1.0, 1.0]); 4];
+        let image = || Pasted {
+            width: 2,
+            height: 2,
+            image: RasterImage::from_pixels(2, 2, &px),
+            from: None,
+            resolution: None,
+            warnings: Vec::new(),
+        };
+        st.clipboard = Box::new(TestClipboard { image: Some(image()), slow: true, ..Default::default() });
+        done(&mut st, "paste", json!({ "above": bg })).unwrap();
+        assert_eq!(names(&mut st), ["b", "put", "a", "c", "Stamp", "Pasted image", "Background"]);
+        st.clipboard = Box::new(TestClipboard { image: Some(image()), slow: true, ..Default::default() });
+        let into = done(&mut st, "paste", json!({ "into_active": true, "layer": b, "x": 0, "y": 0 })).unwrap();
+        assert_eq!(into["layer"], json!(b), "{into}");
+        assert_eq!(names(&mut st).len(), 7, "a layer was made");
+        let wrong = now(&mut st, "paste", json!({ "layer": b })).unwrap_err();
+        assert!(wrong.contains("into_active draws into"), "{wrong}");
+        let wrong = now(&mut st, "paste", json!({ "above": b, "into_active": true })).unwrap_err();
+        assert!(wrong.contains("where a new layer goes"), "{wrong}");
+        // A file placed, and files opened as layers, above the layer named.
+        let dir = scratch();
+        let path = png_in(&dir, "strip.png", 4, 2);
+        done(&mut st, "place", json!({ "path": path, "above": a, "name": "placed" })).unwrap();
+        assert_eq!(names(&mut st)[2..4], ["placed", "a"]);
+        let c = c_of(&mut st);
+        done(&mut st, "open_as_layers", json!({ "paths": [path], "above": c })).unwrap();
+        assert_eq!(names(&mut st)[4..6], ["strip", "c"]);
+        assert_eq!(chosen(&st), user, "pasting, placing or opening above a layer chose it");
+        // A layer not there is refused.
+        let gone = now(&mut st, "fill_primary", json!({ "layer": 9999 })).unwrap_err();
+        assert!(gone.contains("no layer 9999"), "{gone}");
+        let gone = now(&mut st, "new_layer", json!({ "above": 9999 })).unwrap_err();
+        assert!(gone.contains("no layer 9999"), "{gone}");
+        assert_eq!(chosen(&st), user);
+        // Given none, as in the window: the new layer goes above the active one, and is chosen.
+        let made = now(&mut st, "new_layer", json!({})).unwrap()["layer"].as_u64().unwrap();
+        assert_eq!(chosen(&st), (vec![made], Some(made)));
+    }
+
+    /// The id of the layer called "c" in the active image.
+    fn c_of(st: &mut AppState) -> u64 {
+        let layers = now(st, "layers", json!({})).unwrap();
+        layers.as_array().unwrap().iter().find(|l| l["name"] == json!("c")).unwrap()["layer"].as_u64().unwrap()
+    }
+
+    #[test]
     fn scripts_set_layers_settings_as_the_layers_panel_does_and_move_them_anywhere() {
         let mut st = AppState::new();
         now(&mut st, "new", json!({ "width": 30, "height": 30 })).unwrap();
@@ -7059,7 +7343,7 @@ mod tests {
         // Into the active layer, if it can take it; else refused, and no box left open.
         now(&mut st, "new_group", json!({})).unwrap();
         let refused = call(&mut st, "place", json!({ "path": path, "into_active": true })).unwrap_err();
-        assert!(refused.contains("no plain, unlocked active layer"), "{refused}");
+        assert!(refused.contains("no plain, unlocked active layer (or layer named)"), "{refused}");
         assert!(st.active().unwrap().transform.is_none(), "the refused box was left open");
         let missing = call(&mut st, "place", json!({ "path": format!("{path}.gone") })).unwrap_err();
         assert!(missing.starts_with("place:"), "{missing}");

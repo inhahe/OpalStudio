@@ -383,7 +383,7 @@ mod tests {
         let mut st = AppState::new();
         let ctx = egui::Context::default();
         let path = png("layers-new.png");
-        st.open_as_layers_later(vec![path.clone()], None, &ctx);
+        st.open_as_layers_later(vec![path.clone()], None, None, &ctx);
         // An image made meanwhile: the user's work, which the layers stay out of.
         st.create_image(&NewImage { width: 40, height: 30, background: Background::White, resolution: 72.0 });
         let made = st.active_doc.unwrap();
@@ -449,7 +449,13 @@ mod tests {
     fn a_place_asked_for_with_no_image_open_is_answered() {
         let mut st = AppState::new();
         let ctx = egui::Context::default();
-        let apply = Some((3, Vec::new(), crate::api::BoxArgs::default(), false));
+        let apply = Some(crate::paste::PlaceAnswer {
+            n: 3,
+            groups: Vec::new(),
+            place: crate::api::BoxArgs::default(),
+            into: false,
+            layer: None,
+        });
         let path = png("nowhere.png");
         st.place_later(path.clone(), None, false, apply, &ctx);
         std::fs::remove_file(&path).ok();

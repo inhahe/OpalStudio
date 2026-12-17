@@ -3418,18 +3418,25 @@ server. Both rest on one language-neutral API.
   tells as information) as its failure, a warning or a status-bar notice as its `notes`;
   for a notification, which no one answers, it is told in a dialog after all. A refused
   call leaves the user's active image and selection as they were; one that would change
-  nothing (hiding a hidden layer) records nothing. Layers a call names (`layers`, `layer`)
-  are what it acts on, not a choice of the user's: they are selected for the command to act
-  on them (`AppState::target`), and once its change is made (an edit it began, once
+  nothing (hiding a hidden layer) records nothing. Layers a call names (`layers`, `layer`,
+  and `above`, the one a new layer goes just above) are what it acts on, not a choice of the
+  user's: every command that would act on the active layer takes one in its place (`paint`,
+  `bucket_fill`, `magic_wand`'s layer judged by, the fills, `copy`'s `layers`; a paste's or a
+  placed file's `layer` drawn into with `into_active`, else its `above`; `above` for
+  `new_layer`, `new_group`, `stamp_visible`, `open_as_layers` and `put_pixels`). They are
+  selected for the command to act on them (`AppState::target`); what is put in once read, after
+  the call has returned (a paste, a file placed or opened as layers, pixels), takes the layer
+  with it and has it stand in for the active one only as it is put in (`AppState::standing_in`,
+  refused if it has gone meanwhile). Once its change is made (an edit it began, once
   applied) the layers the user had selected in that image are selected again, its active
   layer active again (`AppState::layers_back`; those it removed left out, the topmost left
   made active; if it removed all of them, as a merge of them does, what it selected
   stays). An edit it began that comes to nothing (refused, or cancelled) gives the layers
   back too (`AppState::view_back`). It answers with the layers it acted on or made, taken before. A call naming none
   acts on the user's selection and leaves it as the command does in the window (a copy
-  made selected). A script chooses the selection itself with `select_layers` (the layers,
-  and which is active: what `paint`, `bucket_fill`, the fills, a paste into the active
-  layer and new layers go by), as clicking in the panel does. A save, export or copy is answered once
+  made selected). A script chooses the user's selection itself with `select_layers` (the
+  layers, and which is active: what the commands go by when the call names no layer), as
+  clicking in the panel does. A save, export or copy is answered once
   written. Paths must be absolute (the Python package makes them so against the current
   folder, as Python's `open` would); a save or export over a file already there needs
   `overwrite`, Save As adds `.opal` as its dialog does, and an export given one side gets

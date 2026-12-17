@@ -394,12 +394,14 @@ impl AppState {
 }
 
 /// An API call a paste answers: its number, where it puts the box, whether it goes into
-/// the active layer, and the call's groups (a script run, a step), which the paste's
-/// history state joins.
+/// the active layer, the layer it goes by in place of the active one if the call named one
+/// (drawn into, or its new layer put above), and the call's groups (a script run, a step),
+/// which the paste's history state joins.
 pub struct PasteAnswer {
     pub n: u64,
     pub place: crate::api::BoxArgs,
     pub into_active: bool,
+    pub layer: Option<opal_core::document::LayerId>,
     pub groups: Vec<u64>,
 }
 

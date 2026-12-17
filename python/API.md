@@ -134,6 +134,7 @@ Copy the selected layers, as they look, to the clipboard.
 | Parameter | Kind | |
 |---|---|---|
 | `document` | document | The image, by id. Default: the active image. |
+| `layers` | layers | The layers, by id: what it acts on, which leaves the layers selected as they are (select_layers chooses those). Default: the selected layers. |
 
 ### `copy_merged`
 
@@ -159,7 +160,9 @@ Paste the image on the clipboard, then place and size it. The box is applied at 
 | `anchor` | `top-left`, `top`, `top-right`, `left`, `center`, `right`, `bottom-left`, `bottom`, `bottom-right` | Which point of the box x and y give, and what a size or angle given scales and turns it about (a rectangle given with width and height is placed by its same point). Default: "top-left". |
 | `from_layer` | layer | A layer x and y count from (from a point of the bounds of what it holds, as from_anchor says), rather than from the canvas. Held where it is when the call begins (a layer moved counts from where it was). The layers placed remember x and y counted so, plain numbers too (as they remember expressions naming the image): once that layer has moved, reapply_placement puts them where they say again. Default: the canvas. |
 | `from_anchor` | `top-left`, `top`, `top-right`, `left`, `center`, `right`, `bottom-left`, `bottom`, `bottom-right` | Which point of the canvas (or of from_layer) x and y count from. Default: "top-left". |
-| `into_active` | bool | Draw it into the pixels of the active layer (a plain, unlocked one) rather than onto a new layer. Default: false. |
+| `into_active` | bool | Draw it into the pixels of the active layer (a plain, unlocked one), or of the one layer names, rather than onto a new layer. Default: false. |
+| `layer` | layer | With into_active, the layer it is drawn into (a plain, unlocked one), by id, rather than the active one; which leaves the layers selected as they are. Default: the active layer. |
+| `above` | layer | Unless into_active, the layer the new one goes just above (above the locked group that layer is in, if it is in one), by id, rather than the active one; which leaves the layers selected as they are, the new one not among them. Default: the active layer (the top, with none active). |
 | `unit` | `px`, `pt`, `pc`, `in`, `ft`, `yd`, `mm`, `cm`, `m` | What the lengths given as plain numbers are in: pixels, points, picas, inches, feet, yards, millimeters, centimeters or meters, converted at the image's resolution. A length can also be given as text with a unit of its own: "8.5in", "21 cm". Default: "px". |
 
 ### `paste_in_place`
@@ -178,7 +181,9 @@ Paste where the copy came from. The box is applied at once: it starts at the ima
 | `anchor` | `top-left`, `top`, `top-right`, `left`, `center`, `right`, `bottom-left`, `bottom`, `bottom-right` | Which point of the box x and y give, and what a size or angle given scales and turns it about (a rectangle given with width and height is placed by its same point). Default: "top-left". |
 | `from_layer` | layer | A layer x and y count from (from a point of the bounds of what it holds, as from_anchor says), rather than from the canvas. Held where it is when the call begins (a layer moved counts from where it was). The layers placed remember x and y counted so, plain numbers too (as they remember expressions naming the image): once that layer has moved, reapply_placement puts them where they say again. Default: the canvas. |
 | `from_anchor` | `top-left`, `top`, `top-right`, `left`, `center`, `right`, `bottom-left`, `bottom`, `bottom-right` | Which point of the canvas (or of from_layer) x and y count from. Default: "top-left". |
-| `into_active` | bool | Draw it into the pixels of the active layer (a plain, unlocked one) rather than onto a new layer. Default: false. |
+| `into_active` | bool | Draw it into the pixels of the active layer (a plain, unlocked one), or of the one layer names, rather than onto a new layer. Default: false. |
+| `layer` | layer | With into_active, the layer it is drawn into (a plain, unlocked one), by id, rather than the active one; which leaves the layers selected as they are. Default: the active layer. |
+| `above` | layer | Unless into_active, the layer the new one goes just above (above the locked group that layer is in, if it is in one), by id, rather than the active one; which leaves the layers selected as they are, the new one not among them. Default: the active layer (the top, with none active). |
 | `unit` | `px`, `pt`, `pc`, `in`, `ft`, `yd`, `mm`, `cm`, `m` | What the lengths given as plain numbers are in: pixels, points, picas, inches, feet, yards, millimeters, centimeters or meters, converted at the image's resolution. A length can also be given as text with a unit of its own: "8.5in", "21 cm". Default: "px". |
 
 ### `place`
@@ -200,7 +205,9 @@ Place an image file into this image, then position and size it. The box is appli
 | `anchor` | `top-left`, `top`, `top-right`, `left`, `center`, `right`, `bottom-left`, `bottom`, `bottom-right` | Which point of the box x and y give, and what a size or angle given scales and turns it about (a rectangle given with width and height is placed by its same point). Default: "top-left". |
 | `from_layer` | layer | A layer x and y count from (from a point of the bounds of what it holds, as from_anchor says), rather than from the canvas. Held where it is when the call begins (a layer moved counts from where it was). The layers placed remember x and y counted so, plain numbers too (as they remember expressions naming the image): once that layer has moved, reapply_placement puts them where they say again. Default: the canvas. |
 | `from_anchor` | `top-left`, `top`, `top-right`, `left`, `center`, `right`, `bottom-left`, `bottom`, `bottom-right` | Which point of the canvas (or of from_layer) x and y count from. Default: "top-left". |
-| `into_active` | bool | Draw it into the pixels of the active layer (a plain, unlocked one) rather than onto a new layer. Default: false. |
+| `into_active` | bool | Draw it into the pixels of the active layer (a plain, unlocked one), or of the one layer names, rather than onto a new layer. Default: false. |
+| `layer` | layer | With into_active, the layer it is drawn into (a plain, unlocked one), by id, rather than the active one; which leaves the layers selected as they are. Default: the active layer. |
+| `above` | layer | Unless into_active, the layer the new one goes just above (above the locked group that layer is in, if it is in one), by id, rather than the active one; which leaves the layers selected as they are, the new one not among them. Default: the active layer (the top, with none active). |
 | `unit` | `px`, `pt`, `pc`, `in`, `ft`, `yd`, `mm`, `cm`, `m` | What the lengths given as plain numbers are in: pixels, points, picas, inches, feet, yards, millimeters, centimeters or meters, converted at the image's resolution. A length can also be given as text with a unit of its own: "8.5in", "21 cm". Default: "px". |
 
 ### `open_as_layers`
@@ -210,6 +217,7 @@ Open image files as layers of this image, one each.
 | Parameter | Kind | |
 |---|---|---|
 | `paths` (required) | paths | The files, PNG or JPEG, by their absolute paths, the first the lowest layer: into the active image, or a new one if none is open. |
+| `above` | layer | The layer they go just above (above the locked group that layer is in, if it is in one), by id, rather than the active one, in the active image; which leaves the layers selected as they are, the new ones not among them. Default: the active layer (the top, with none active). |
 
 ### `transform`
 
@@ -273,6 +281,7 @@ Add an empty layer above the active one.
 |---|---|---|
 | `document` | document | The image, by id. Default: the active image. |
 | `name` | text | Its name. Default: a numbered one. |
+| `above` | layer | The layer it goes just above (above the locked group that layer is in, if it is in one), by id, rather than the active one; which leaves the layers selected as they are, the new one not among them. Default: the active layer (the top, with none active). |
 
 ### `new_group`
 
@@ -282,6 +291,7 @@ Add a group to hold layers.
 |---|---|---|
 | `document` | document | The image, by id. Default: the active image. |
 | `name` | text | Its name. Default: a numbered one. |
+| `above` | layer | The layer it goes just above (above the locked group that layer is in, if it is in one), by id, rather than the active one; which leaves the layers selected as they are, the new one not among them. Default: the active layer (the top, with none active). |
 
 ### `duplicate`
 
@@ -531,6 +541,7 @@ Add a layer holding everything visible, combined.
 | Parameter | Kind | |
 |---|---|---|
 | `document` | document | The image, by id. Default: the active image. |
+| `above` | layer | The layer it goes just above (above the locked group that layer is in, if it is in one), by id, rather than the active one; which leaves the layers selected as they are, the new one not among them. Default: the active layer (the top, with none active). |
 
 ### `flatten`
 
@@ -869,6 +880,7 @@ Fill what is selected on the active layer with the primary color.
 | Parameter | Kind | |
 |---|---|---|
 | `document` | document | The image, by id. Default: the active image. |
+| `layer` | layer | The layer, by id: what it acts on, which leaves the layers selected as they are (select_layers chooses those). Default: the active layer. |
 
 ### `fill_secondary`
 
@@ -877,6 +889,7 @@ Fill what is selected on the active layer with the secondary color.
 | Parameter | Kind | |
 |---|---|---|
 | `document` | document | The image, by id. Default: the active image. |
+| `layer` | layer | The layer, by id: what it acts on, which leaves the layers selected as they are (select_layers chooses those). Default: the active layer. |
 
 ### `flip_horizontal`
 
@@ -1098,7 +1111,7 @@ Changes a preference, as the Preferences window would, or puts it back to its de
 
 ### `put_pixels`
 
-Puts pixels into an image, at a place on its canvas: as a new layer above the active one, or into a pixel layer, replacing its pixels there. They come in shared memory the caller made, or in base64.
+Puts pixels into an image, at a place on its canvas: as a new layer above the active one (or the one above names), or into a pixel layer, replacing its pixels there. They come in shared memory the caller made, or in base64.
 
 | Parameter | Kind | |
 |---|---|---|
@@ -1112,6 +1125,7 @@ Puts pixels into an image, at a place on its canvas: as a new layer above the ac
 | `shm` | text | The shared memory holding them, by name: made by the caller, with width × height pixels. Default: none: they are in data. |
 | `data` | text | The pixels in base64, if not in shared memory (a request is at most 1 MB). Default: none: they are in shm. |
 | `name` | text | The new layer's name. Default: a numbered one. |
+| `above` | layer | For a new layer (not with layer), the layer it goes just above (above the locked group that layer is in, if it is in one), by id, rather than the active one; which leaves the layers selected as they are. Default: the active layer (the top, with none active). |
 
 ### `set_layers`
 
@@ -1128,7 +1142,7 @@ Changes layers' settings, as the Layers panel does: their name, opacity, whether
 
 ### `select_layers`
 
-Selects layers in the Layers panel, as clicking them there does, one of them the active layer: the one paint, bucket_fill, magic_wand (sampling the layer), fill_primary, fill_secondary, a paste into_active and the commands given no layer act on, and new layers go above. Naming layers in other calls leaves the selection as it is; this is how a script chooses it. Not a step of history (no layer selection is). Answers with the layers selected and the active one.
+Selects layers in the Layers panel, as clicking them there does, one of them the active layer: the one paint, bucket_fill, magic_wand (sampling the layer), fill_primary, fill_secondary, a paste into_active and the commands given no layer act on, and new layers go above, when the call names none (layer, layers or above). Naming layers in a call leaves the selection as it is; this is how a script chooses it for the user. Not a step of history (no layer selection is). Answers with the layers selected and the active one.
 
 | Parameter | Kind | |
 |---|---|---|
@@ -1159,11 +1173,12 @@ Sets the colors the painting tools paint with, and answers with them as the colo
 
 ### `paint`
 
-Paints a stroke through points on the active layer with the primary color, as the Brush does (or erases, as the Eraser does): within the selection, if anything is selected; one history state. The tip as the tool's settings say, unless given.
+Paints a stroke through points on the active layer (or the one named) with the primary color, as the Brush does (or erases, as the Eraser does): within the selection, if anything is selected; one history state. The tip as the tool's settings say, unless given.
 
 | Parameter | Kind | |
 |---|---|---|
 | `document` | document | The image, by id. Default: the active image. |
+| `layer` | layer | The layer, by id: what it acts on, which leaves the layers selected as they are (select_layers chooses those). Default: the active layer. |
 | `points` (required) | points | The stroke's path, each [x, y] in pixels from the canvas's top-left corner: dabs of the tip along it, a single one for one point. |
 | `erase` | bool | Erase to transparency, as the Eraser does, rather than paint. Default: false. |
 | `size` | number | The tip's diameter, in pixels. From 1.0 to 5000.0. Default: the tool's. |
@@ -1174,32 +1189,34 @@ Paints a stroke through points on the active layer with the primary color, as th
 
 ### `bucket_fill`
 
-Fills what is like the pixel at x, y with the primary color, on the active layer, as the Fill tool does: the pixels within the tolerance of its color wholly, those across the softness beyond it in part, joined to it or anywhere, on the canvas and within the selection. One history state.
+Fills what is like the pixel at x, y with the primary color, on the active layer (or the one named), as the Fill tool does: the pixels within the tolerance of its color wholly, those across the softness beyond it in part, joined to it or anywhere, on the canvas and within the selection. One history state.
 
 | Parameter | Kind | |
 |---|---|---|
 | `document` | document | The image, by id. Default: the active image. |
+| `layer` | layer | The layer, by id: what it acts on, which leaves the layers selected as they are (select_layers chooses those). Default: the active layer. |
 | `x` (required) | number | The pixel's column, from the canvas's left edge. From -1.7976931348623157e+308 to 1.7976931348623157e+308. |
 | `y` (required) | number | The pixel's row, from the canvas's top edge. From -1.7976931348623157e+308 to 1.7976931348623157e+308. |
 | `tolerance` | number | How far a color may be from the pixel's and match wholly, in percent of the way from black to white (or opaque to transparent), compared as the eye sees colors. From 0.0 to 100.0. Default: the Fill tool's. |
 | `softness` | number | How far beyond the tolerance a color still matches in part, less the farther it is, in percent; 0 makes the edge hard. From 0.0 to 100.0. Default: the Fill tool's. |
 | `contiguous` | bool | Only what is joined to the pixel; false, every pixel like it. Default: the Fill tool's. |
-| `sample` | `layer`, `image` | What decides which pixels are like it: the active layer as it would show alone (a pasted image kept whole too), or the image as it shows. Default: the Fill tool's. |
+| `sample` | `layer`, `image` | What decides which pixels are like it: the layer filled as it would show alone (a pasted image kept whole too), or the image as it shows. Default: the Fill tool's. |
 | `opacity` | number | How much the fill covers, in percent. From 1.0 to 100.0. Default: the Fill tool's. |
 
 ### `magic_wand`
 
-Selects the pixels like the one at x, y, as the Magic Wand does: those within the tolerance of its color wholly, those across the softness beyond it in part, joined to it or anywhere, judged by the active layer as it would show alone or by the image as it shows. Answers with what is selected then, as the selection query does.
+Selects the pixels like the one at x, y, as the Magic Wand does: those within the tolerance of its color wholly, those across the softness beyond it in part, joined to it or anywhere, judged by the active layer (or the one named) as it would show alone or by the image as it shows. Answers with what is selected then, as the selection query does.
 
 | Parameter | Kind | |
 |---|---|---|
 | `document` | document | The image, by id. Default: the active image. |
+| `layer` | layer | The layer judged by, by id, rather than the active one (sample "layer", which naming it chooses unless sample is given); which leaves the layers selected as they are. Default: the active layer. |
 | `x` (required) | number | The pixel's column, from the canvas's left edge. From -1.7976931348623157e+308 to 1.7976931348623157e+308. |
 | `y` (required) | number | The pixel's row, from the canvas's top edge. From -1.7976931348623157e+308 to 1.7976931348623157e+308. |
 | `tolerance` | number | How far a color may be from the pixel's and match wholly, in percent of the way from black to white (or opaque to transparent), compared as the eye sees colors. From 0.0 to 100.0. Default: the Magic Wand's. |
 | `softness` | number | How far beyond the tolerance a color still matches in part, less the farther it is, in percent; 0 makes the edge hard. From 0.0 to 100.0. Default: the Magic Wand's. |
 | `contiguous` | bool | Only what is joined to the pixel; false, every pixel like it. Default: the Magic Wand's. |
-| `sample` | `layer`, `image` | What decides which pixels are like it: the active layer as it would show alone, or the image as it shows. Default: the Magic Wand's. |
+| `sample` | `layer`, `image` | What decides which pixels are like it: the active layer (or the one named) as it would show alone, or the image as it shows. Default: the Magic Wand's; "layer" if a layer is named. |
 | `sample_size` | number | The color matched: the pixel's (1), or the mean of the 3 × 3, 5 × 5 or 11 × 11 pixels round it (3, 5, 11). From 1.0 to 11.0. Default: the Magic Wand's. |
 | `combine` | `replace`, `add`, `subtract`, `intersect` | How it combines with what is selected: in its place, added to it, taken away from it, or keeping only what is in both. Default: "replace". |
 

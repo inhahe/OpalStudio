@@ -323,7 +323,9 @@ cargo test --workspace                     # all tests, interface tests included
   rectangle, or shrunk into it only if larger, if asked) and answer with where it ended,
   `crop` a rectangle, `set_layers` a layer's name, opacity, visibility and lock (several at
   once, one undo), `move_layer` its place in the stack, `select_layers` which layers are
-  selected and active (layers named in other calls are acted on without being selected),
+  selected and active (layers named in other calls are acted on without being selected:
+  `paint`, `bucket_fill`, the fills and a paste into a layer take the `layer` to act on, and
+  new layers the one to go `above`, rather than the active one),
   and `preferences` and
   `set_preference` read and change the preferences (but for those of scripting). `editor.pixels()` gives an image's pixels, or a layer's,
   as a numpy array, and `editor.put_pixels(array)` puts some in, as a new layer or into a

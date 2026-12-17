@@ -27,7 +27,7 @@ class Editor:
     def methods(self) -> list[dict[str, Any]]: ...
     def step(self, name: str) -> contextlib.AbstractContextManager[Editor]: ...
     def pixels(self, document: int | None = None, layer: int | None = None, x: int = 0, y: int = 0, width: int | None = None, height: int | None = None, format: Literal["srgb8", "srgb16", "linear"] = "srgb8") -> Any: ...
-    def put_pixels(self, pixels: Any, document: int | None = None, layer: int | None = None, x: int = 0, y: int = 0, name: str | None = None) -> int: ...
+    def put_pixels(self, pixels: Any, document: int | None = None, layer: int | None = None, x: int = 0, y: int = 0, name: str | None = None, above: int | None = None) -> int: ...
     def disconnect(self) -> None: ...
     def __enter__(self) -> Editor: ...
     def __exit__(self, *exc: Any) -> None: ...
@@ -94,17 +94,18 @@ class Editor:
         document: The image, by id. Default: the active image.
         layers: The layers, by id: what it acts on, which leaves the layers selected as they are (select_layers chooses those). Default: the selected layers.
         """
-    def copy(self, *, document: int | None = None) -> Any:
+    def copy(self, *, document: int | None = None, layers: list[int] | None = None) -> Any:
         """Copy the selected layers, as they look, to the clipboard.
 
         document: The image, by id. Default: the active image.
+        layers: The layers, by id: what it acts on, which leaves the layers selected as they are (select_layers chooses those). Default: the selected layers.
         """
     def copy_merged(self, *, document: int | None = None) -> Any:
         """Copy everything visible within the canvas to the clipboard.
 
         document: The image, by id. Default: the active image.
         """
-    def paste(self, *, document: int | None = None, x: float | str | Expr | None = None, y: float | str | Expr | None = None, width: float | str | Expr | None = None, height: float | str | Expr | None = None, angle: float | str | Expr | None = None, fit: Literal["stretch", "inside", "cover", "shrink"] = "stretch", anchor: Literal["top-left", "top", "top-right", "left", "center", "right", "bottom-left", "bottom", "bottom-right"] = "top-left", from_layer: int | None = None, from_anchor: Literal["top-left", "top", "top-right", "left", "center", "right", "bottom-left", "bottom", "bottom-right"] = "top-left", into_active: bool = False, unit: Literal["px", "pt", "pc", "in", "ft", "yd", "mm", "cm", "m"] = "px") -> Any:
+    def paste(self, *, document: int | None = None, x: float | str | Expr | None = None, y: float | str | Expr | None = None, width: float | str | Expr | None = None, height: float | str | Expr | None = None, angle: float | str | Expr | None = None, fit: Literal["stretch", "inside", "cover", "shrink"] = "stretch", anchor: Literal["top-left", "top", "top-right", "left", "center", "right", "bottom-left", "bottom", "bottom-right"] = "top-left", from_layer: int | None = None, from_anchor: Literal["top-left", "top", "top-right", "left", "center", "right", "bottom-left", "bottom", "bottom-right"] = "top-left", into_active: bool = False, layer: int | None = None, above: int | None = None, unit: Literal["px", "pt", "pc", "in", "ft", "yd", "mm", "cm", "m"] = "px") -> Any:
         """Paste the image on the clipboard, then place and size it. The box is applied at once: it starts at the image's own size, centered on the canvas (never shrunk to fit it, whatever the preference: fit says how to fit it), then takes the numbers given. Answers with the layer it went onto (layer) and where its box ended (box: x and y of its anchor point, from the point x and y count from; its width and height; its angle, in degrees clockwise); with no image open, with the new image (document) it made.
 
         document: The image, by id. Default: the active image; with none open, the paste becomes a new image.
@@ -117,10 +118,12 @@ class Editor:
         anchor: Which point of the box x and y give, and what a size or angle given scales and turns it about (a rectangle given with width and height is placed by its same point). Default: "top-left".
         from_layer: A layer x and y count from (from a point of the bounds of what it holds, as from_anchor says), rather than from the canvas. Held where it is when the call begins (a layer moved counts from where it was). The layers placed remember x and y counted so, plain numbers too (as they remember expressions naming the image): once that layer has moved, reapply_placement puts them where they say again. Default: the canvas.
         from_anchor: Which point of the canvas (or of from_layer) x and y count from. Default: "top-left".
-        into_active: Draw it into the pixels of the active layer (a plain, unlocked one) rather than onto a new layer. Default: false.
+        into_active: Draw it into the pixels of the active layer (a plain, unlocked one), or of the one layer names, rather than onto a new layer. Default: false.
+        layer: With into_active, the layer it is drawn into (a plain, unlocked one), by id, rather than the active one; which leaves the layers selected as they are. Default: the active layer.
+        above: Unless into_active, the layer the new one goes just above (above the locked group that layer is in, if it is in one), by id, rather than the active one; which leaves the layers selected as they are, the new one not among them. Default: the active layer (the top, with none active).
         unit: What the lengths given as plain numbers are in: pixels, points, picas, inches, feet, yards, millimeters, centimeters or meters, converted at the image's resolution. A length can also be given as text with a unit of its own: "8.5in", "21 cm". Default: "px".
         """
-    def paste_in_place(self, *, document: int | None = None, x: float | str | Expr | None = None, y: float | str | Expr | None = None, width: float | str | Expr | None = None, height: float | str | Expr | None = None, angle: float | str | Expr | None = None, fit: Literal["stretch", "inside", "cover", "shrink"] = "stretch", anchor: Literal["top-left", "top", "top-right", "left", "center", "right", "bottom-left", "bottom", "bottom-right"] = "top-left", from_layer: int | None = None, from_anchor: Literal["top-left", "top", "top-right", "left", "center", "right", "bottom-left", "bottom", "bottom-right"] = "top-left", into_active: bool = False, unit: Literal["px", "pt", "pc", "in", "ft", "yd", "mm", "cm", "m"] = "px") -> Any:
+    def paste_in_place(self, *, document: int | None = None, x: float | str | Expr | None = None, y: float | str | Expr | None = None, width: float | str | Expr | None = None, height: float | str | Expr | None = None, angle: float | str | Expr | None = None, fit: Literal["stretch", "inside", "cover", "shrink"] = "stretch", anchor: Literal["top-left", "top", "top-right", "left", "center", "right", "bottom-left", "bottom", "bottom-right"] = "top-left", from_layer: int | None = None, from_anchor: Literal["top-left", "top", "top-right", "left", "center", "right", "bottom-left", "bottom", "bottom-right"] = "top-left", into_active: bool = False, layer: int | None = None, above: int | None = None, unit: Literal["px", "pt", "pc", "in", "ft", "yd", "mm", "cm", "m"] = "px") -> Any:
         """Paste where the copy came from. The box is applied at once: it starts at the image's own size, where it was copied from (a copy made in Opal Studio; anything else at the canvas's top-left corner), then takes the numbers given. Answers with the layer it went onto (layer) and where its box ended (box: x and y of its anchor point, from the point x and y count from; its width and height; its angle, in degrees clockwise); with no image open, with the new image (document) it made.
 
         document: The image, by id. Default: the active image; with none open, the paste becomes a new image.
@@ -133,10 +136,12 @@ class Editor:
         anchor: Which point of the box x and y give, and what a size or angle given scales and turns it about (a rectangle given with width and height is placed by its same point). Default: "top-left".
         from_layer: A layer x and y count from (from a point of the bounds of what it holds, as from_anchor says), rather than from the canvas. Held where it is when the call begins (a layer moved counts from where it was). The layers placed remember x and y counted so, plain numbers too (as they remember expressions naming the image): once that layer has moved, reapply_placement puts them where they say again. Default: the canvas.
         from_anchor: Which point of the canvas (or of from_layer) x and y count from. Default: "top-left".
-        into_active: Draw it into the pixels of the active layer (a plain, unlocked one) rather than onto a new layer. Default: false.
+        into_active: Draw it into the pixels of the active layer (a plain, unlocked one), or of the one layer names, rather than onto a new layer. Default: false.
+        layer: With into_active, the layer it is drawn into (a plain, unlocked one), by id, rather than the active one; which leaves the layers selected as they are. Default: the active layer.
+        above: Unless into_active, the layer the new one goes just above (above the locked group that layer is in, if it is in one), by id, rather than the active one; which leaves the layers selected as they are, the new one not among them. Default: the active layer (the top, with none active).
         unit: What the lengths given as plain numbers are in: pixels, points, picas, inches, feet, yards, millimeters, centimeters or meters, converted at the image's resolution. A length can also be given as text with a unit of its own: "8.5in", "21 cm". Default: "px".
         """
-    def place(self, *, document: int | None = None, path: str | os.PathLike[str], name: str | None = None, print_size: bool | None = None, x: float | str | Expr | None = None, y: float | str | Expr | None = None, width: float | str | Expr | None = None, height: float | str | Expr | None = None, angle: float | str | Expr | None = None, fit: Literal["stretch", "inside", "cover", "shrink"] = "stretch", anchor: Literal["top-left", "top", "top-right", "left", "center", "right", "bottom-left", "bottom", "bottom-right"] = "top-left", from_layer: int | None = None, from_anchor: Literal["top-left", "top", "top-right", "left", "center", "right", "bottom-left", "bottom", "bottom-right"] = "top-left", into_active: bool = False, unit: Literal["px", "pt", "pc", "in", "ft", "yd", "mm", "cm", "m"] = "px") -> Any:
+    def place(self, *, document: int | None = None, path: str | os.PathLike[str], name: str | None = None, print_size: bool | None = None, x: float | str | Expr | None = None, y: float | str | Expr | None = None, width: float | str | Expr | None = None, height: float | str | Expr | None = None, angle: float | str | Expr | None = None, fit: Literal["stretch", "inside", "cover", "shrink"] = "stretch", anchor: Literal["top-left", "top", "top-right", "left", "center", "right", "bottom-left", "bottom", "bottom-right"] = "top-left", from_layer: int | None = None, from_anchor: Literal["top-left", "top", "top-right", "left", "center", "right", "bottom-left", "bottom", "bottom-right"] = "top-left", into_active: bool = False, layer: int | None = None, above: int | None = None, unit: Literal["px", "pt", "pc", "in", "ft", "yd", "mm", "cm", "m"] = "px") -> Any:
         """Place an image file into this image, then position and size it. The box is applied at once: it starts at the file's own size (its print size, if print_size says), centered on the canvas, never shrunk to fit it, whatever the preference (Transform › Shrink large pastes to fit): fit says how to fit it. Then it takes the numbers given. Answers with the layer it went onto (layer) and where its box ended (box: x and y of its anchor point, from the point x and y count from; its width and height; its angle, in degrees clockwise).
 
         document: The image, by id. Default: the active image.
@@ -152,13 +157,16 @@ class Editor:
         anchor: Which point of the box x and y give, and what a size or angle given scales and turns it about (a rectangle given with width and height is placed by its same point). Default: "top-left".
         from_layer: A layer x and y count from (from a point of the bounds of what it holds, as from_anchor says), rather than from the canvas. Held where it is when the call begins (a layer moved counts from where it was). The layers placed remember x and y counted so, plain numbers too (as they remember expressions naming the image): once that layer has moved, reapply_placement puts them where they say again. Default: the canvas.
         from_anchor: Which point of the canvas (or of from_layer) x and y count from. Default: "top-left".
-        into_active: Draw it into the pixels of the active layer (a plain, unlocked one) rather than onto a new layer. Default: false.
+        into_active: Draw it into the pixels of the active layer (a plain, unlocked one), or of the one layer names, rather than onto a new layer. Default: false.
+        layer: With into_active, the layer it is drawn into (a plain, unlocked one), by id, rather than the active one; which leaves the layers selected as they are. Default: the active layer.
+        above: Unless into_active, the layer the new one goes just above (above the locked group that layer is in, if it is in one), by id, rather than the active one; which leaves the layers selected as they are, the new one not among them. Default: the active layer (the top, with none active).
         unit: What the lengths given as plain numbers are in: pixels, points, picas, inches, feet, yards, millimeters, centimeters or meters, converted at the image's resolution. A length can also be given as text with a unit of its own: "8.5in", "21 cm". Default: "px".
         """
-    def open_as_layers(self, *, paths: str | os.PathLike[str] | Sequence[str | os.PathLike[str]]) -> Any:
+    def open_as_layers(self, *, paths: str | os.PathLike[str] | Sequence[str | os.PathLike[str]], above: int | None = None) -> Any:
         """Open image files as layers of this image, one each.
 
         paths: The files, PNG or JPEG, by their absolute paths, the first the lowest layer: into the active image, or a new one if none is open.
+        above: The layer they go just above (above the locked group that layer is in, if it is in one), by id, rather than the active one, in the active image; which leaves the layers selected as they are, the new ones not among them. Default: the active layer (the top, with none active).
         """
     def transform(self, *, document: int | None = None, layers: list[int] | None = None, x: float | str | Expr | None = None, y: float | str | Expr | None = None, width: float | str | Expr | None = None, height: float | str | Expr | None = None, angle: float | str | Expr | None = None, fit: Literal["stretch", "inside", "cover", "shrink"] = "stretch", anchor: Literal["top-left", "top", "top-right", "left", "center", "right", "bottom-left", "bottom", "bottom-right"] = "top-left", from_layer: int | None = None, from_anchor: Literal["top-left", "top", "top-right", "left", "center", "right", "bottom-left", "bottom", "bottom-right"] = "top-left", unit: Literal["px", "pt", "pc", "in", "ft", "yd", "mm", "cm", "m"] = "px") -> Any:
         """Move, scale and rotate the selected layers with a box. The box is applied at once. Answers with the layers (layers) and where its box ended (box: x and y of its anchor point, from the point x and y count from; its width and height; its angle, in degrees clockwise).
@@ -199,17 +207,19 @@ class Editor:
 
         document: The image, by id. Default: the active image.
         """
-    def new_layer(self, *, document: int | None = None, name: str | None = None) -> Any:
+    def new_layer(self, *, document: int | None = None, name: str | None = None, above: int | None = None) -> Any:
         """Add an empty layer above the active one.
 
         document: The image, by id. Default: the active image.
         name: Its name. Default: a numbered one.
+        above: The layer it goes just above (above the locked group that layer is in, if it is in one), by id, rather than the active one; which leaves the layers selected as they are, the new one not among them. Default: the active layer (the top, with none active).
         """
-    def new_group(self, *, document: int | None = None, name: str | None = None) -> Any:
+    def new_group(self, *, document: int | None = None, name: str | None = None, above: int | None = None) -> Any:
         """Add a group to hold layers.
 
         document: The image, by id. Default: the active image.
         name: Its name. Default: a numbered one.
+        above: The layer it goes just above (above the locked group that layer is in, if it is in one), by id, rather than the active one; which leaves the layers selected as they are, the new one not among them. Default: the active layer (the top, with none active).
         """
     def duplicate(self, *, document: int | None = None, layers: list[int] | None = None) -> Any:
         """Copy the selected layers.
@@ -374,10 +384,11 @@ class Editor:
         document: The image, by id. Default: the active image.
         layer: The layer, by id: what it acts on, which leaves the layers selected as they are (select_layers chooses those). Default: the active layer.
         """
-    def stamp_visible(self, *, document: int | None = None) -> Any:
+    def stamp_visible(self, *, document: int | None = None, above: int | None = None) -> Any:
         """Add a layer holding everything visible, combined.
 
         document: The image, by id. Default: the active image.
+        above: The layer it goes just above (above the locked group that layer is in, if it is in one), by id, rather than the active one; which leaves the layers selected as they are, the new one not among them. Default: the active layer (the top, with none active).
         """
     def flatten(self, *, document: int | None = None) -> Any:
         """Combine all visible layers into one.
@@ -606,15 +617,17 @@ class Editor:
         """Make the primary color black and the secondary white."""
     def swap_colors(self) -> Any:
         """Swap the primary and secondary colors."""
-    def fill_primary(self, *, document: int | None = None) -> Any:
+    def fill_primary(self, *, document: int | None = None, layer: int | None = None) -> Any:
         """Fill what is selected on the active layer with the primary color.
 
         document: The image, by id. Default: the active image.
+        layer: The layer, by id: what it acts on, which leaves the layers selected as they are (select_layers chooses those). Default: the active layer.
         """
-    def fill_secondary(self, *, document: int | None = None) -> Any:
+    def fill_secondary(self, *, document: int | None = None, layer: int | None = None) -> Any:
         """Fill what is selected on the active layer with the secondary color.
 
         document: The image, by id. Default: the active image.
+        layer: The layer, by id: what it acts on, which leaves the layers selected as they are (select_layers chooses those). Default: the active layer.
         """
     def flip_horizontal(self, *, document: int | None = None) -> Any:
         """Mirror the whole image left to right.
@@ -857,7 +870,7 @@ class Editor:
         locked: Locked against changes, or not. Default: as it is.
         """
     def select_layers(self, *, document: int | None = None, layers: list[int], active: int | None = None) -> Any:
-        """Selects layers in the Layers panel, as clicking them there does, one of them the active layer: the one paint, bucket_fill, magic_wand (sampling the layer), fill_primary, fill_secondary, a paste into_active and the commands given no layer act on, and new layers go above. Naming layers in other calls leaves the selection as it is; this is how a script chooses it. Not a step of history (no layer selection is). Answers with the layers selected and the active one.
+        """Selects layers in the Layers panel, as clicking them there does, one of them the active layer: the one paint, bucket_fill, magic_wand (sampling the layer), fill_primary, fill_secondary, a paste into_active and the commands given no layer act on, and new layers go above, when the call names none (layer, layers or above). Naming layers in a call leaves the selection as it is; this is how a script chooses it for the user. Not a step of history (no layer selection is). Answers with the layers selected and the active one.
 
         document: The image, by id. Default: the active image.
         layers: The layers to select, by id.
@@ -878,10 +891,11 @@ class Editor:
         primary: [red, green, blue] or [red, green, blue, alpha], sRGB, 0 to 255. Default: as it is.
         secondary: As primary. Default: as it is.
         """
-    def paint(self, *, document: int | None = None, points: list[tuple[float, float]], erase: bool = False, size: float | str | Expr | None = None, hardness: float | str | Expr | None = None, opacity: float | str | Expr | None = None, flow: float | str | Expr | None = None, pencil: bool | None = None) -> Any:
-        """Paints a stroke through points on the active layer with the primary color, as the Brush does (or erases, as the Eraser does): within the selection, if anything is selected; one history state. The tip as the tool's settings say, unless given.
+    def paint(self, *, document: int | None = None, layer: int | None = None, points: list[tuple[float, float]], erase: bool = False, size: float | str | Expr | None = None, hardness: float | str | Expr | None = None, opacity: float | str | Expr | None = None, flow: float | str | Expr | None = None, pencil: bool | None = None) -> Any:
+        """Paints a stroke through points on the active layer (or the one named) with the primary color, as the Brush does (or erases, as the Eraser does): within the selection, if anything is selected; one history state. The tip as the tool's settings say, unless given.
 
         document: The image, by id. Default: the active image.
+        layer: The layer, by id: what it acts on, which leaves the layers selected as they are (select_layers chooses those). Default: the active layer.
         points: The stroke's path, each [x, y] in pixels from the canvas's top-left corner: dabs of the tip along it, a single one for one point.
         erase: Erase to transparency, as the Eraser does, rather than paint. Default: false.
         size: The tip's diameter, in pixels. From 1.0 to 5000.0. Default: the tool's.
@@ -890,28 +904,30 @@ class Editor:
         flow: How much each dab adds, in percent. From 1.0 to 100.0. Default: the tool's.
         pencil: Each pixel painted or not, the edge hard (the Brush's Pencil variant). Default: the Brush's variant.
         """
-    def bucket_fill(self, *, document: int | None = None, x: float | str | Expr, y: float | str | Expr, tolerance: float | str | Expr | None = None, softness: float | str | Expr | None = None, contiguous: bool | None = None, sample: Literal["layer", "image"] | None = None, opacity: float | str | Expr | None = None) -> Any:
-        """Fills what is like the pixel at x, y with the primary color, on the active layer, as the Fill tool does: the pixels within the tolerance of its color wholly, those across the softness beyond it in part, joined to it or anywhere, on the canvas and within the selection. One history state.
+    def bucket_fill(self, *, document: int | None = None, layer: int | None = None, x: float | str | Expr, y: float | str | Expr, tolerance: float | str | Expr | None = None, softness: float | str | Expr | None = None, contiguous: bool | None = None, sample: Literal["layer", "image"] | None = None, opacity: float | str | Expr | None = None) -> Any:
+        """Fills what is like the pixel at x, y with the primary color, on the active layer (or the one named), as the Fill tool does: the pixels within the tolerance of its color wholly, those across the softness beyond it in part, joined to it or anywhere, on the canvas and within the selection. One history state.
 
         document: The image, by id. Default: the active image.
+        layer: The layer, by id: what it acts on, which leaves the layers selected as they are (select_layers chooses those). Default: the active layer.
         x: The pixel's column, from the canvas's left edge. From -1.7976931348623157e+308 to 1.7976931348623157e+308.
         y: The pixel's row, from the canvas's top edge. From -1.7976931348623157e+308 to 1.7976931348623157e+308.
         tolerance: How far a color may be from the pixel's and match wholly, in percent of the way from black to white (or opaque to transparent), compared as the eye sees colors. From 0.0 to 100.0. Default: the Fill tool's.
         softness: How far beyond the tolerance a color still matches in part, less the farther it is, in percent; 0 makes the edge hard. From 0.0 to 100.0. Default: the Fill tool's.
         contiguous: Only what is joined to the pixel; false, every pixel like it. Default: the Fill tool's.
-        sample: What decides which pixels are like it: the active layer as it would show alone (a pasted image kept whole too), or the image as it shows. Default: the Fill tool's.
+        sample: What decides which pixels are like it: the layer filled as it would show alone (a pasted image kept whole too), or the image as it shows. Default: the Fill tool's.
         opacity: How much the fill covers, in percent. From 1.0 to 100.0. Default: the Fill tool's.
         """
-    def magic_wand(self, *, document: int | None = None, x: float | str | Expr, y: float | str | Expr, tolerance: float | str | Expr | None = None, softness: float | str | Expr | None = None, contiguous: bool | None = None, sample: Literal["layer", "image"] | None = None, sample_size: float | str | Expr | None = None, combine: Literal["replace", "add", "subtract", "intersect"] = "replace") -> Any:
-        """Selects the pixels like the one at x, y, as the Magic Wand does: those within the tolerance of its color wholly, those across the softness beyond it in part, joined to it or anywhere, judged by the active layer as it would show alone or by the image as it shows. Answers with what is selected then, as the selection query does.
+    def magic_wand(self, *, document: int | None = None, layer: int | None = None, x: float | str | Expr, y: float | str | Expr, tolerance: float | str | Expr | None = None, softness: float | str | Expr | None = None, contiguous: bool | None = None, sample: Literal["layer", "image"] | None = None, sample_size: float | str | Expr | None = None, combine: Literal["replace", "add", "subtract", "intersect"] = "replace") -> Any:
+        """Selects the pixels like the one at x, y, as the Magic Wand does: those within the tolerance of its color wholly, those across the softness beyond it in part, joined to it or anywhere, judged by the active layer (or the one named) as it would show alone or by the image as it shows. Answers with what is selected then, as the selection query does.
 
         document: The image, by id. Default: the active image.
+        layer: The layer judged by, by id, rather than the active one (sample "layer", which naming it chooses unless sample is given); which leaves the layers selected as they are. Default: the active layer.
         x: The pixel's column, from the canvas's left edge. From -1.7976931348623157e+308 to 1.7976931348623157e+308.
         y: The pixel's row, from the canvas's top edge. From -1.7976931348623157e+308 to 1.7976931348623157e+308.
         tolerance: How far a color may be from the pixel's and match wholly, in percent of the way from black to white (or opaque to transparent), compared as the eye sees colors. From 0.0 to 100.0. Default: the Magic Wand's.
         softness: How far beyond the tolerance a color still matches in part, less the farther it is, in percent; 0 makes the edge hard. From 0.0 to 100.0. Default: the Magic Wand's.
         contiguous: Only what is joined to the pixel; false, every pixel like it. Default: the Magic Wand's.
-        sample: What decides which pixels are like it: the active layer as it would show alone, or the image as it shows. Default: the Magic Wand's.
+        sample: What decides which pixels are like it: the active layer (or the one named) as it would show alone, or the image as it shows. Default: the Magic Wand's; "layer" if a layer is named.
         sample_size: The color matched: the pixel's (1), or the mean of the 3 × 3, 5 × 5 or 11 × 11 pixels round it (3, 5, 11). From 1.0 to 11.0. Default: the Magic Wand's.
         combine: How it combines with what is selected: in its place, added to it, taken away from it, or keeping only what is in both. Default: "replace".
         """

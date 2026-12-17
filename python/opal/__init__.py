@@ -371,9 +371,11 @@ class Editor:
         x: int = 0,
         y: int = 0,
         name: str | None = None,
+        above: int | None = None,
     ) -> int:
         """Puts ``pixels`` into an image at ``x``, ``y`` of its canvas: as a new layer above
-        the active one (called ``name``), or into the pixels of ``layer``, which they replace
+        the active one, or the layer ``above`` names (called ``name``; which layers are
+        selected stays as it is), or into the pixels of ``layer``, which they replace
         there. ``pixels`` is height × width × 4 (red, green, blue, alpha, not premultiplied)
         or × 3 (opaque): uint8 or uint16 for sRGB values, floats for linear light. Returns
         the layer's id."""
@@ -397,7 +399,8 @@ class Editor:
         a = np.ascontiguousarray(a, dtype=np.dtype(dtype).newbyteorder("<"))
         height, width = a.shape[:2]
         params = dict(width=width, height=height, x=x, y=y, format=format)
-        params.update({k: v for k, v in dict(document=document, layer=layer, name=name).items() if v is not None})
+        given = dict(document=document, layer=layer, name=name, above=above)
+        params.update({k: v for k, v in given.items() if v is not None})
         if _SHARED:
             import mmap
             import secrets
@@ -424,6 +427,7 @@ class Editor:
             if into is not None:
                 part["layer"] = into
                 part.pop("name", None)
+                part.pop("above", None)
             into = self.call("put_pixels", data=data, **part)["layer"]
         return into
 
