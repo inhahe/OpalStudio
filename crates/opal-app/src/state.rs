@@ -1954,7 +1954,8 @@ pub(crate) mod save_tests {
         // From the command line, or with Explorer's Open (`open_path`); through the Open dialog,
         // dropped on the window, or handed on by another instance (`open_later`); as a
         // reference (`open_reference`). Scripts' `open` is `open_later` too (see api.rs).
-        let ways: [(&str, fn(&mut AppState, &Path, &egui::Context)); 3] = [
+        type Open = fn(&mut AppState, &Path, &egui::Context);
+        let ways: [(&str, Open); 3] = [
             ("command line", |st, path, _| st.open_path(path)),
             ("open dialog", |st, path, ctx| {
                 st.open_later(vec![path.to_owned()], None, ctx);
