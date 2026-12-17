@@ -3812,8 +3812,10 @@ disables the window while it is open. Its answer is taken in a later frame
 (`poll_file_dialog`, from `logic`, which the dialog's end wakes) and acted on as its purpose
 says (an export as the Export dialog was left; Place and Open as Layers into the image they
 were asked from, made the active one again should anything have changed it). One is open at a
-time: commands queued in a frame after the one that asked for it wait for its answer, as they
-waited for the dialog when it held up the interface. It counts as a dialog open: keys, the
+time: commands queued in a frame after one that opened a dialog of any kind (a file dialog,
+Resize Image, a message saying why a command could not run) wait for it to close, as what
+they do could change what it acts on (Close, the image the dialog resizes) or ask for a
+second file dialog. It counts as a dialog open: keys, the
 canvas, scripts' calls, files being read or dropped, close questions and quitting wait for
 it (a quit asked meanwhile is held, as for a close question), and the window's input is
 dropped while it is open on any system (`OpalApp::raw_input_hook`), as Windows drops it; a

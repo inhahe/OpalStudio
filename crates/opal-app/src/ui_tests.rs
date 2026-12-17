@@ -3508,6 +3508,24 @@ fn commands_after_one_that_asks_for_a_file_dialog_wait_for_its_answer() {
 }
 
 #[test]
+fn commands_after_one_that_opens_a_dialog_wait_for_it_to_close() {
+    let _gpu = gpu_lock();
+    let mut h = harness();
+    image_of(&mut h, 64, 64);
+    // Resize Image and Close pressed in one frame: the image the dialog resizes stays open.
+    h.state_mut().state_mut().queue.extend([Cmd::ResizeImage, Cmd::Close]);
+    h.run();
+    let st = h.state().state();
+    assert_eq!((st.docs.len(), &st.queue[..]), (1, &[Cmd::Close][..]), "closed under the dialog");
+    assert!(st.resize_image.is_some(), "no dialog");
+    // Once it closes, Close runs.
+    h.state_mut().state_mut().resize_image = None;
+    h.run();
+    let st = h.state().state();
+    assert!(st.queue.is_empty() && (st.docs.is_empty() || st.confirm.is_some()), "Close never ran");
+}
+
+#[test]
 fn an_image_shown_then_another_in_one_frame_brings_only_the_last_to_the_front() {
     let _gpu = gpu_lock();
     let mut h = harness();

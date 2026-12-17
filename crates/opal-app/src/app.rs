@@ -1623,11 +1623,11 @@ impl eframe::App for OpalApp {
         dialogs::show_all(&ctx, &mut self.st);
         help::help_window(&ctx, &mut self.st);
 
-        // Commands queued after one that asked for a file dialog wait for its answer, as they
-        // waited for the dialog itself when it held up the interface: what they do could change
-        // what it acts on, or ask for a second.
+        // Commands queued after one that opened a dialog (Resize Image, Save As, a message
+        // saying why a command could not run) wait for it to close: what they do could change
+        // what it acts on (Close, the image it resizes), or ask for a second file dialog.
         let mut queued = std::mem::take(&mut self.st.queue).into_iter();
-        while self.st.file_dialog.is_none()
+        while !self.st.dialog_open()
             && let Some(cmd) = queued.next()
         {
             self.st.run(cmd, &ctx);
