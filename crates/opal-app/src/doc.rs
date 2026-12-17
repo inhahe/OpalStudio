@@ -509,24 +509,27 @@ impl DocState {
         }
     }
 
-    /// Whether saving keeps its history in its file (see [`set_keeps_history`]).
-    ///
-    /// [`set_keeps_history`]: Self::set_keeps_history
+    /// Whether saving keeps its history in its file (Save History).
     pub fn keeps_history(&self) -> bool {
         self.keeps_history
     }
 
-    /// Whether saving keeps its history in its file (`keeps`), and whether its file does
-    /// (`saved`: as it was last opened or saved). Changing the first leaves an image with a
-    /// file unsaved until saved, or changed back.
-    pub fn set_keeps_history(&mut self, keeps: bool, saved: bool) {
+    /// Makes saving keep its history in its file (`keeps`), or not, as its file does: an image
+    /// opened (or made, as the preference says), with nothing to save in that.
+    pub fn keep_history_as_file_does(&mut self, keeps: bool) {
         self.keeps_history = keeps;
-        self.history_saved = saved;
+        self.history_saved = keeps;
     }
 
-    /// Makes saving keep its history in its file, or not (Save History).
+    /// Makes saving keep its history in its file, or not (Save History): for an image with a
+    /// file, a change to save until saved, or changed back.
     pub fn choose_keeps_history(&mut self, keeps: bool) {
         self.keeps_history = keeps;
+    }
+
+    /// Its file has been written, keeping its history (`kept`) or not.
+    pub fn history_written(&mut self, kept: bool) {
+        self.history_saved = kept;
     }
 
     /// Limits the memory the history may use beyond the document itself (see

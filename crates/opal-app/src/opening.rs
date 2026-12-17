@@ -26,8 +26,9 @@ pub type Then = Box<dyn FnOnce(&mut AppState, Read) -> Result<Value, String>>;
 
 /// Reads the file at `path` as Open reads it: an Opal Studio file by its extension (of the
 /// history it keeps, if any, as much as `history` bytes beyond its document, as history's
-/// memory limit has it), else an image file by what it holds. Why not, if it cannot be.
-pub fn read_file(path: &Path, history: u64) -> Result<ReadFile, String> {
+/// memory limit has it; none for none, as what places or layers a file wants of it), else an
+/// image file by what it holds. Why not, if it cannot be.
+pub fn read_file(path: &Path, history: Option<u64>) -> Result<ReadFile, String> {
     if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("opal")) {
         native::load_keeping(path, crate::memory::free(), history)
             .map(|l| ReadFile::Native(Box::new(l)))
@@ -40,7 +41,7 @@ pub fn read_file(path: &Path, history: u64) -> Result<ReadFile, String> {
 }
 
 /// Reads each of `paths` (see [`read_file`]).
-pub fn read_files(paths: &[PathBuf], history: u64) -> Read {
+pub fn read_files(paths: &[PathBuf], history: Option<u64>) -> Read {
     read_files_with(paths, |p| read_file(p, history))
 }
 
@@ -88,12 +89,15 @@ impl AppState {
     /// Reads `paths` on a worker thread, then does `then` with what was read, once nothing
     /// the user is in the middle of would be ended by it (see [`poll_files`](Self::poll_files)),
     /// into image `target` if it is one's (and not at all if `target` is closed meanwhile),
-    /// answering call `answer` (its number and groups) with what `then` gives.
+    /// answering call `answer` (its number and groups) with what `then` gives. An Opal Studio
+    /// file is read with its history (as much as history's memory limit lets it) if `history`
+    /// is set: to open it, not to place it.
     pub(crate) fn read_then(
         &mut self,
         paths: Vec<PathBuf>,
         target: Option<DocId>,
         answer: Option<(u64, Vec<u64>)>,
+        history: bool,
         then: Then,
         ctx: &egui::Context,
     ) {
@@ -104,7 +108,7 @@ impl AppState {
         let (tx, rx) = mpsc::channel();
         let waker = ctx.clone();
         let reading = paths.clone();
-        let history = self.history_budget();
+        let history = history.then(|| self.history_budget());
         std::thread::Builder::new()
             .name("reading files".into())
             .spawn(move || {
@@ -457,7 +461,7 @@ mod tests {
     fn layers_read_into_an_image_closed_meanwhile_make_a_new_one() {
         let mut st = AppState::new();
         let path = png("closed-into.png");
-        let made = st.layers_read(read_files(std::slice::from_ref(&path), u64::MAX), Some(DocId(999))).unwrap();
+        let made = st.layers_read(read_files(std::slice::from_ref(&path), None), Some(DocId(999))).unwrap();
         std::fs::remove_file(&path).ok();
         assert_eq!((st.docs.len(), made.0.len()), (1, 1));
     }

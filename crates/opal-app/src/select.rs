@@ -1110,17 +1110,6 @@ mod tests {
     }
 
     /// Waits for the saves under way to be written, each reported (`poll_writes`).
-    fn written(st: &mut AppState) {
-        let mut waited = 0;
-        while st.writer.busy() {
-            assert!(waited < 2000, "the save never ended");
-            st.poll_writes(false);
-            std::thread::sleep(std::time::Duration::from_millis(5));
-            waited += 1;
-        }
-        st.poll_writes(false);
-    }
-
     #[test]
     fn an_edit_that_selects_nothing_keeps_its_steps_to_be_put_right() {
         use opal_core::mask::{Combine, Shape};
@@ -1729,7 +1718,7 @@ mod tests {
         assert_eq!(d.history.undo_label(), Some("Feather selection"));
         assert!(matches!(d.pixel_selection().unwrap().steps(), [_, Step::Feather { .. }]));
         // The file saved is written before it goes.
-        written(&mut st);
+        crate::writer::testing::written(&mut st);
     }
 
     #[test]
@@ -1746,7 +1735,7 @@ mod tests {
         let dir = tempfile::Builder::new().prefix("opal-preview-").tempdir().unwrap();
         let path = dir.path().join("previewed.opal");
         st.save_to(id, path.clone(), crate::writer::Then::Nothing, &ctx);
-        written(&mut st);
+        crate::writer::testing::written(&mut st);
         assert!(!st.active().unwrap().is_dirty(), "unsaved once saved");
         // Grow's dialog, what it makes shown: no change yet.
         st.modify_selection(crate::commands::Cmd::GrowSelection, &ctx);
@@ -1755,7 +1744,7 @@ mod tests {
         assert!(!st.active().unwrap().is_dirty(), "what the dialog shows counted unsaved");
         // Saved meanwhile: the preview stays one, and the file keeps the selection as it was.
         st.save_to(id, path.clone(), crate::writer::Then::Nothing, &ctx);
-        written(&mut st);
+        crate::writer::testing::written(&mut st);
         assert_eq!(st.active().unwrap().pending_label(), Some("Grow selection"), "the save applied the preview");
         let file = opal_io::native::load(&path, None).unwrap().doc;
         assert_eq!(file.selection.as_deref(), Some(&*selected));

@@ -284,6 +284,12 @@ impl Affine {
         [self.a, self.b, self.c, self.d, self.e, self.f]
     }
 
+    /// The map whose values are `[a, b, c, d, e, f]` (as [`to_array`](Self::to_array) gives
+    /// them).
+    pub const fn from_array([a, b, c, d, e, f]: [f64; 6]) -> Affine {
+        Affine { a, b, c, d, e, f }
+    }
+
     /// The map's values as bits, for exact comparison and hashing.
     pub fn to_bits(&self) -> [u64; 6] {
         self.to_array().map(f64::to_bits)

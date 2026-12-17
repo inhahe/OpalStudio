@@ -416,7 +416,7 @@ impl AppState {
         &mut self,
         paths: &[std::path::PathBuf],
     ) -> Result<(Vec<LayerId>, Vec<String>), String> {
-        self.layers_read(crate::opening::read_files(paths, u64::MAX), self.active_doc)
+        self.layers_read(crate::opening::read_files(paths, None), self.active_doc)
     }
 
     /// Open as Layers: each of the image files read already (`files`, each by its path, read
@@ -558,7 +558,7 @@ impl AppState {
                 }
             }
         });
-        self.read_then(paths, target, answer, then, ctx);
+        self.read_then(paths, target, answer, false, then, ctx);
     }
 
     /// Asks for an image file and places it (see [`place_later`](Self::place_later)).
@@ -634,7 +634,7 @@ impl AppState {
                 }
             }
         });
-        self.read_then(vec![path], Some(target), answer, then, ctx);
+        self.read_then(vec![path], Some(target), answer, false, then, ctx);
     }
 
     /// Opens the clipboard's image as a new image of its own size.

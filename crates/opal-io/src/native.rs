@@ -92,6 +92,13 @@ const MOST_STATES: usize = 1_000_000;
 const DEEPEST_GROUPS: usize = 64;
 /// The latest a history state may have been made, in milliseconds since 1970: the year 10000.
 const LATEST_MADE: u64 = 253_402_300_800_000;
+/// The most layers and objects walking one history state may visit, and all its states
+/// together, and the most chunks of tiles planning may gather of what they hold: more are a
+/// hostile file's (groups shared make a few bytes of it name ever more), refused before they
+/// are walked.
+const MOST_IN_STATE: u64 = 1_000_000;
+const MOST_IN_STATES: u64 = 100_000_000;
+const MOST_PLANNED: u64 = 50_000_000;
 /// The most color samplers a file is read with (more are a damaged or hostile file's, and
 /// left out).
 const MOST_PINNED: usize = 1000;
@@ -173,6 +180,10 @@ struct FileHistory {
     metadata: usize,
     states: Vec<HistState>,
     current: usize,
+    /// How many states had been dropped to keep within history's memory limit (the History
+    /// panel says so).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    dropped: usize,
 }
 
 fn is_zero(n: &usize) -> bool {
@@ -568,6 +579,7 @@ fn write(
             .collect();
         w.file.states = states;
         w.file.current = tree.current;
+        w.file.dropped = tree.dropped;
         w.file.metadata = w.blobs.len();
         serde_json::to_vec(&w.file).expect("the history serializes")
     });
@@ -582,7 +594,13 @@ fn write(
         selected,
         metadata,
         samplers: pinned.to_vec(),
-        history: matches!(history, Some(KeepHistory::No)).then_some(false),
+        // Whether it keeps its history, said whenever the save says (a file keeping one is
+        // version 11), so that it opens choosing as the image did.
+        history: match history {
+            Some(KeepHistory::No) => Some(false),
+            Some(KeepHistory::Yes(_)) if history_json.is_none() => Some(true),
+            _ => None,
+        },
     };
     // Compact: pretty, each number of a million tile places would take a line of its own.
     let json = serde_json::to_vec(&file).expect("the document serializes");
@@ -927,21 +945,9 @@ fn read_selections<R: Read + Seek>(
     let bad = |message: String| IoError::Format { path: path.to_owned(), message };
     let mut out: Vec<SavedSelection> = Vec::with_capacity(file.len());
     for s in file {
-        if SavedSelection::name_of(&s.name).is_none() || out.iter().any(|o| o.named(&s.name)) {
-            return Err(bad(format!("a saved selection's name, {:?}, is empty or given twice", s.name)));
-        }
+        check_saved_name(&s.name, &out).map_err(bad)?;
         let whose = format!("{:?}", s.name);
-        let since = match s.since {
-            None => Affine::IDENTITY,
-            Some([a, b, c, d, e, f]) => {
-                let m = Affine { a, b, c, d, e, f };
-                // As far as an image's placing may go: what the editor's changes stay within.
-                if !ImageObject::transform_ok(&m) {
-                    return Err(bad(format!("{whose}: what has changed since is past what the editor makes")));
-                }
-                m
-            }
-        };
+        let since = change_since(s.since).map_err(|why| bad(format!("{whose}: {why}")))?;
         let selection = Arc::new(read_steps(zip, s.kept, masks, &whose)?);
         out.push(SavedSelection { name: s.name, kept: KeptSelection { selection, since } });
     }
@@ -1046,21 +1052,28 @@ pub struct Loaded {
 /// than `free` (if known) allows. Its history, if it keeps one, is read whole, as memory
 /// allows (see [`load_keeping`]).
 pub fn load(path: &Path, free: Option<Free>) -> Result<Loaded, IoError> {
-    load_keeping(path, free, u64::MAX)
+    load_keeping(path, free, Some(u64::MAX))
 }
 
 /// [`load`], reading of the file's history, if it keeps one, the states that hold no more than
 /// `budget` bytes beyond the current state, as history's memory limit has them (the oldest
 /// left out first; never the current state, the one before it, or one redo leads to), and no
 /// more than leave room in the memory `free` for the document, else as few as may be: the
-/// others are never read (see `opal_core::history::plan`).
-pub fn load_keeping(path: &Path, free: Option<Free>, budget: u64) -> Result<Loaded, IoError> {
+/// others are never read (see `opal_core::history::plan`). With no budget, the history is not
+/// read at all. A history that cannot be read (damaged, hostile, or a tile only it holds
+/// missing) is left out, and the notes say why: the image is all in `document.json`.
+pub fn load_keeping(path: &Path, free: Option<Free>, budget: Option<u64>) -> Result<Loaded, IoError> {
     let file = std::fs::File::open(path).map_err(|e| IoError::io(path, e))?;
     load_from(std::io::BufReader::new(file), path, free, budget)
 }
 
 /// [`load_keeping`] from a reader; `path` is used only in messages.
-pub fn load_from(reader: impl Read + Seek, path: &Path, free: Option<Free>, budget: u64) -> Result<Loaded, IoError> {
+pub fn load_from(
+    reader: impl Read + Seek,
+    path: &Path,
+    free: Option<Free>,
+    budget: Option<u64>,
+) -> Result<Loaded, IoError> {
     let bad = |message: String| IoError::Format { path: path.to_owned(), message };
     let mut zip = ZipArchive::new(reader).map_err(|e| bad(format!("not a zip archive ({e})")))?;
 
@@ -1085,14 +1098,7 @@ pub fn load_from(reader: impl Read + Seek, path: &Path, free: Option<Free>, budg
     }
 
     check_ids(&file.layers, &mut HashSet::new(), path)?;
-    let c = &file.canvas;
-    let near = |v: i64| (-MAX_COORD..=MAX_COORD).contains(&v);
-    if !near(c.x) || !near(c.y) || c.width == 0 || c.height == 0 {
-        return Err(bad(format!("the canvas is {}×{} at ({}, {}), out of range", c.width, c.height, c.x, c.y)));
-    }
-    if !opal_core::units::valid_ppi(file.resolution) {
-        return Err(bad(format!("the resolution {} is out of range", file.resolution)));
-    }
+    check_canvas(&file.canvas, file.resolution).map_err(bad)?;
     // Samplers are no part of the image: one out of range (a damaged file's, or one far off
     // the canvas carried by many resizes) is left out, not the image.
     let samplers: Vec<Pinned> = file
@@ -1104,14 +1110,29 @@ pub fn load_from(reader: impl Read + Seek, path: &Path, free: Option<Free>, budg
     if file.next_id >= MAX_ID {
         return Err(bad(format!("next identifier {} is out of range", file.next_id)));
     }
-    // A file keeping its history: its document is the history's current state.
-    if file.version >= HISTORY_VERSION {
-        let json = read_entry(&mut zip, HISTORY_ENTRY, json_limit(free), path)?;
-        let history: FileHistory = serde_json::from_slice(&json).map_err(|e| bad(format!("{HISTORY_ENTRY}: {e}")))?;
-        drop(json);
-        return load_history(&mut zip, history, file.next_id, samplers, path, free, budget);
+    // A file keeping its history: its document is the history's current state, unless the
+    // history cannot be read, when the image opens from `document.json` without it, saying why.
+    let mut notes = Vec::new();
+    let has_history = file.version >= HISTORY_VERSION && zip.index_for_name(HISTORY_ENTRY).is_some();
+    if has_history && let Some(budget) = budget {
+        let read = read_entry(&mut zip, HISTORY_ENTRY, json_limit(free), path).and_then(|json| {
+            serde_json::from_slice::<FileHistory>(&json).map_err(|e| bad(format!("{HISTORY_ENTRY}: {e}")))
+        });
+        match read.and_then(|h| load_history(&mut zip, h, file.next_id, samplers.clone(), path, free, budget)) {
+            Ok(loaded) => return Ok(loaded),
+            // The document alone needs more memory than is free: without its history too.
+            Err(e @ IoError::TooLarge { .. }) => return Err(e),
+            Err(e) => notes.push(format!(
+                "Its history could not be read, so it opened without it ({}). Saving it keeps the history made from \
+                 now on.",
+                match &e {
+                    IoError::Format { message, .. } => message.clone(),
+                    e => e.to_string(),
+                }
+            )),
+        }
     }
-    let keeps_history = file.history;
+    let keeps_history = if has_history { Some(true) } else { file.history };
 
     // Read every tile the document references, once each.
     let mut wanted: Vec<usize> = Vec::new();
@@ -1170,7 +1191,7 @@ pub fn load_from(reader: impl Read + Seek, path: &Path, free: Option<Free>, budg
     };
     let mut ids = IdGen::starting_at(file.next_id);
     ids.reserve_above(&doc);
-    Ok(Loaded { doc, ids, samplers, history: None, keeps_history, notes: Vec::new() })
+    Ok(Loaded { doc, ids, samplers, history: None, keeps_history, notes })
 }
 
 /// A tile as a file stores it: its number, its entry, the bytes it holds, and whether it is
@@ -1231,8 +1252,10 @@ fn read_tiles<R: Read + Seek>(
 
 /// What [`load_from`] gives for a file keeping the image's history (`h`, its `history.json`):
 /// the states `budget` and the memory `free` let it make (see [`load_keeping`]), each thing
-/// they hold made once, shared as it was when saved, and the rest never read; or why not: it is
-/// damaged or hostile (a number naming nothing, a loop, a state the editor would not make).
+/// they hold made once, shared as it was when saved, and the rest never read; or why not: the
+/// document alone does not fit in memory (`IoError::TooLarge`), or the history is damaged or
+/// hostile (a number naming nothing, a loop, more than may be walked, a state the editor would
+/// not make).
 fn load_history<R: Read + Seek>(
     zip: &mut ZipArchive<R>,
     h: FileHistory,
@@ -1247,7 +1270,8 @@ fn load_history<R: Read + Seek>(
     if n == 0 || n > MOST_STATES {
         return Err(bad(format!("{n} states")));
     }
-    // What each thing names is there, checked before anything is read.
+    // What each thing names is there, and no more is held than may be walked, checked before
+    // anything is read.
     for (c, places) in h.chunks.iter().enumerate() {
         if places.is_empty() {
             return Err(bad(format!("chunk {c} holds no tiles")));
@@ -1261,13 +1285,16 @@ fn load_history<R: Read + Seek>(
     if let Some(i) = h.images.iter().position(|chunks| chunks.iter().any(|&c| c >= h.chunks.len())) {
         return Err(bad(format!("image {i} holds a chunk that is not there")));
     }
-    let mut depth = vec![0usize; h.layers.len()];
+    // Each layer's depth of groups, and how many layers and objects walking it visits (a
+    // layer a group holds twice, twice: what a few bytes of shared groups could make endless).
+    let (mut depth, mut size) = (vec![0usize; h.layers.len()], vec![0u64; h.layers.len()]);
     for (i, l) in h.layers.iter().enumerate() {
         match (&l.objects, &l.children) {
             (Some(objects), None) => {
                 if objects.iter().any(|o| o.image >= h.images.len()) {
                     return Err(bad(format!("layer {i} holds an image that is not there")));
                 }
+                size[i] = 1 + objects.len() as u64;
             }
             (None, Some(children)) => {
                 if let Some(&c) = children.iter().find(|&&c| c >= i) {
@@ -1277,10 +1304,16 @@ fn load_history<R: Read + Seek>(
                 if depth[i] > DEEPEST_GROUPS {
                     return Err(bad(format!("layer {i} has groups nested more than {DEEPEST_GROUPS} deep")));
                 }
+                size[i] = children.iter().fold(1u64, |all, &c| all.saturating_add(size[c]));
             }
             _ => return Err(bad(format!("layer {i} holds both objects and layers, or neither"))),
         }
+        if size[i] > MOST_IN_STATE {
+            return Err(bad(format!("layer {i} holds more than {MOST_IN_STATE} layers and objects")));
+        }
     }
+    let mut walked = 0u64;
+    let mut blob_numbers: Vec<usize> = Vec::new();
     for (i, s) in h.states.iter().enumerate() {
         if s.layers.iter().any(|&l| l >= h.layers.len()) {
             return Err(bad(format!("state {i} holds a layer that is not there")));
@@ -1288,40 +1321,74 @@ fn load_history<R: Read + Seek>(
         if selections_of(s).any(|k| k >= h.selections.len()) {
             return Err(bad(format!("state {i} holds a selection that is not there")));
         }
-        if let Some(m) = &s.metadata
-            && [m.exif, m.xmp, m.iptc].into_iter().flatten().any(|e| e >= h.metadata)
-        {
-            return Err(bad(format!("state {i} holds metadata that is not there")));
+        let held = s.layers.iter().fold(0u64, |all, &l| all.saturating_add(size[l]));
+        if held > MOST_IN_STATE {
+            return Err(bad(format!("state {i} holds more than {MOST_IN_STATE} layers and objects")));
         }
+        walked = walked.saturating_add(held);
+        blob_numbers.extend(s.metadata.iter().flat_map(|m| [m.exif, m.xmp, m.iptc]).flatten());
+    }
+    if walked > MOST_IN_STATES {
+        return Err(bad(format!("its states hold more than {MOST_IN_STATES} layers and objects in all")));
     }
     let mask_sizes = mask_sizes(zip, h.selections.iter(), path)?;
+    // Each metadata entry the states name, with the bytes the archive says it holds.
+    blob_numbers.sort_unstable();
+    blob_numbers.dedup();
+    let mut blob_sizes: HashMap<usize, u64> = HashMap::with_capacity(blob_numbers.len());
+    for e in blob_numbers {
+        let name = history_metadata_entry(e);
+        let size = zip.by_name(&name).map_err(|_| bad(format!("{name} is missing")))?.size();
+        blob_sizes.insert(e, size.min(METADATA_LIMIT as u64 + 1));
+    }
 
     // What each state holds, for planning which to make: each layer's chunks (a group's, those
-    // of the layers it holds). Its selections' masks are left to history's own trimming once
-    // it is made: counting what reading them takes, which is not what they take once made,
-    // could leave out a state trimming would keep.
+    // of the layers it holds), each state's, each once, counted as they are gathered so that
+    // a hostile file cannot make the gathering itself endless. Its selections' masks are left
+    // to history's own trimming once it is made: counting what reading them takes, which is
+    // not what they take once made, could leave out a state trimming would keep.
+    let mut gathered = 0u64;
+    let mut gather = |into: &mut Vec<usize>, from: &[usize]| -> Result<(), IoError> {
+        gathered = gathered.saturating_add(from.len() as u64);
+        if gathered > MOST_PLANNED {
+            return Err(bad(format!("its states hold more than {MOST_PLANNED} chunks of tiles in all")));
+        }
+        into.extend_from_slice(from);
+        Ok(())
+    };
+    let distinct = |mut v: Vec<usize>| {
+        v.sort_unstable();
+        v.dedup();
+        v
+    };
     let mut layer_chunks: Vec<Vec<usize>> = Vec::with_capacity(h.layers.len());
     for l in &h.layers {
-        let mut chunks: Vec<usize> = match (&l.objects, &l.children) {
-            (Some(objects), _) => objects.iter().flat_map(|o| h.images[o.image].iter().copied()).collect(),
-            (_, Some(children)) => children.iter().flat_map(|&c| layer_chunks[c].iter().copied()).collect(),
+        let mut chunks = Vec::new();
+        match (&l.objects, &l.children) {
+            (Some(objects), _) => {
+                for image in distinct(objects.iter().map(|o| o.image).collect()) {
+                    gather(&mut chunks, &h.images[image])?;
+                }
+            }
+            (_, Some(children)) => {
+                for c in distinct(children.clone()) {
+                    gather(&mut chunks, &layer_chunks[c])?;
+                }
+            }
             (None, None) => unreachable!("checked above"),
-        };
-        chunks.sort_unstable();
-        chunks.dedup();
-        layer_chunks.push(chunks);
+        }
+        layer_chunks.push(distinct(chunks));
     }
-    let shape: Vec<Planned> = h
-        .states
-        .iter()
-        .map(|s| {
-            let mut holds: Vec<u64> =
-                s.layers.iter().flat_map(|&l| layer_chunks[l].iter().map(|&c| c as u64)).collect();
-            holds.sort_unstable();
-            holds.dedup();
-            Planned { children: s.children.clone(), redo: s.redo, holds }
-        })
-        .collect();
+    let mut shape: Vec<Planned> = Vec::with_capacity(n);
+    for s in &h.states {
+        let mut chunks = Vec::new();
+        for l in distinct(s.layers.clone()) {
+            gather(&mut chunks, &layer_chunks[l])?;
+        }
+        let holds = distinct(chunks).into_iter().map(|c| c as u64).collect();
+        shape.push(Planned { children: s.children.clone(), redo: s.redo, holds });
+    }
+    drop(layer_chunks);
     let parents = opal_core::history::check_shape(&shape, h.current).map_err(bad)?;
     // Each chunk's tiles, with the memory each takes.
     let mut wanted: Vec<usize> = h.chunks.iter().flatten().map(|p| p[2] as usize).collect();
@@ -1336,13 +1403,17 @@ fn load_history<R: Read + Seek>(
         groups.insert(c as u64, tiles);
     }
     // What making the states `kept` takes: their tiles, which may go to disk; in one go each
-    // place a tile goes, the largest batch read, and their masks as read and as made.
+    // place a tile goes, the largest batch read, their masks as read and as made, and their
+    // metadata.
     let need_of = |kept: &[bool]| {
         let states = || h.states.iter().zip(&shape).zip(kept).filter(|(_, k)| **k).map(|(s, _)| s);
         let held: HashSet<u64> = states().flat_map(|(_, p)| p.holds.iter().copied()).collect();
         let named: HashSet<u64> =
             states().flat_map(|(s, _)| selections_of(s)).flat_map(|k| h.selections[k].masks()).collect();
         let masks: u64 = named.iter().map(|m| mask_sizes[m] as u64).fold(0, u64::saturating_add);
+        let blobs: HashSet<usize> =
+            states().flat_map(|(s, _)| s.metadata.iter().flat_map(|m| [m.exif, m.xmp, m.iptc]).flatten()).collect();
+        let metadata: u64 = blobs.iter().map(|e| blob_sizes[e]).fold(0, u64::saturating_add);
         let (mut tiles, mut places) = (HashSet::new(), 0u64);
         for g in &held {
             places += h.chunks[*g as usize].len() as u64;
@@ -1350,33 +1421,39 @@ fn load_history<R: Read + Seek>(
         }
         let batch = tiles.len().min(BATCH) as u64 * TILE_BYTES as u64;
         Need {
-            at_once: places.saturating_mul(24 + 64).saturating_add(batch).saturating_add(masks.saturating_mul(2)),
+            at_once: places
+                .saturating_mul(24 + 64)
+                .saturating_add(batch)
+                .saturating_add(masks.saturating_mul(2))
+                .saturating_add(metadata),
             tiles: tiles.iter().map(|t| t.1).sum(),
         }
     };
     let current: Vec<bool> = (0..n).map(|i| i == h.current).collect();
     let alone = need_of(&current);
-    let too_large = |short| IoError::TooLarge { path: path.to_owned(), short };
     if let Some(free) = free {
-        free.check(alone).map_err(too_large)?;
+        free.check(alone).map_err(|short| IoError::TooLarge { path: path.to_owned(), short })?;
     }
-    // History holds no more than its budget, nor than the memory the document leaves; past
-    // what memory holds after all, as few states as history keeps, or the current one alone.
+    // History holds no more than its budget, nor than the room the document leaves in memory;
+    // past what memory holds after all (masks or the places its tiles go taking more at once
+    // than the tiles alone), less and less, down to the current state alone.
     let room = free.map_or(u64::MAX, |f| f.memory.saturating_add(f.disk).saturating_sub(alone.total()));
-    let mut kept = plan(&shape, &parents, &groups, h.current, budget.min(room));
+    let fits = |need: Need| free.is_none_or(|f| f.check(need).is_ok());
+    let mut within = budget.min(room);
+    let mut kept = plan(&shape, &parents, &groups, h.current, within);
     let mut need = need_of(&kept);
-    if let Some(free) = free
-        && free.check(need).is_err()
-    {
-        kept = plan(&shape, &parents, &groups, h.current, 0);
-        need = need_of(&kept);
-        if free.check(need).is_err() {
-            (kept, need) = (current, alone);
+    while !fits(need) {
+        if within == 0 {
+            (kept, need) = (current.clone(), alone);
+            break;
         }
+        within /= 4;
+        kept = plan(&shape, &parents, &groups, h.current, within);
+        need = need_of(&kept);
     }
     let left_out = kept.iter().filter(|k| !**k).count();
     let mut notes = Vec::new();
-    if room < budget {
+    if free.is_some() && left_out > 0 {
         let by_budget = plan(&shape, &parents, &groups, h.current, budget).iter().filter(|k| !**k).count();
         if left_out > by_budget {
             notes.push(format!(
@@ -1428,6 +1505,7 @@ fn load_history<R: Read + Seek>(
             None
         });
     }
+    drop(tiles);
     let mut images: Vec<Option<Arc<RasterImage>>> = Vec::with_capacity(h.images.len());
     for (i, img) in h.images.iter().enumerate() {
         images.push(if need_image[i] {
@@ -1492,7 +1570,9 @@ fn load_history<R: Read + Seek>(
     }
     let mut ids = IdGen::starting_at(next_id);
     tree.iter().for_each(|s| ids.reserve_above(&s.doc));
-    let mut history = History::from_tree(Tree { states: tree, current: index[h.current] }, left_out).map_err(bad)?;
+    // The states dropped before it was saved, and those left out now, are said to have been.
+    let dropped = h.dropped.saturating_add(left_out);
+    let mut history = History::from_tree(Tree { states: tree, current: index[h.current], dropped }).map_err(bad)?;
     // Trimmed to the budget as history trims (the plan counted tiles alone).
     history.set_budget(budget);
     let doc = history.doc().clone();
@@ -1519,15 +1599,14 @@ impl From<IoError> for HistoryError {
 }
 
 /// The layer `l` of a file's history describes, its images and the layers it holds among
-/// those made (`images`, `layers`: by number, before it); or why the editor would not make it.
+/// those made (`images`, `layers`: by number, before it); or why the editor would not make it,
+/// as [`build_layer`] would not make one of `document.json`.
 fn history_layer(
     l: HistLayer,
     images: &[Option<Arc<RasterImage>>],
     layers: &[Option<Arc<Layer>>],
 ) -> Result<Layer, String> {
-    if l.id.0 == 0 || l.id.0 >= MAX_ID {
-        return Err(format!("identifier {} is out of range", l.id.0));
-    }
+    check_id(l.id.0)?;
     let content = match (l.objects, l.children) {
         (None, Some(children)) => {
             LayerContent::Group(children.iter().map(|&c| layers[c].clone().expect("made")).collect())
@@ -1535,37 +1614,22 @@ fn history_layer(
         (Some(objects), None) => {
             let mut out = Vec::with_capacity(objects.len());
             for o in objects {
-                if o.id.0 == 0 || o.id.0 >= MAX_ID {
-                    return Err(format!("identifier {} is out of range", o.id.0));
-                }
+                check_id(o.id.0)?;
                 let image = images[o.image].clone().expect("made");
                 let kind = match (o.kind.as_str(), o.offset, o.frame, o.transform, o.sampling) {
-                    ("pixels", Some(offset), None, None, None) => {
-                        if offset.iter().any(|v| v.abs() > MAX_COORD) {
-                            return Err(format!("object {} has offset {offset:?}, out of range", o.id.0));
-                        }
-                        ObjectKind::Pixels(PixelObject { image, offset })
-                    }
+                    ("pixels", Some(offset), None, None, None) => pixel_kind(image, offset),
                     ("image", None, Some(frame), Some(transform), Some(sampling)) => {
-                        check_image(&frame, &transform, &sampling).map_err(|m| format!("object {}: {m}", o.id.0))?;
-                        ObjectKind::Image(ImageObject { image, frame, transform, sampling })
+                        image_kind(image, frame, transform, sampling)
                     }
-                    (kind, ..) => {
-                        return Err(format!("object {} of kind {kind:?} is unknown, or lacks its place", o.id.0));
-                    }
+                    (kind, ..) => Err(format!("of kind {kind:?} is unknown, or lacks its place")),
                 };
-                out.push(Object { id: o.id, kind });
+                out.push(Object { id: o.id, kind: kind.map_err(|why| format!("object {}: {why}", o.id.0))? });
             }
             LayerContent::Objects(out)
         }
         _ => unreachable!("checked before: objects or layers"),
     };
-    if !(0.0..=1.0).contains(&l.opacity) {
-        return Err(format!("opacity {}", l.opacity));
-    }
-    if let Some(p) = &l.placed {
-        p.check().map_err(|m| format!("its placement is not usable: {m}"))?;
-    }
+    check_layer(l.opacity, l.placed.as_ref())?;
     Ok(Layer {
         id: l.id,
         name: l.name,
@@ -1579,42 +1643,27 @@ fn history_layer(
 
 /// The document of history state `s`, its layers and selections among those made (`layers`,
 /// `selections`), its metadata got by number through `blob`; or why the editor would not make
-/// it: its canvas or resolution out of range, an identifier used twice, a saved selection's
-/// name empty or given twice, a change since past what the editor makes, coordinates carried
-/// by no usable transform.
+/// it, as `document.json`'s would be refused (its canvas or resolution out of range, an
+/// identifier used twice, a saved selection's name empty or given twice, a change since past
+/// what the editor makes), or its coordinates carried by no usable transform.
 fn history_doc(
     s: &HistState,
     layers: &[Option<Arc<Layer>>],
     selections: &[Option<Arc<Selection>>],
     mut blob: impl FnMut(usize) -> Result<Arc<[u8]>, IoError>,
 ) -> Result<Document, HistoryError> {
-    let bad = |why: String| HistoryError::Bad(why);
-    let c = &s.canvas;
-    let near = |v: i64| (-MAX_COORD..=MAX_COORD).contains(&v);
-    if !near(c.x) || !near(c.y) || c.width == 0 || c.height == 0 {
-        return Err(bad(format!("the canvas is {}×{} at ({}, {}), out of range", c.width, c.height, c.x, c.y)));
-    }
-    if !opal_core::units::valid_ppi(s.resolution) {
-        return Err(bad(format!("the resolution {} is out of range", s.resolution)));
-    }
-    let affine = |m: [f64; 6]| Affine { a: m[0], b: m[1], c: m[2], d: m[3], e: m[4], f: m[5] };
-    let since = |m: Option<[f64; 6]>| match m.map(affine) {
-        None => Ok(Affine::IDENTITY),
-        Some(m) if ImageObject::transform_ok(&m) => Ok(m),
-        Some(_) => Err(bad("a selection's change since is past what the editor makes".into())),
-    };
+    check_canvas(&s.canvas, s.resolution).map_err(HistoryError::Bad)?;
     let kept = |k: &HistKept| -> Result<KeptSelection, HistoryError> {
-        Ok(KeptSelection { selection: selections[k.selection].clone().expect("made"), since: since(k.since)? })
+        let since = change_since(k.since).map_err(HistoryError::Bad)?;
+        Ok(KeptSelection { selection: selections[k.selection].clone().expect("made"), since })
     };
     let mut saved: Vec<SavedSelection> = Vec::with_capacity(s.saved.len());
     for k in &s.saved {
         let name = k.name.clone().unwrap_or_default();
-        if SavedSelection::name_of(&name).is_none() || saved.iter().any(|o| o.named(&name)) {
-            return Err(bad(format!("a saved selection's name, {name:?}, is empty or given twice")));
-        }
+        check_saved_name(&name, &saved).map_err(HistoryError::Bad)?;
         saved.push(SavedSelection { name, kept: kept(k)? });
     }
-    let carried = match s.carried.map(affine) {
+    let carried = match s.carried.map(Affine::from_array) {
         None => Affine::IDENTITY,
         Some(m) => {
             // Any transform the editor's turns and resizes could make: finite and invertible,
@@ -1623,7 +1672,8 @@ fn history_doc(
             match m.inverse() {
                 Some(inv) if usable(&m) && usable(&inv) => m,
                 _ => {
-                    return Err(bad(format!("its coordinates are carried by {:?}, which is not usable", m.to_array())));
+                    let why = format!("its coordinates are carried by {:?}, which is not usable", m.to_array());
+                    return Err(HistoryError::Bad(why));
                 }
             }
         }
@@ -1645,7 +1695,8 @@ fn history_doc(
         carried,
         metadata,
     };
-    // Each identifier once in the state, as in a document.
+    // Each identifier once in the state, as in a document (how many it holds was bounded
+    // before: see `MOST_IN_STATE`).
     let mut seen = HashSet::new();
     let mut twice = None;
     doc.for_each_layer(&mut |layer, _| {
@@ -1660,9 +1711,80 @@ fn history_doc(
         }
     });
     if let Some(id) = twice {
-        return Err(bad(format!("identifier {id} is used more than once")));
+        return Err(HistoryError::Bad(format!("identifier {id} is used more than once")));
     }
     Ok(doc)
+}
+
+/// Why `id` cannot identify a layer or object, if it cannot: none, or past what can be counted
+/// up from.
+fn check_id(id: u64) -> Result<(), String> {
+    if id == 0 || id >= MAX_ID { Err(format!("identifier {id} is out of range")) } else { Ok(()) }
+}
+
+/// Why a document's canvas `c` or `resolution` is out of what the editor makes, if it is.
+fn check_canvas(c: &Canvas, resolution: f64) -> Result<(), String> {
+    if !near(c.x) || !near(c.y) || c.width == 0 || c.height == 0 {
+        return Err(format!("the canvas is {}×{} at ({}, {}), out of range", c.width, c.height, c.x, c.y));
+    }
+    if !opal_core::units::valid_ppi(resolution) {
+        return Err(format!("the resolution {resolution} is out of range"));
+    }
+    Ok(())
+}
+
+/// Whether `v` is a coordinate a document may have.
+fn near(v: i64) -> bool {
+    (-MAX_COORD..=MAX_COORD).contains(&v)
+}
+
+/// A pixel object of `image` at `offset`; or why the editor would not make one there.
+fn pixel_kind(image: Arc<RasterImage>, offset: [i64; 2]) -> Result<ObjectKind, String> {
+    if !offset.iter().all(|&v| near(v)) {
+        return Err(format!("offset {offset:?} is out of range"));
+    }
+    Ok(ObjectKind::Pixels(PixelObject { image, offset }))
+}
+
+/// An image object of `image` placed so; or why its placement is unusable.
+fn image_kind(
+    image: Arc<RasterImage>,
+    frame: IRect,
+    transform: Affine,
+    sampling: Sampling,
+) -> Result<ObjectKind, String> {
+    check_image(&frame, &transform, &sampling)?;
+    Ok(ObjectKind::Image(ImageObject { image, frame, transform, sampling }))
+}
+
+/// Why a layer's `opacity` or its placement (`placed`) is not one the editor makes, if it is not.
+fn check_layer(opacity: f32, placed: Option<&Placement>) -> Result<(), String> {
+    if !(0.0..=1.0).contains(&opacity) {
+        return Err(format!("has opacity {opacity}"));
+    }
+    if let Some(p) = placed {
+        p.check().map_err(|m| format!("its placement is not usable: {m}"))?;
+    }
+    Ok(())
+}
+
+/// How the image has changed since a selection was kept, as a file keeps it (`[a, b, c, d, e,
+/// f]`, none for no change); or why that is past what the editor's changes reach
+/// (`ImageObject::transform_ok`, as far as an image's placing may go).
+fn change_since(since: Option<[f64; 6]>) -> Result<Affine, String> {
+    match since.map(Affine::from_array) {
+        None => Ok(Affine::IDENTITY),
+        Some(m) if ImageObject::transform_ok(&m) => Ok(m),
+        Some(_) => Err("what has changed since is past what the editor makes".into()),
+    }
+}
+
+/// Why `name` cannot name a selection saved beside those `saved`: empty, or given twice.
+fn check_saved_name(name: &str, saved: &[SavedSelection]) -> Result<(), String> {
+    if SavedSelection::name_of(name).is_none() || saved.iter().any(|o| o.named(name)) {
+        return Err(format!("a saved selection's name, {name:?}, is empty or given twice"));
+    }
+    Ok(())
 }
 
 /// The metadata a file keeps, as `which` (its `document.json`'s) says it has.
@@ -1783,29 +1905,17 @@ fn build_layer(l: FileLayer, tiles: &HashMap<usize, Arc<Tile>>, path: &Path) -> 
                 }
                 let image = Arc::new(img);
                 let kind = match o.kind {
-                    FileObjectKind::Pixels { offset, .. } => {
-                        if offset.iter().any(|v| v.abs() > MAX_COORD) {
-                            return Err(bad(format!("object {} has offset {offset:?}, out of range", o.id.0)));
-                        }
-                        ObjectKind::Pixels(PixelObject { image, offset })
-                    }
+                    FileObjectKind::Pixels { offset, .. } => pixel_kind(image, offset),
                     FileObjectKind::Image { frame, transform, sampling, .. } => {
-                        check_image(&frame, &transform, &sampling)
-                            .map_err(|m| bad(format!("object {}: {m}", o.id.0)))?;
-                        ObjectKind::Image(ImageObject { image, frame, transform, sampling })
+                        image_kind(image, frame, transform, sampling)
                     }
                 };
-                out.push(Object { id: o.id, kind });
+                out.push(Object { id: o.id, kind: kind.map_err(|m| bad(format!("object {}: {m}", o.id.0)))? });
             }
             LayerContent::Objects(out)
         }
     };
-    if !(0.0..=1.0).contains(&l.opacity) {
-        return Err(bad(format!("layer {:?} has opacity {}", l.name, l.opacity)));
-    }
-    if let Some(p) = &l.placed {
-        p.check().map_err(|m| bad(format!("layer {:?}'s placement is not usable: {m}", l.name)))?;
-    }
+    check_layer(l.opacity, l.placed.as_ref()).map_err(|why| bad(format!("layer {:?} {why}", l.name)))?;
     let (id, name, visible, locked, opacity, placed) = (l.id, l.name, l.visible, l.locked, l.opacity, l.placed);
     Ok(Layer { id, name, visible, locked, opacity, content, placed })
 }
@@ -1813,7 +1923,7 @@ fn build_layer(l: FileLayer, tiles: &HashMap<usize, Arc<Tile>>, path: &Path) -> 
 /// Why an image object's placement is unusable, if it is.
 fn check_image(frame: &IRect, m: &Affine, sampling: &Sampling) -> Result<(), String> {
     let coords = [frame.x0, frame.y0, frame.x1, frame.y1];
-    if frame.is_empty() || coords.iter().any(|v| v.abs() > MAX_COORD) {
+    if frame.is_empty() || !coords.iter().all(|&v| near(v)) {
         return Err(format!("frame {frame:?} is empty or out of range"));
     }
     if !ImageObject::transform_ok(m) {
@@ -1989,7 +2099,7 @@ mod tests {
         }
         let mut out = w.finish().unwrap();
         out.set_position(0);
-        load_from(out, Path::new("rewritten.opal"), None, u64::MAX)
+        load_from(out, Path::new("rewritten.opal"), None, Some(u64::MAX))
     }
 
     /// The `document.json` of the file at `path`, as JSON.
@@ -2216,13 +2326,20 @@ mod tests {
         let loaded = load(&path, None).unwrap();
         assert!(loaded.history.is_none());
         assert_eq!(loaded.keeps_history, Some(false));
-        // Kept, but with no state besides the current one: no history, and nothing said.
+        // An offset as far off as a number goes is refused, not taken for one near.
+        let far = |v: &mut serde_json::Value| v["layers"][0]["objects"][0]["offset"] = serde_json::json!([i64::MIN, 0]);
+        let refused = rewritten(&path, &far, &[]).err().unwrap().to_string();
+        assert!(refused.contains("out of range"), "{refused}");
+        // Kept, but with no state besides the current one: no history, but said to keep it.
         let single = History::new(h.doc().clone(), "Open").tree();
         save_keeping(h.doc(), &ids, &[], KeepHistory::Yes(&single), &path, &Progress::default()).unwrap();
         let json = document_json(&path);
-        assert_eq!((json["version"].as_u64(), json.get("history")), (Some(2), None));
+        assert_eq!((json["version"].as_u64(), json["history"].as_bool()), (Some(2), Some(true)));
         let loaded = load(&path, None).unwrap();
-        assert!(loaded.history.is_none() && loaded.keeps_history.is_none());
+        assert!(loaded.history.is_none() && loaded.keeps_history == Some(true));
+        // Saved without a word of it, as other saves are: the file says nothing.
+        save(h.doc(), &ids, &[], &path, &Progress::default()).unwrap();
+        assert!(load(&path, None).unwrap().keeps_history.is_none());
         // A version past this one's is refused, as a version before refuses this one's.
         let tree = h.tree();
         save_keeping(h.doc(), &ids, &[], KeepHistory::Yes(&tree), &path, &Progress::default()).unwrap();
@@ -2232,19 +2349,26 @@ mod tests {
     }
 
     #[test]
-    fn a_damaged_or_hostile_history_is_refused() {
+    fn a_damaged_or_hostile_history_is_refused_and_the_image_opens_without_it() {
         let (h, ids) = kept_history();
         let path = std::env::temp_dir().join(format!("opal-native-bad-history-{}.opal", std::process::id()));
         let tree = h.tree();
         save_keeping(h.doc(), &ids, &[], KeepHistory::Yes(&tree), &path, &Progress::default()).unwrap();
+        // The history refused, the image opens all the same from document.json, saying why.
         let refused = |change: &dyn Fn(&mut serde_json::Value)| -> String {
-            match rewritten_in(&path, HISTORY_ENTRY, change, &[]) {
-                Ok(_) => panic!("opened"),
-                Err(e) => e.to_string(),
-            }
+            let opened = rewritten_in(&path, HISTORY_ENTRY, change, &[]).expect("the image itself refused");
+            assert!(opened.history.is_none(), "a damaged history read");
+            assert!(alike(&opened.doc, h.doc(), Affine::IDENTITY, h.doc().carried), "not the image");
+            assert_eq!(opened.keeps_history, Some(true));
+            assert_eq!(opened.notes.len(), 1, "{:?}", opened.notes);
+            opened.notes[0].clone()
         };
-        let says = |why: String, what: &str| assert!(why.contains(what), "{why} (not saying {what:?})");
-        assert!(rewritten_in(&path, HISTORY_ENTRY, &|_| (), &[]).is_ok(), "refused undamaged");
+        let says = |why: String, what: &str| {
+            assert!(why.starts_with("Its history could not be read"), "{why}");
+            assert!(why.contains(what), "{why} (not saying {what:?})");
+        };
+        let undamaged = rewritten_in(&path, HISTORY_ENTRY, &|_| (), &[]).unwrap();
+        assert!(undamaged.history.is_some() && undamaged.notes.is_empty(), "refused undamaged");
         // The tree: a loop, a state made from two, a state made from none, redo astray, no
         // current state.
         says(refused(&|v| v["states"][2]["children"] = serde_json::json!([1])), "made before it");
@@ -2291,7 +2415,25 @@ mod tests {
             v["states"][0]["layers"] = serde_json::json!([first + DEEPEST_GROUPS]);
         };
         says(refused(&deep), "nested more than");
-        // A version 11 file without its history.
+        // Shared groups naming ever more: each layer holding the one before twice, a few bytes
+        // making 2^40 layers to walk; a state naming one layer a million times over.
+        let doubling = |v: &mut serde_json::Value| {
+            let layers = v["layers"].as_array_mut().unwrap();
+            let first = layers.len();
+            for i in 0..40 {
+                let child = if i == 0 { 0 } else { first + i - 1 };
+                let g = serde_json::json!({"id": 2000 + i, "name": "g", "visible": true, "locked": false, "opacity": 1.0, "children": [child, child]});
+                layers.push(g);
+            }
+            v["states"][0]["layers"] = serde_json::json!([first + 39]);
+        };
+        says(refused(&doubling), "more than 1000000 layers and objects");
+        says(refused(&|v| v["states"][0]["layers"] = serde_json::json!(vec![0; 1_000_001])), "more than 1000000");
+        says(refused(&|v| v["layers"][0]["objects"][0]["offset"] = serde_json::json!([i64::MIN, 0])), "out of range");
+        // A metadata entry not there.
+        says(refused(&|v| v["states"][4]["metadata"]["xmp"] = 7.into()), "history/metadata/7.bin is missing");
+        // A version 11 file without its history opens without it, saying nothing: whether it
+        // has one is told by its entry.
         let path_gone = |name: &str| name == HISTORY_ENTRY;
         let mut zip = ZipArchive::new(std::fs::File::open(&path).unwrap()).unwrap();
         let mut w = ZipWriter::new(Cursor::new(Vec::new()));
@@ -2305,8 +2447,11 @@ mod tests {
         }
         let mut out = w.finish().unwrap();
         out.set_position(0);
-        let gone = load_from(out, Path::new("gone.opal"), None, u64::MAX).err().unwrap().to_string();
-        says(gone, "history.json is missing");
+        let gone = load_from(out, Path::new("gone.opal"), None, Some(u64::MAX)).unwrap();
+        assert!(gone.history.is_none() && gone.notes.is_empty() && gone.keeps_history.is_none());
+        // Its history not wanted (to place it, say): not read at all.
+        let plain = load_keeping(&path, None, None).unwrap();
+        assert!(plain.history.is_none() && plain.notes.is_empty() && plain.keeps_history == Some(true));
         std::fs::remove_file(&path).unwrap();
     }
 
@@ -2318,23 +2463,29 @@ mod tests {
         save_keeping(h.doc(), &ids, &[], KeepHistory::Yes(&tree), &path, &Progress::default()).unwrap();
         // No history memory at all: the current state, the one before it and the one redo
         // goes to, as trimming leaves them; the rest never read.
-        let loaded = load_keeping(&path, None, 0).unwrap();
+        let loaded = load_keeping(&path, None, Some(0)).unwrap();
         let back = loaded.history.unwrap();
         let mut trimmed = h.clone();
         trimmed.set_budget(0);
         assert_eq!(shape_of(&back), shape_of(&trimmed));
         assert!(back.nodes().count() < h.nodes().count(), "nothing left out");
         assert_eq!(back.dropped(), h.nodes().count() - back.nodes().count());
+        // Saved again, it says so still.
+        let again = std::env::temp_dir().join(format!("opal-native-limited-again-{}.opal", std::process::id()));
+        let tree = back.tree();
+        save_keeping(back.doc(), &ids, &[], KeepHistory::Yes(&tree), &again, &Progress::default()).unwrap();
+        assert_eq!(load(&again, None).unwrap().history.unwrap().dropped(), back.dropped());
+        std::fs::remove_file(&again).unwrap();
         assert!(loaded.notes.is_empty(), "the limit is no want of memory");
         // As much as one painted tile beyond the current state's.
-        let one = load_keeping(&path, None, TILE_BYTES as u64).unwrap().history.unwrap();
+        let one = load_keeping(&path, None, Some(TILE_BYTES as u64)).unwrap().history.unwrap();
         let mut within = h.clone();
         within.set_budget(TILE_BYTES as u64);
         assert_eq!(shape_of(&one), shape_of(&within));
         assert!(one.memory() <= TILE_BYTES as u64);
         // The least memory it opens in: the document, and of its history what that leaves
         // room for, said; a byte less, refused, as a file without history is.
-        let opens = |m: u64| load_keeping(&path, Some(Free::memory(m)), u64::MAX);
+        let opens = |m: u64| load_keeping(&path, Some(Free::memory(m)), Some(u64::MAX));
         let (mut short, mut enough) = (0u64, 64 << 20);
         assert!(opens(enough).unwrap().notes.is_empty(), "left out with memory to spare");
         while enough - short > 1 {
@@ -2770,10 +2921,10 @@ mod tests {
             )
         };
         let ok = doc(object("[1,0,0,1,5,5]"));
-        assert!(load_from(crafted(&ok, &[]), Path::new("ok.opal"), None, u64::MAX).is_ok());
+        assert!(load_from(crafted(&ok, &[]), Path::new("ok.opal"), None, Some(u64::MAX)).is_ok());
         // The last stretches by a million one way and squashes by far more the other.
         for bad in ["[0,0,0,0,0,0]", "[1e300,0,0,1,0,0]", "[1,0,0,1,1e30,0]", "[1,2,2,4,0,0]", "[1e6,0,0,2e-18,0,0]"] {
-            let err = load_from(crafted(&doc(object(bad)), &[]), Path::new("bad.opal"), None, u64::MAX).err();
+            let err = load_from(crafted(&doc(object(bad)), &[]), Path::new("bad.opal"), None, Some(u64::MAX)).err();
             assert!(err.is_some_and(|e| e.to_string().contains("transform")), "{bad} accepted");
         }
     }
@@ -2789,11 +2940,11 @@ mod tests {
         assert_eq!(loaded.doc.resolution, 299.5);
 
         let old = doc_json(&[]);
-        let d = load_from(crafted(&old, &[]), Path::new("old.opal"), None, u64::MAX).unwrap().doc;
+        let d = load_from(crafted(&old, &[]), Path::new("old.opal"), None, Some(u64::MAX)).unwrap().doc;
         assert_eq!(d.resolution, opal_core::units::DEFAULT_PPI);
         for bad in ["0", "-72", "1e7"] {
             let json = old.replace(r#""next_id""#, &format!(r#""resolution":{bad},"next_id""#));
-            let err = load_from(crafted(&json, &[]), Path::new("bad.opal"), None, u64::MAX).err();
+            let err = load_from(crafted(&json, &[]), Path::new("bad.opal"), None, Some(u64::MAX)).err();
             assert!(err.is_some_and(|e| e.to_string().contains("resolution")), "{bad} accepted");
         }
     }
@@ -2812,7 +2963,7 @@ mod tests {
     #[test]
     fn damaged_files_are_refused_with_a_reason() {
         let path = Path::new("broken.opal");
-        let err = load_from(std::io::Cursor::new(b"not a zip".to_vec()), path, None, u64::MAX).err().unwrap();
+        let err = load_from(std::io::Cursor::new(b"not a zip".to_vec()), path, None, Some(u64::MAX)).err().unwrap();
         assert!(err.to_string().contains("not a zip"), "{err}");
 
         // A newer format version is refused rather than misread.
@@ -2829,7 +2980,7 @@ mod tests {
             zip.finish().unwrap();
         }
         buf.set_position(0);
-        let err = load_from(buf, path, None, u64::MAX).err().unwrap();
+        let err = load_from(buf, path, None, Some(u64::MAX)).err().unwrap();
         assert!(err.to_string().contains("newer Opal Studio"), "{err}");
     }
 
@@ -2869,16 +3020,19 @@ mod tests {
     #[test]
     fn duplicate_identifiers_are_refused() {
         let json = doc_json(&[layer_json(3, 4), layer_json(3, 5)]);
-        let err = load_from(crafted(&json, &[]), Path::new("dup.opal"), None, u64::MAX).err().expect("refused");
+        let err = load_from(crafted(&json, &[]), Path::new("dup.opal"), None, Some(u64::MAX)).err().expect("refused");
         assert!(err.to_string().contains("more than once"), "{err}");
         let json = doc_json(&[layer_json(3, 4), layer_json(5, 4)]);
-        assert!(load_from(crafted(&json, &[]), Path::new("dup.opal"), None, u64::MAX).is_err(), "a shared object id");
+        assert!(
+            load_from(crafted(&json, &[]), Path::new("dup.opal"), None, Some(u64::MAX)).is_err(),
+            "a shared object id"
+        );
     }
 
     #[test]
     fn identifiers_too_large_to_continue_from_are_refused() {
         let json = doc_json(&[layer_json(u64::MAX, 4)]);
-        let err = load_from(crafted(&json, &[]), Path::new("big.opal"), None, u64::MAX).err().expect("refused");
+        let err = load_from(crafted(&json, &[]), Path::new("big.opal"), None, Some(u64::MAX)).err().expect("refused");
         assert!(err.to_string().contains("identifier"), "{err}");
     }
 
@@ -2886,7 +3040,7 @@ mod tests {
     fn an_oversized_tile_entry_is_refused() {
         let json = r#"{"format":"opal-studio","version":0,"canvas":{"width":1,"height":1},"next_id":10,"layers":[{"id":1,"name":"l","visible":true,"locked":false,"opacity":1.0,"kind":"objects","objects":[{"id":2,"kind":"raster","tiles":[[0,0,0]]}]}]}"#;
         let big = vec![0u8; TILE_BYTES * 3];
-        let err = load_from(crafted(json, &[("tiles/0.bin", &big)]), Path::new("bomb.opal"), None, u64::MAX)
+        let err = load_from(crafted(json, &[("tiles/0.bin", &big)]), Path::new("bomb.opal"), None, Some(u64::MAX))
             .err()
             .expect("refused");
         assert!(err.to_string().contains("tiles/0.bin"), "{err}");

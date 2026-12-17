@@ -402,6 +402,11 @@ color picker's first version.
   whole history kept in the file, on unless chosen otherwise, for each image (the History
   panel's *Save in file*) and by a preference (`design.md`, *Undo history tree* and *Native file format*).
   Versions can be states of it given names.)*
+- *(new)* Saving copies the tiles that its file already holds as they are (the zip entries
+  copied raw, by each tile's place in the file it was read from or last written to, kept
+  with a weak hold on the tile) rather than compressing them again: with the history kept,
+  each save otherwise writes every earlier state's tiles anew, seconds for a history of a few
+  gigabytes.
 - Mix: wet paint and smudge; linear, OKLab and pigment (Kubelka–Munk) mixing.
 - Adjust brush: lighten, darken, saturate, desaturate, and any adjustment from milestone 5
   (the channel matrix included); tonal-range curve; option to paint into an adjustment

@@ -448,15 +448,14 @@ impl History {
                 doc: n.doc.clone(),
             })
             .collect();
-        Tree { states, current: index[&self.current] }
+        Tree { states, current: index[&self.current], dropped: self.dropped }
     }
 
-    /// The history `tree` holds (as [`tree`](Self::tree) gives it), with no memory budget,
-    /// `dropped` states said to have been dropped already (those a file kept that were left
-    /// out); or why not, if it is no tree: a state made from no state, or from two, or from
-    /// one made after it (which would make a loop), redo following a state not made from it,
-    /// no current state.
-    pub fn from_tree(tree: Tree, dropped: usize) -> Result<History, String> {
+    /// The history `tree` holds (as [`tree`](Self::tree) gives it), with no memory budget; or
+    /// why not, if it is no tree: a state made from no state, or from two, or from one made
+    /// after it (which would make a loop), redo following a state not made from it, no current
+    /// state.
+    pub fn from_tree(tree: Tree) -> Result<History, String> {
         let shape: Vec<Planned> = tree
             .states
             .iter()
@@ -484,7 +483,15 @@ impl History {
         }
         let current = NodeId(tree.current);
         usage.visit(&nodes[current.0].as_ref().expect("made").doc);
-        Ok(History { nodes, root: NodeId(0), current, budget: u64::MAX, dropped, usage, held: Vec::new() })
+        Ok(History {
+            nodes,
+            root: NodeId(0),
+            current,
+            budget: u64::MAX,
+            dropped: tree.dropped,
+            usage,
+            held: Vec::new(),
+        })
     }
 
     fn remove(&mut self, id: NodeId) {
@@ -508,11 +515,13 @@ impl History {
 }
 
 /// A history as a file keeps it: its states in the order they were made, the first the root
-/// (each made after the one it was made from), and which is current.
+/// (each made after the one it was made from), which is current, and how many states have been
+/// dropped to keep within its memory limit (see [`History::dropped`]).
 #[derive(Clone, Debug)]
 pub struct Tree {
     pub states: Vec<TreeState>,
     pub current: usize,
+    pub dropped: usize,
 }
 
 /// A state of a [`Tree`]: the states made from it (by their place in the tree), in the order
@@ -1049,7 +1058,7 @@ mod tests {
         let h = branched_history();
         let tree = h.tree();
         assert_eq!(tree.states.len(), h.nodes().count());
-        let back = History::from_tree(tree, 2).unwrap();
+        let back = History::from_tree(Tree { dropped: 2, ..tree }).unwrap();
         assert_eq!(shape(&back), shape(&h));
         assert_eq!(back.dropped(), 2);
         assert_eq!(back.memory(), h.memory(), "counted otherwise");
@@ -1081,7 +1090,7 @@ mod tests {
             doc: doc.clone(),
         };
         let refused = |states: Vec<TreeState>, current: usize| {
-            History::from_tree(Tree { states, current }, 0).err().unwrap_or_else(|| panic!("made"))
+            History::from_tree(Tree { states, current, dropped: 0 }).err().unwrap_or_else(|| panic!("made"))
         };
         assert!(refused(vec![], 0).contains("not among"));
         assert!(refused(vec![state(vec![1], None), state(vec![], None)], 2).contains("not among"));
@@ -1093,10 +1102,8 @@ mod tests {
         assert!(refused(twice, 0).contains("two states"));
         assert!(refused(vec![state(vec![], None), state(vec![], None)], 0).contains("made from no state"));
         assert!(refused(vec![state(vec![1], Some(0)), state(vec![], None)], 0).contains("redo"));
-        assert!(
-            History::from_tree(Tree { states: vec![state(vec![1], Some(1)), state(vec![], None)], current: 1 }, 0)
-                .is_ok()
-        );
+        let fine = Tree { states: vec![state(vec![1], Some(1)), state(vec![], None)], current: 1, dropped: 0 };
+        assert!(History::from_tree(fine).is_ok());
     }
 
     /// The tree of `h` as [`plan`] takes it, with its groups: each state's chunks and

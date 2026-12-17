@@ -721,7 +721,7 @@ impl AppState {
         let id = DocId(self.next_doc);
         self.next_doc += 1;
         let mut d = DocState::with_history(id, title, history, ids);
-        d.set_keeps_history(self.prefs.bool("history.save"), true);
+        d.keep_history_as_file_does(self.prefs.bool("history.save"));
         self.docs.push(d);
         self.opened.push(id);
         self.show_doc(id);
@@ -1109,7 +1109,7 @@ impl AppState {
         let title = loop {
             self.untitled += 1;
             let title = format!("Untitled {}", self.untitled);
-            if !self.docs.iter().any(|d| d.stem() == title) {
+            if !self.docs.iter().any(|d| names_alike(&d.stem(), &title)) {
                 break title;
             }
         };
@@ -1189,7 +1189,7 @@ impl AppState {
             let value = last.map_or_else(|| json!({}), |id| json!({ "document": id.0 }));
             Ok(crate::api::with_notes(value, notes))
         });
-        self.read_then(to_read, None, answer, then, ctx);
+        self.read_then(to_read, None, answer, true, then, ctx);
     }
 
     /// The image whose file `path` is, if it is open: named so, or otherwise (see
@@ -1222,7 +1222,7 @@ impl AppState {
             self.show_doc(id);
             return;
         }
-        match self.open_read(path, crate::opening::read_file(path, self.history_budget())) {
+        match self.open_read(path, crate::opening::read_file(path, Some(self.history_budget()))) {
             Ok((_, said)) => {
                 for w in said {
                     self.message(MessageKind::Warning, format!("Opened {}", file_title(path)), w);
@@ -1255,7 +1255,7 @@ impl AppState {
                 let id = self.add_doc_with(title, history, loaded.ids);
                 let d = self.doc_mut(id).expect("just added");
                 d.path = Some(path.to_owned());
-                d.set_keeps_history(keeps, true);
+                d.keep_history_as_file_does(keeps);
                 d.set_pinned(&loaded.samplers);
                 d.samplers_saved = d.pinned();
                 Ok((id, loaded.notes))
@@ -1307,7 +1307,7 @@ impl AppState {
         let Some(d) = self.doc(id) else { return false };
         let path = match (&d.path, choose) {
             (Some(p), false) => p.clone(),
-            _ => match self.ask_where_to_save(format!("{}.opal", d.stem())) {
+            _ => match self.ask_where_to_save(self.suggested_name(id)) {
                 Some(p) => with_extension(p, "opal"),
                 None => return false,
             },
@@ -1318,6 +1318,26 @@ impl AppState {
         }
         self.save_to(id, path, then, ctx);
         true
+    }
+
+    /// The file name Save As suggests for image `id`: its name and `.opal`; that being the name
+    /// of another open image's file (one opened after it was made, say), its name with the first
+    /// number after it that is not.
+    fn suggested_name(&self, id: DocId) -> String {
+        let stem = self.doc(id).map(DocState::stem).unwrap_or_default();
+        let taken = |name: &str| {
+            self.docs.iter().any(|d| {
+                let file = d.path.as_deref().and_then(Path::file_name).map(|n| n.to_string_lossy().into_owned());
+                d.id != id && file.is_some_and(|f| names_alike(&f, name))
+            })
+        };
+        let mut name = format!("{stem}.opal");
+        let mut n = 2;
+        while taken(&name) {
+            name = format!("{stem} {n}.opal");
+            n += 1;
+        }
+        name
     }
 
     /// The Save As dialog, suggesting the file name `name`: the file chosen, or `None` if it
@@ -1384,7 +1404,7 @@ impl AppState {
                     {
                         d.saved_at = Some(at);
                         d.samplers_saved = pinned;
-                        d.set_keeps_history(d.keeps_history(), history);
+                        d.history_written(history);
                     }
                     match f.then {
                         // Changed while it was written: asked about again.
@@ -1397,21 +1417,21 @@ impl AppState {
                     }
                 }
                 (Written::Save { doc, path, before, .. }, Err(failure)) => {
-                    // The image gets back the file it had before, unless a save to this file
-                    // asked for after this one is still to be reported (which may yet write
-                    // it); if that one fails too, it gives this back, as the save to another
-                    // file it has been given since does.
-                    let again =
-                        |w: &Written| matches!(w, Written::Save { doc: d, path: p, .. } if *d == doc && *p == path);
-                    let later =
-                        finished.iter().any(|f| again(&f.written)) || self.writer.pending().any(|(w, _)| again(w));
-                    match self.doc_mut(doc) {
-                        Some(d) if d.path.as_ref() == Some(&path) && !later => (d.path, d.title) = before,
-                        Some(_) => {
-                            crate::writer::pass_on(finished.iter_mut().map(|f| &mut f.written), doc, &path, &before);
-                            self.writer.pass_on(doc, &path, &before);
-                        }
-                        None => {}
+                    // The next save of the image asked for while it had this file decides the
+                    // file it has: it may yet write this one (or the one it was given since),
+                    // and failing too, gives back the file it had before this. With none, the
+                    // image gets back that file now, unless another image has it open since,
+                    // when it is left with none (the two would save over each other).
+                    let later = finished.iter_mut().map(|f| &mut f.written);
+                    let passed =
+                        crate::writer::pass_on(later, doc, &path, &before) || self.writer.pass_on(doc, &path, &before);
+                    let taken = before.0.as_deref().is_some_and(|p| self.file_open_as(p, doc).is_some());
+                    if let Some(d) = self.doc_mut(doc)
+                        && !passed
+                        && d.path.as_ref() == Some(&path)
+                    {
+                        d.path = if taken { None } else { before.0 };
+                        d.title = before.1;
                     }
                     match (failure, f.then) {
                         (Failure::Cancelled, Then::Answer(n)) => {
@@ -1675,10 +1695,30 @@ fn tile_budget(percent: f64, total: Option<u64>) -> Option<u64> {
     total.map(|t| (t as f64 * percent.clamp(0.0, 100.0) / 100.0) as u64)
 }
 
-/// Whether `a` and `b` name the same file: the very same path, or, the file being there, the
-/// same once resolved (in another case on Windows, relative or absolute, through a link).
+/// Whether `a` and `b` name the same file: the very same path, or the same once resolved (in
+/// another case on Windows, relative or absolute, through a link). A file not there yet (one a
+/// save still to be written makes) is told by its folder, resolved, and its name, alike as the
+/// system takes names.
 pub(crate) fn same_file(a: &Path, b: &Path) -> bool {
-    a == b || matches!((std::fs::canonicalize(a), std::fs::canonicalize(b)), (Ok(x), Ok(y)) if x == y)
+    if a == b {
+        return true;
+    }
+    if let (Ok(x), Ok(y)) = (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        return x == y;
+    }
+    let resolved = |p: &Path| {
+        let folder = p.parent().filter(|f| !f.as_os_str().is_empty()).unwrap_or(Path::new("."));
+        Some((std::fs::canonicalize(folder).ok()?, p.file_name()?.to_string_lossy().into_owned()))
+    };
+    match (resolved(a), resolved(b)) {
+        (Some((fa, na)), Some((fb, nb))) => fa == fb && names_alike(&na, &nb),
+        _ => false,
+    }
+}
+
+/// Whether two file names name one file in a folder: on Windows, in any case.
+fn names_alike(a: &str, b: &str) -> bool {
+    if cfg!(windows) { a.to_lowercase() == b.to_lowercase() } else { a == b }
 }
 
 /// The name a file is shown under.
@@ -1721,13 +1761,11 @@ mod budget_tests {
 #[cfg(test)]
 mod save_tests {
     use super::*;
+    use crate::writer::testing::written;
 
-    /// A folder of its own for test `name`, emptied.
-    fn folder(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("opal-save-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    /// A folder of its own, removed when dropped.
+    fn folder() -> tempfile::TempDir {
+        tempfile::Builder::new().prefix("opal-save-").tempdir().unwrap()
     }
 
     /// An Opal Studio file at `path`, of one white layer.
@@ -1743,18 +1781,6 @@ mod save_tests {
         opal_io::native::save(&doc, &ids, &[], path, &Default::default()).unwrap();
     }
 
-    fn written(st: &mut AppState) {
-        for _ in 0..2000 {
-            st.poll_writes(false);
-            if !st.writer.busy() {
-                st.poll_writes(false);
-                return;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-        panic!("the writes never finished");
-    }
-
     /// The layers' names in the file at `path`.
     fn names_in(path: &Path) -> Vec<String> {
         opal_io::native::load(path, None).unwrap().doc.layers.iter().map(|l| l.name.clone()).collect()
@@ -1767,7 +1793,8 @@ mod save_tests {
 
     #[test]
     fn an_image_opened_from_an_opal_file_saves_to_it_without_asking_however_it_was_opened() {
-        let dir = folder("opened");
+        let folder = folder();
+        let dir = folder.path();
         let ctx = egui::Context::default();
         // From the command line, or with Explorer's Open (`open_path`); through the Open dialog,
         // dropped on the window, or handed on by another instance (`open_later`); as a
@@ -1798,12 +1825,12 @@ mod save_tests {
             assert!(!st.doc(id).unwrap().is_dirty(), "{way}: not marked saved");
             assert_eq!(names_in(&path), ["Background", "Layer 2"], "{way}: the file was not written");
         }
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn a_file_another_image_has_open_is_not_saved_over() {
-        let dir = folder("taken");
+        let folder = folder();
+        let dir = folder.path();
         let ctx = egui::Context::default();
         let taken = dir.join("photo.opal");
         opal_file(&taken);
@@ -1840,12 +1867,12 @@ mod save_tests {
         assert!(st.save(b, false, Then::Nothing, &ctx));
         written(&mut st);
         assert_eq!(st.doc(b).unwrap().path.as_deref(), Some(taken.as_path()));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn a_file_opened_by_another_name_for_it_shows_the_image_it_is_open_as() {
-        let dir = folder("again");
+        let folder = folder();
+        let dir = folder.path();
         let path = dir.join("photo.opal");
         opal_file(&path);
         std::fs::create_dir_all(dir.join("sub")).unwrap();
@@ -1858,12 +1885,12 @@ mod save_tests {
         st.open_path(&dir.join("sub").join("..").join("photo.opal"));
         assert_eq!(st.docs.len(), 2, "opened twice");
         assert_eq!(st.active_doc, Some(first), "the image it is open as is not shown");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn a_save_that_fails_leaves_the_image_its_file_if_a_later_save_to_it_is_written() {
-        let dir = folder("later");
+        let folder = folder();
+        let dir = folder.path();
         let path = dir.join("later.opal");
         let ctx = egui::Context::default();
         let mut st = AppState::new();
@@ -1892,12 +1919,101 @@ mod save_tests {
         assert_eq!(d.title, "later.opal");
         assert!(!d.is_dirty(), "not saved, though its file holds it");
         assert_eq!(names_in(&path), ["Background", "Layer 2"]);
-        let _ = std::fs::remove_dir_all(&dir);
+        // Three saves: to a new file, to it again, and as another; the first fails, the second
+        // is written, the third fails: the image has the file the second wrote.
+        let mut st = AppState::new();
+        st.create_image(&NewImage { width: 4, height: 4, background: Background::White, resolution: 72.0 });
+        let id = st.active_doc.unwrap();
+        let (x, y) = (dir.join("x.opal"), dir.join("y.opal"));
+        let held = |fail: bool| -> (crate::writer::Job, std::sync::mpsc::Sender<()>) {
+            let (go, wait) = std::sync::mpsc::channel::<()>();
+            let job: crate::writer::Job = Box::new(move |_| {
+                let _ = wait.recv();
+                if fail { Err("The disk is full.".into()) } else { Ok(()) }
+            });
+            (job, go)
+        };
+        let mut releases = Vec::new();
+        for (to, fail) in [(&x, true), (&x, false), (&y, true)] {
+            let d = st.doc_mut(id).unwrap();
+            let at = d.history.current();
+            let before = (d.path.replace(to.clone()), std::mem::replace(&mut d.title, file_title(to)));
+            let save = Written::Save { doc: id, at, path: to.clone(), before, pinned: Vec::new(), history: true };
+            let (job, go) = held(fail);
+            st.writer.write(save, Then::Nothing, job, &ctx);
+            releases.push(go);
+        }
+        drop(releases);
+        written(&mut st);
+        assert_eq!(st.doc(id).unwrap().path.as_deref(), Some(x.as_path()), "the file the second save wrote lost");
+    }
+
+    #[test]
+    fn a_save_that_fails_gives_back_no_file_another_image_has_opened_since() {
+        let folder = folder();
+        let dir = folder.path();
+        let ctx = egui::Context::default();
+        let x = dir.join("x.opal");
+        opal_file(&x);
+        let mut st = AppState::new();
+        st.open_path(&x);
+        let a = st.active_doc.unwrap();
+        // Saved as another file, which fails; meanwhile its old file is opened as an image of
+        // its own (the first no longer has it).
+        let y = dir.join("y.opal");
+        let d = st.doc_mut(a).unwrap();
+        let at = d.history.current();
+        let before = (d.path.replace(y.clone()), std::mem::replace(&mut d.title, file_title(&y)));
+        let save = Written::Save { doc: a, at, path: y.clone(), before, pinned: Vec::new(), history: true };
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let job: crate::writer::Job = Box::new(move |_| {
+            let _ = wait.recv();
+            Err("The disk is full.".into())
+        });
+        st.writer.write(save, Then::Nothing, job, &ctx);
+        st.open_path(&x);
+        let b = st.active_doc.unwrap();
+        assert_ne!(a, b);
+        drop(go);
+        written(&mut st);
+        assert_eq!(st.doc(a).unwrap().path, None, "two images given one file");
+        assert_eq!(st.doc(b).unwrap().path.as_deref(), Some(x.as_path()));
+    }
+
+    #[test]
+    fn a_file_a_save_still_to_be_written_makes_is_not_saved_over_named_otherwise() {
+        let folder = folder();
+        let dir = folder.path();
+        let ctx = egui::Context::default();
+        let mut st = AppState::new();
+        st.create_image(&NewImage { width: 4, height: 4, background: Background::White, resolution: 72.0 });
+        let a = st.active_doc.unwrap();
+        st.create_image(&NewImage { width: 4, height: 4, background: Background::White, resolution: 72.0 });
+        let b = st.active_doc.unwrap();
+        // The first saved, its file not written yet; the second answered the same file in
+        // another case (one file, on Windows) or the very same name.
+        let photo = dir.join("Photo.opal");
+        let d = st.doc_mut(a).unwrap();
+        let at = d.history.current();
+        let before = (d.path.replace(photo.clone()), std::mem::replace(&mut d.title, file_title(&photo)));
+        let save = Written::Save { doc: a, at, path: photo.clone(), before, pinned: Vec::new(), history: true };
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let job: crate::writer::Job = Box::new(move |_| {
+            let _ = wait.recv();
+            Ok(())
+        });
+        st.writer.write(save, Then::Nothing, job, &ctx);
+        let other = if cfg!(windows) { dir.join("photo.opal") } else { photo.clone() };
+        st.save_as_answer = Some(other);
+        assert!(!st.save(b, false, Then::Nothing, &ctx), "saved over a file still to be written");
+        drop(go);
+        written(&mut st);
     }
 
     #[test]
     fn a_new_image_is_never_named_after_an_image_open() {
-        let dir = folder("untitled");
+        let folder = folder();
+        let dir = folder.path();
         let ctx = egui::Context::default();
         // Saved last time under the name suggested for it, and opened again.
         let path = dir.join("Untitled 1.opal");
@@ -1917,31 +2033,26 @@ mod save_tests {
         st.close_now(opened);
         st.create_image(&NewImage { width: 4, height: 4, background: Background::White, resolution: 72.0 });
         assert_eq!(st.active().unwrap().title, "Untitled 3");
-        let _ = std::fs::remove_dir_all(&dir);
+        // Made before the file is opened, an image's name is the file's: saving it suggests
+        // another.
+        let mut st = AppState::new();
+        st.create_image(&NewImage { width: 4, height: 4, background: Background::White, resolution: 72.0 });
+        let new = st.active_doc.unwrap();
+        st.open_path(&path);
+        st.save_as_answer = None;
+        assert!(!st.save(new, false, Then::Nothing, &ctx));
+        assert_eq!(st.save_as_asked, ["Untitled 1 2.opal"]);
     }
 }
 
 #[cfg(test)]
 mod history_file_tests {
     use super::*;
+    use crate::writer::testing::written;
 
-    fn folder(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("opal-history-file-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
-    fn written(st: &mut AppState) {
-        for _ in 0..2000 {
-            st.poll_writes(false);
-            if !st.writer.busy() {
-                st.poll_writes(false);
-                return;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-        panic!("the writes never finished");
+    /// A folder of its own, removed when dropped.
+    fn folder() -> tempfile::TempDir {
+        tempfile::Builder::new().prefix("opal-save-").tempdir().unwrap()
     }
 
     /// The active image's history: each state's label, with those made from it.
@@ -1961,7 +2072,8 @@ mod history_file_tests {
 
     #[test]
     fn an_images_history_saved_in_its_file_is_there_once_it_is_opened_again() {
-        let dir = folder("kept");
+        let folder = folder();
+        let dir = folder.path();
         let path = dir.join("kept.opal");
         let ctx = egui::Context::default();
         let mut st = AppState::new();
@@ -1993,12 +2105,12 @@ mod history_file_tests {
         assert!(availability(&st, Cmd::Undo).is_err(), "more to undo than was done");
         st.run(Cmd::Redo, &ctx);
         assert_eq!(names(&st), ["Background", "Group 2"]);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn an_image_may_be_saved_without_its_history_and_its_file_keeps_the_choice() {
-        let dir = folder("chosen");
+        let folder = folder();
+        let dir = folder.path();
         let path = dir.join("chosen.opal");
         let ctx = egui::Context::default();
         let mut st = AppState::new();
@@ -2021,10 +2133,11 @@ mod history_file_tests {
         assert!(!st.doc(id).unwrap().is_dirty(), "not saved with the choice");
         let file = opal_io::native::load(&path, None).unwrap();
         assert!(file.history.is_none() && file.keeps_history == Some(false));
-        // Opened again, it keeps none, whatever new images do.
+        // Opened again, it keeps none, whatever new images do, with nothing to save.
         st.close_now(id);
         st.open_path(&path);
         assert!(!st.active().unwrap().keeps_history());
+        assert!(!st.active().unwrap().is_dirty(), "opened unsaved");
         assert_eq!(st.active().unwrap().history.nodes().count(), 1);
         new_image(&mut st);
         assert!(st.active().unwrap().keeps_history());
@@ -2032,7 +2145,6 @@ mod history_file_tests {
         st.prefs.set("history.save", Value::Bool(false));
         new_image(&mut st);
         assert!(!st.active().unwrap().keeps_history());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

@@ -229,7 +229,7 @@ impl crate::state::AppState {
             }
             Ok(serde_json::json!({}))
         });
-        self.read_then(vec![path], None, None, then, ctx);
+        self.read_then(vec![path], None, None, true, then, ctx);
     }
 }
 

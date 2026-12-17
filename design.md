@@ -3551,9 +3551,13 @@ say). The editor never makes a transform a file could not hold: the transform bo
 at those limits, and a resize that would pass them draws the image into pixels. Later versions add text.
 
 **History** (version 11; see *Undo history tree* for when a file keeps it). `document.json`
-holds the image as it is, as always (a file saved without its history says so, `"history":
-false`, which versions before ignore, losing nothing, so it needs no version of its own);
-`history.json` holds every state of its history, each thing they hold once, however many
+holds the image as it is, as always, and says whether the image keeps its history whenever
+the editor saves it without `history.json` (`"history": false`, or `true` for an image
+choosing to keep it whose history has no state yet besides the current one), so that it
+opens choosing as the image did (a file that does not say takes the preference); versions
+before ignore it, losing nothing, so it needs no version of its own. Whether a file has a
+history is told by `history.json` being there, not by the version, which a later feature
+may raise. `history.json` holds every state of its history, each thing they hold once, however many
 states hold it, by number: `chunks` (an image's chunk of tiles, 16 × 16 places, as images
 share them: each its tiles, `[tile x, tile y, tile number]`), `images` (each its chunks),
 `layers` (each as `document.json` keeps one, but its objects naming their images, and a group
@@ -3565,20 +3569,27 @@ the states made from it in their order and the one redo follows from it, its can
 resolution, layers, what is selected, what Reselect would bring back, the selections saved
 (each with its name and change since), its metadata, and how its coordinates were carried
 from the current state's (`Document::carried`, so that the current state opens carried by
-nothing, as a file opened always has; `[a, b, c, d, e, f]`, none if by nothing), and
-`current`. Tiles and masks are numbered on after the document's, so that a state's tile the
+nothing, as a file opened always has; `[a, b, c, d, e, f]`, none if by nothing), `current`,
+and how many states had been dropped to keep within history's memory limit (so that the
+History panel goes on saying so). Tiles and masks are numbered on after the document's, so that a state's tile the
 image still holds is written once: the file grows only by what the other states hold that
 the current one does not, as history's memory counts it, and saving's progress counts those
 tiles too. Opened, the states share chunks, images, layers and selections as those saved did,
 in memory and in history's account of it (`RasterImage::from_chunks`, `History::from_tree`):
 history takes the memory it took when saved. Opening first checks that every number names
-something there, and refuses a damaged or hostile history as it does the rest: a number
+something there, and refuses a damaged or hostile history as it does the rest, but opens the
+image all the same from `document.json`, which holds it whole, saying why its history was
+left out (its next save keeps the history made from then on): a number
 naming nothing (a state, layer, image, chunk, selection, tile, mask or metadata entry not
 there); a state made from no state or from two, or from one made after it (which could make
 a loop), redo going to a state not made from it, no current state, more than a million
 states; a chunk of no tiles, of tiles of two chunks, or two tiles at one place; an image of
 two chunks at one place; a layer holding a layer written after it, groups nested more than
-64 deep (deeper than `document.json` can hold), both objects and layers or neither, an
+64 deep (deeper than `document.json` can hold), more than a million layers and objects to
+walk in a layer or a state (a group holding another twice counts it twice: shared groups
+could make a few bytes name ever more), a hundred million in all the states, or more than
+fifty million chunks gathered in planning (what each layer and state holds is gathered once
+for each distinct layer, image and chunk, never expanded before), both objects and layers or neither, an
 identifier used twice in a state or out of range, any value a layer, object, selection,
 canvas or resolution may not have in `document.json`; coordinates carried by no usable
 transform (not finite, not invertible, or past 10³⁰); a state made after the year 10000.
@@ -3589,9 +3600,11 @@ redo leads to), counting their tiles, by chunk, once however many hold them, bey
 current state's (its selections' masks, whose size once made the file does not give, are
 left to that trimming once the history is made, so the plan never leaves out a state the
 trimming would keep); and, the memory free known, no more than the room the document
-leaves, the document itself refused, as without history, if it does not fit; past what
-memory holds after all, as few states as history keeps, or the current one alone, saying
-how many were left out for want of memory. The states left out are never read, the others'
+leaves (its masks and metadata counted with its tiles), the document itself refused, as
+without history, if it does not fit; past what memory holds after all (what the states take
+at once beyond their tiles), a quarter of that each time down to as few states as history
+keeps, or the current one alone, saying how many were left out for want of memory. Placing a
+file, or opening it as layers, reads no history at all. The states left out are never read, the others'
 tiles are read once each, a batch at a time, and the history made is trimmed to the limit by
 its own rules (`History::set_budget`) and counts them as dropped, so the History panel says
 so.
@@ -3608,9 +3621,10 @@ counts tiles. Once cancelled, the temporary file takes no more writes, so an enc
 archive stops at its next one; compositing the source of a resized export checks between
 tile rows; and the rename is skipped. Any failure after a cancel counts as the cancel. The
 image takes the file chosen at once (so a save asked for before the first is written goes
-there too; a failure or cancel gives it back the file it had, unless a save to the same file
-asked for after it is still to come, which may yet write it and, failing too, gives it back
-in its turn), and once written it is
+there too; a failure or cancel gives it back the file it had, unless the next save of it,
+asked for while it had the file that failed, is still to come: that one may yet write it, or
+the file the image was given since, and failing too, gives back the file it had in its turn;
+`writer::pass_on`), and once written it is
 marked saved at the history state written, so an edit made meanwhile leaves it unsaved.
 An image with a file saves to it without asking (Save, the close question's Save, the quit
 question's Save all); only Save As, and an image without one, ask. A file is never open as
@@ -3620,7 +3634,12 @@ image it is open as, and saving an image to a file another open image has is ref
 that one is closed, it may be saved over). A new image is "Untitled n", n counting up past
 any name an open image has, so the file name its save suggests (its name and `.opal`) is
 never that of an image open: an image opened from "Untitled 1.opal", the name suggested
-last time, makes the next new image "Untitled 2".
+last time, makes the next new image "Untitled 2"; and the name Save As suggests, if it is
+the file name of another image open (one opened after the image was made), takes the first
+number after it that is free ("Untitled 1 2.opal"). Files not yet there (a save still to be
+written) are told apart by their folder, resolved, and name, in any case on Windows. A
+failed save that would give an image back a file another image has opened since gives it
+none.
 A save writes the image as it shows: an edit in progress is applied first (`AppState::save_to`),
 and so is an open box, unless the edit changes nothing a file keeps, or is what a dialog
 still open shows (a modifier's preview, `Pending::preview`), which its OK or Cancel decides:

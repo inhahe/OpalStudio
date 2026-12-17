@@ -147,26 +147,50 @@ impl Writer {
         !self.pending.is_empty()
     }
 
-    /// A save of `doc` to `failed` has failed: the saves still to be done that would give it
-    /// back that file if they failed give back `before` instead (what it had before it).
-    pub fn pass_on(&mut self, doc: DocId, failed: &PathBuf, before: &(Option<PathBuf>, String)) {
-        pass_on(self.pending.iter_mut().map(|p| &mut p.written), doc, failed, before);
+    /// A save of `doc` to `failed` has failed: the next save still to be done that was asked
+    /// for while the image had that file gives back, if it fails too, what it had before
+    /// (`before`), rather than that file. Whether there was one.
+    pub fn pass_on(&mut self, doc: DocId, failed: &PathBuf, before: &(Option<PathBuf>, String)) -> bool {
+        pass_on(self.pending.iter_mut().map(|p| &mut p.written), doc, failed, before)
     }
 }
 
-/// [`Writer::pass_on`] for `writes`.
+/// [`Writer::pass_on`] for `writes`, in the order they were asked for. Only the next such save
+/// takes it: one after it was asked for once that one would have written the file, which it
+/// may yet do.
 pub fn pass_on<'a>(
     writes: impl Iterator<Item = &'a mut Written>,
     doc: DocId,
     failed: &PathBuf,
     before: &(Option<PathBuf>, String),
-) {
+) -> bool {
     for w in writes {
         if let Written::Save { doc: d, before: b, .. } = w
             && *d == doc
             && b.0.as_ref() == Some(failed)
         {
             *b = before.clone();
+            return true;
         }
+    }
+    false
+}
+
+/// Waiting for writes, for tests.
+#[cfg(test)]
+pub(crate) mod testing {
+    use crate::state::AppState;
+
+    /// Waits until every write asked of `st` has been written and reported.
+    pub fn written(st: &mut AppState) {
+        for _ in 0..2000 {
+            st.poll_writes(false);
+            if !st.writer.busy() {
+                st.poll_writes(false);
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        panic!("the writes never finished");
     }
 }
