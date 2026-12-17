@@ -3517,8 +3517,12 @@ server. Both rest on one language-neutral API.
   front, and quits; an editor that is quitting refuses every hello, so the new one opens
   them itself. Files handed on before the user asked to quit, and not opened yet (waiting
   for a dialog, say), are kept rather than refused (`AppState::handed_on`): opened if the
-  quit does not go ahead, else handed to an editor the quitting one starts for them as it
-  ends (`app::hand_on`), which opens them itself. Commands of the view, the panels and the windows are not callable: all a
+  quit does not go ahead, once the user is free (as any file handed on is); else, with any
+  still waiting as the editor ends (`Server::take_handed`), handed to an editor it starts
+  for them (`app::hand_on`), which opens them itself (and if none can be started, a message
+  names them). A file handed on is no script's: disconnecting scripts does not refuse it.
+  A file whose opening has begun is the editor's, as one opened with Open is: quitting
+  before it is read leaves it, as it leaves that. Commands of the view, the panels and the windows are not callable: all a
   script needs to make and change images is, so none needs the window.
 - **Python package** `opal-studio` (module `opal`): connects to the running editor or starts
   a headless one (`opal-studio --headless script.py` for batch work). *Built:* with no

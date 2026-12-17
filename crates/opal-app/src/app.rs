@@ -1715,25 +1715,44 @@ impl eframe::App for OpalApp {
     }
 
     fn on_exit(&mut self) {
-        if self.persist && !self.st.handed_on.is_empty() {
-            hand_on(&self.st.handed_on);
-        }
-        if !self.persist || self.st.settings_changed.is_none() {
+        if !self.persist {
             return;
         }
-        if let Err(e) = config::save(&self.st) {
+        // Saved before an editor started below reads them.
+        if self.st.settings_changed.is_some()
+            && let Err(e) = config::save(&self.st)
+        {
             eprintln!("Opal Studio: could not save settings: {e}");
+        }
+        // Files other editors handed on that were not opened: kept while quitting, or still
+        // waiting (the quit not asked about, nothing being unsaved).
+        let mut files = std::mem::take(&mut self.st.handed_on);
+        if let Some(server) = &mut self.server {
+            files.extend(server.take_handed());
+        }
+        if !files.is_empty() {
+            hand_on(&files);
         }
     }
 }
 
-/// Starts another editor with `files`, which another handed on to this one, quitting, before
-/// it opened them: it opens them itself (this one refuses its hello, being about to end).
+/// Starts another editor with `files`, which others handed on to this one, ending, before it
+/// opened them: it opens them itself (this one refuses its hello, being about to end). Says
+/// so if it could not be started, naming the files, which would otherwise be opened nowhere.
 fn hand_on(files: &[PathBuf]) {
     let started = std::env::current_exe().and_then(|exe| std::process::Command::new(exe).args(files).spawn());
     if let Err(e) = started {
         let names: Vec<String> = files.iter().map(|f| f.display().to_string()).collect();
-        eprintln!("Opal Studio: could not start an editor to open {}: {e}", names.join(", "));
+        rfd::MessageDialog::new()
+            .set_level(rfd::MessageLevel::Error)
+            .set_title("Opal Studio")
+            .set_description(format!(
+                "These files were handed to Opal Studio as it closed, and another could not be started to \
+                 open them ({e}):\n\n{}\n\nOpen them again.",
+                names.join("\n")
+            ))
+            .set_buttons(rfd::MessageButtons::Ok)
+            .show();
     }
 }
 
