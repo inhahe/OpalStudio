@@ -19,7 +19,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
     PostMessageW, SW_MINIMIZE, ShowWindow, WM_CLOSE,
 };
 
-/// The editor started, stopped when dropped (whether the test passed or not).
+/// The editor started, stopped when dropped (whether the test passed or not). A test ends it
+/// before its `Client` goes: the client gone first, the editor hands the end of that
+/// connection to a thread of interprocess's to be flushed, and that thread, started as the
+/// editor is killed, is refused by Windows, which the editor's panic says in the test's output.
 struct Editor(Child);
 
 impl Drop for Editor {
@@ -200,6 +203,7 @@ fn a_minimized_editor_answers_calls_and_opens_files_handed_to_it() {
         (docs["result"].as_array().map(Vec::len) == Some(3)).then_some(())
     });
     wait_for(&mut editor, Duration::from_secs(5), "the window came back", || (!minimized(window)).then_some(()));
+    drop(editor);
 }
 
 #[test]
@@ -220,6 +224,7 @@ fn closing_a_minimized_editor_with_unsaved_images_asks_first() {
     });
     std::thread::sleep(Duration::from_secs(1));
     assert!(editor.0.try_wait().unwrap().is_none(), "it closed, the unsaved image lost");
+    drop(editor);
 }
 
 #[test]
@@ -234,4 +239,5 @@ fn a_dialog_opened_while_minimized_brings_the_window_up() {
     wait_for(&mut editor, Duration::from_secs(5), "the window came up for the dialog", || {
         (!minimized(window)).then_some(())
     });
+    drop(editor);
 }
