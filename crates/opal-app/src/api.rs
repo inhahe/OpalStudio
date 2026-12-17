@@ -163,6 +163,17 @@ const COMBINE: Param = Param {
            what is in both.",
     otherwise: Otherwise::Value("\"replace\""),
 };
+/// How Select Subject's selection combines with what is selected: by default as the
+/// window's button has it, within what is selected if anything is.
+const SUBJECT_COMBINE: Param = Param {
+    help: "How it combines with what is selected: in its place, added to it, taken away from it, or keeping only \
+           what is in both. With intersect, the model looks only within the rectangle round what is selected, \
+           which it then sees at its full input size (finer edges on a large picture), and keeps what is in both.",
+    otherwise: Otherwise::Now(
+        "intersect if something is selected, as Select Subject in the window looks within it; else replace",
+    ),
+    ..COMBINE
+};
 const LAYER: Param = Param {
     name: "layer",
     kind: Kind::Layer,
@@ -533,7 +544,7 @@ pub fn params(cmd: Cmd) -> Option<&'static [Param]> {
         | RotateCw | RotateCcw | Rotate180 | FlipHorizontal | FlipVertical | ReapplyAllPlacements | SelectAll
         | Deselect | Reselect | InvertSelection | CropToSelection => &[DOCUMENT],
         SelectLayerPixels => &[DOCUMENT, LAYER, COMBINE],
-        SelectSubject => &[DOCUMENT, COMBINE],
+        SelectSubject => &[DOCUMENT, SUBJECT_COMBINE],
         Clear | Cut => &[DOCUMENT, LAYERS],
         GrowSelection => &[
             DOCUMENT,
@@ -2158,6 +2169,12 @@ fn api_help(cmd: Cmd) -> Option<String> {
              went onto (layer) and {box_answer}."
         ),
         Cmd::Transform => format!("The box is applied at once. Answers with the layers (layers) and {box_answer}."),
+        Cmd::SelectSubject => "With something selected it looks within it, as in the window, unless \
+                               combine says otherwise: the model then sees only the rectangle round what is \
+                               selected, at its full input size, which gives finer edges on a large picture. \
+                               Answers once the model has run, with what is selected then, as the selection query \
+                               tells it."
+            .to_owned(),
         Cmd::ToggleVisible | Cmd::ToggleLock => {
             let (does, flag) =
                 if cmd == Cmd::ToggleVisible { ("shown or hidden", "visible") } else { ("locked or not", "locked") };
@@ -3491,7 +3508,11 @@ impl AppState {
                         model.license.allows,
                     )));
                 }
-                let combine = args.text("combine").and_then(opal_core::mask::Combine::named).unwrap_or_default();
+                // Within what is selected, if anything is, as the window's button looks.
+                use opal_core::mask::Combine;
+                let selected = self.active().is_some_and(|d| d.pixel_selection().is_some());
+                let otherwise = if selected { Combine::Intersect } else { Combine::Replace };
+                let combine = args.text("combine").and_then(Combine::named).unwrap_or(otherwise);
                 self.select_subject(combine);
                 self.reply_when_done(|st, id| selection_json(st.doc(id).expect("its edit was applied")))
             }

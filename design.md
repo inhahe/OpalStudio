@@ -927,8 +927,9 @@ model*), one history state, *Select subject*: an edit off the interface thread, 
 status bar shows under way and can cancel (`ai::run_subject`). With something selected, the
 model looks within the selection's bounds and keeps only what is in both (as the makers that
 look at the pixels do); else it looks at the whole canvas, and replaces. Scripts call
-`select_subject` (`combine`; replacing unless told, within the selection's bounds when it
-keeps what is in both).
+`select_subject` (`combine`; unless told, as the button chooses: keeping what is in both,
+within the selection's bounds, when something is selected, else replacing; its help says
+the model sees only those bounds then, at its full input size).
 
 - **What the model sees:** what the layers show within the rectangle it looks at,
   composited a row of tiles at a time and averaged down in linear light to 2048 pixels on

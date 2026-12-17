@@ -436,11 +436,11 @@ class Editor:
         layer: The layer, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the active layer.
         combine: How it combines with what is selected: in its place, added to it, taken away from it, or keeping only what is in both. Default: "replace".
         """
-    def select_subject(self, *, document: int | None = None, combine: Literal["replace", "add", "subtract", "intersect"] = "replace") -> Any:
-        """Select the main subject of the picture, found by a model run on this computer.
+    def select_subject(self, *, document: int | None = None, combine: Literal["replace", "add", "subtract", "intersect"] | None = None) -> Any:
+        """Select the main subject of the picture, found by a model run on this computer. With something selected it looks within it, as in the window, unless combine says otherwise: the model then sees only the rectangle round what is selected, at its full input size, which gives finer edges on a large picture. Answers once the model has run, with what is selected then, as the selection query tells it.
 
         document: The image, by id. Default: the active image.
-        combine: How it combines with what is selected: in its place, added to it, taken away from it, or keeping only what is in both. Default: "replace".
+        combine: How it combines with what is selected: in its place, added to it, taken away from it, or keeping only what is in both. With intersect, the model looks only within the rectangle round what is selected, which it then sees at its full input size (finer edges on a large picture), and keeps what is in both. Default: intersect if something is selected, as Select Subject in the window looks within it; else replace.
         """
     def clear(self, *, document: int | None = None, layers: list[int] | None = None) -> Any:
         """Erase what is selected on the selected layers.

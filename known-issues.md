@@ -117,18 +117,6 @@ carry them out off the frame loop when no frame comes, as `headless::serve_windo
 does, without spinning while idle; a regression test that minimizes the window and makes a
 call.
 
-## Over the API, `select_subject` ignores what is selected
-
-`crates/opal-app/src/api.rs` (`combine` defaults to `replace`, line ~3313), against
-`state.rs` (~804–808), where the window's button looks within the selection when there is
-one. A rectangle round one figure followed by `select_subject` selected that figure and
-everything else the model found across the picture. Its description says it looks within
-the selection, as the button does. `intersect` also runs the model on the selection's
-bounds alone, which gives much finer edges on a large picture; `API.md` does not say so.
-**Fix:** default `combine` as the button chooses (`intersect` with a selection, `replace`
-without), and say in the method's help that within a selection the model sees only its
-bounds.
-
 ## The `image` query shows no region, and nothing shows the selection
 
 `crates/opal-app/src/api.rs` (`image`, ~line 4037: the whole canvas or a layer, scaled to

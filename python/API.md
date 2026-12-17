@@ -620,12 +620,12 @@ Select the active layer's pixels, each as much as it is opaque.
 
 ### `select_subject`
 
-Select the main subject of the picture, found by a model run on this computer.
+Select the main subject of the picture, found by a model run on this computer. With something selected it looks within it, as in the window, unless combine says otherwise: the model then sees only the rectangle round what is selected, at its full input size, which gives finer edges on a large picture. Answers once the model has run, with what is selected then, as the selection query tells it.
 
 | Parameter | Kind | |
 |---|---|---|
 | `document` | document | The image, by id. Default: the active image. |
-| `combine` | `replace`, `add`, `subtract`, `intersect` | How it combines with what is selected: in its place, added to it, taken away from it, or keeping only what is in both. Default: "replace". |
+| `combine` | `replace`, `add`, `subtract`, `intersect` | How it combines with what is selected: in its place, added to it, taken away from it, or keeping only what is in both. With intersect, the model looks only within the rectangle round what is selected, which it then sees at its full input size (finer edges on a large picture), and keeps what is in both. Default: intersect if something is selected, as Select Subject in the window looks within it; else replace. |
 
 ### `clear`
 

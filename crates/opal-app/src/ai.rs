@@ -837,6 +837,33 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_script_s_select_subject_looks_within_what_is_selected_as_the_button_does() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = editor(dir.path(), true);
+        let ctx = eframe::egui::Context::default();
+        let mut call = |st: &mut AppState, name: &str, given: serde_json::Value| {
+            let given = serde_json::from_value(given).unwrap();
+            let reply = st.call(name, &given, &ctx);
+            st.finish_edits();
+            assert!(!matches!(reply, crate::api::Reply::Now(Err(_))), "{name}: {reply:?}");
+        };
+        // A rectangle over the left half of the white one: the subject only within it.
+        call(&mut st, "select_rectangle", serde_json::json!({ "width": 200, "height": 300 }));
+        call(&mut st, "select_subject", serde_json::json!({}));
+        assert_eq!([level(&st, 150, 150), level(&st, 250, 150), level(&st, 20, 150)], [FULL, 0, 0]);
+        let s = st.active().unwrap().pixel_selection().unwrap();
+        assert!(matches!(s.steps().last(), Some(Step::Mask { of: MaskOf::Subject, combine: Combine::Intersect, .. })));
+        // Nothing selected: over the whole picture.
+        call(&mut st, "deselect", serde_json::json!({}));
+        call(&mut st, "select_subject", serde_json::json!({}));
+        assert_eq!([level(&st, 150, 150), level(&st, 250, 150), level(&st, 20, 150)], [FULL, FULL, 0]);
+        // Asked to, in its place, whatever is selected.
+        call(&mut st, "select_rectangle", serde_json::json!({ "width": 200, "height": 300 }));
+        call(&mut st, "select_subject", serde_json::json!({ "combine": "replace" }));
+        assert_eq!(level(&st, 250, 150), FULL);
+    }
+
+    #[test]
     fn a_model_not_downloaded_is_offered_and_refused_to_a_script() {
         let dir = tempfile::tempdir().unwrap();
         let mut st = editor(dir.path(), false);
