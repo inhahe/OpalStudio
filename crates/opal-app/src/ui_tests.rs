@@ -3099,14 +3099,15 @@ fn save_all_saves_an_opened_file_where_it_is_and_asks_only_about_an_image_withou
 }
 
 /// What a frame of a save run left: the image active, and whether the frame drew it; the image
-/// whose Save As dialog was open at its end, if one was; and which of the run's notes (naming
-/// the image it asks about) it showed.
+/// whose Save As dialog was open at its end, if one was; which of the run's notes (naming
+/// the image it asks about) it showed, and whether it showed it over the active image's canvas.
 #[derive(Debug)]
 struct RunFrame {
     active: Option<crate::doc::DocId>,
     drawn: bool,
     asking: Option<crate::doc::DocId>,
     note: Option<usize>,
+    over: bool,
 }
 
 /// Steps `h` one frame at a time (at most 30) through a save run, its Save As dialogs staying
@@ -3128,12 +3129,15 @@ fn drive_save_run(
         let pass = h.ctx.cumulative_pass_nr();
         h.step();
         let note = notes.iter().position(|n| h.query_by_label(n).is_some());
+        let note_rect = note.map(|i| h.get_by_label(&notes[i]).rect());
         let st = h.state_mut().state_mut();
+        let canvas = st.active().map(|d| d.view.screen_rect);
+        let over = note_rect.zip(canvas).is_some_and(|(n, c)| c.contains_rect(n));
         assert!(st.confirm.is_none(), "a question came in the middle of the save run: {frames:?}");
         let asking = crate::file_dialog::testing::saving(st);
         let drawn = st.active().is_some_and(|d| d.drawn >= pass);
         let through = asking.is_some() && frames.last().is_some_and(|f| f.asking == asking);
-        frames.push(RunFrame { active: st.active_doc, drawn, asking, note });
+        frames.push(RunFrame { active: st.active_doc, drawn, asking, note, over });
         said.extend(st.messages.drain(..).map(|m| m.title));
         if through {
             let Some(answer) = answers.next() else { return frames };
@@ -3147,7 +3151,7 @@ fn drive_save_run(
 
 /// Checks that the run's dialogs asked about `asked`, in turn, and that through every frame a
 /// dialog was open, its image was the active one, drawn, under the run's note naming it (the
-/// `i`th of the notes).
+/// `i`th of the notes), over its canvas.
 fn assert_shown_while_asked(frames: &[RunFrame], asked: &[crate::doc::DocId]) {
     let mut order = Vec::new();
     for (k, f) in frames.iter().enumerate() {
@@ -3160,6 +3164,7 @@ fn assert_shown_while_asked(frames: &[RunFrame], asked: &[crate::doc::DocId]) {
             assert_eq!(f.active, Some(id), "image {i} not the active one while asked about: {frames:?}");
             assert!(f.drawn, "image {i} not drawn while asked about: {frames:?}");
             assert_eq!(f.note, Some(i), "image {i}'s note not shown while it was asked about: {frames:?}");
+            assert!(f.over, "image {i}'s note not over its canvas: {frames:?}");
         }
     }
     assert_eq!(order, asked, "not asked about in turn: {frames:?}");

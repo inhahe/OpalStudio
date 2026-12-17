@@ -151,21 +151,37 @@ fn confirm(ctx: &egui::Context, st: &mut AppState) {
 }
 
 /// The save run (see `SaveRun`): goes on with it, and, while it goes on, says which image its
-/// Save As dialog asks about, over the window behind the dialog, near its top (the dialog
-/// opening over the middle). Like any dialog, it keeps the window from being used meanwhile;
-/// the image is not dimmed, being what the dialog is about.
+/// Save As dialog asks about, over that image, near its top (the dialog opening over the
+/// window's middle). Like any dialog, it keeps the window from being used meanwhile; the image
+/// is not dimmed, being what the dialog is about.
 fn save_run(ctx: &egui::Context, st: &mut AppState) {
     st.go_on_saving();
     let Some(run) = &st.save_run else { return };
     let Some(&id) = run.left.front() else { return };
     let title = st.save_as_title(id, Some(run.place()));
+    let top = save_run_note_top(st, id, ctx.content_rect());
     let id = egui::Id::unique("save-run");
-    let area = egui::Modal::default_area(id).anchor(egui::Align2::CENTER_TOP, [0.0, 48.0]);
+    let area = egui::Modal::default_area(id).anchor(egui::Align2::CENTER_TOP, top - ctx.content_rect().center_top());
     let modal = egui::Modal::new(id).area(area).backdrop_color(egui::Color32::TRANSPARENT);
     modal.show(ctx, |ui| {
         ui.heading(title);
         ui.label("Choose where to save it in the dialog.");
     });
+}
+
+/// Where the top middle of the save run's note goes, asking about image `id` in a window whose
+/// content is `window`: a little below the top of the image's canvas, as last drawn. An image
+/// never drawn yet (brought to the front this frame) comes to the front of the tabs of an image
+/// shown now (images open as tabs of the active one), whose canvas stands in for it; with none
+/// shown, about where the ribbon ends.
+fn save_run_note_top(st: &AppState, id: crate::doc::DocId, window: egui::Rect) -> egui::Pos2 {
+    const BELOW_CANVAS_TOP: f32 = 16.0;
+    const BELOW_RIBBON: f32 = 120.0;
+    let canvas = |id: &crate::doc::DocId| st.doc(*id).map(|d| d.view.screen_rect).filter(|r| r.is_positive());
+    match canvas(&id).or_else(|| st.shown.iter().find_map(canvas)) {
+        Some(r) => r.center_top() + egui::vec2(0.0, BELOW_CANVAS_TOP),
+        None => window.center_top() + egui::vec2(0.0, BELOW_RIBBON),
+    }
 }
 
 /// A size the New Image dialog offers: its name, its width and height in `unit`, and the
