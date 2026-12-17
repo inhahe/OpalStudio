@@ -111,7 +111,6 @@ impl OpalApp {
         cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
         let mut st = AppState::new();
         st.repaint = cc.egui_ctx.clone();
-        st.main_window = crate::file_dialog::MainWindow::of(cc);
         if persist {
             config::load(&mut st);
         }
@@ -1532,8 +1531,9 @@ impl eframe::App for OpalApp {
         }
     }
 
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        self.st.main_window = crate::file_dialog::MainWindow::of(frame);
         if !self.fitted_to_monitor {
             self.fitted_to_monitor = fit_to_monitor(&ctx, self.work_area);
         }
@@ -1663,7 +1663,7 @@ impl eframe::App for OpalApp {
             self.st.settings_touched();
         }
         let st = &mut self.st;
-        if let Some(rs) = _frame.wgpu_render_state() {
+        if let Some(rs) = frame.wgpu_render_state() {
             st.gpu.textures =
                 rs.renderer.read().callback_resources.get::<CanvasRenderer>().map_or(0, CanvasRenderer::texture_count);
         }

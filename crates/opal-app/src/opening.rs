@@ -352,12 +352,8 @@ mod tests {
 
     /// An Opal Studio file of its own (one whose image keeps its path), called `name`.
     fn opal_file(name: &str) -> PathBuf {
-        use opal_core::document::{Document, IdGen, Layer, Position};
         let path = std::env::temp_dir().join(format!("opal-opening-{}-{name}", std::process::id()));
-        let (mut doc, mut ids) = (Document::new(8, 8), IdGen::default());
-        let layer = Layer::new_raster(ids.layer(), ids.object(), "l", Default::default());
-        doc.insert(Position { parent: None, index: 0 }, layer).unwrap();
-        opal_io::native::save(&doc, &ids, &[], &path, &Default::default()).unwrap();
+        crate::state::save_tests::opal_file(&path);
         path
     }
 

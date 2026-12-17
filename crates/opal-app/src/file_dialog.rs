@@ -6,11 +6,11 @@ use raw_window_handle::{
     DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle, WindowHandle,
 };
 
-/// The main window, given to the system's file dialogs as their owner. The window cannot be
-/// drawn while one is open (the dialog runs on the interface thread). On Windows a dialog
-/// with no owner is not modal to it: clicked, the window came in front of the dialog and hid
-/// it, and the editor seemed to hang. Owned, the dialog opens over the window and stays in
-/// front of it, and the window takes no input meanwhile.
+/// The main window, given to the system's file dialogs as their owner: a dialog runs on the
+/// interface thread, so the window is not drawn while it is open, and on Windows only a dialog
+/// the window owns is modal to it (kept in front of it, the window taking no input meanwhile)
+/// rather than one the window, clicked, can hide. Taken afresh every frame, from the frame's
+/// window.
 #[derive(Clone, Copy, Debug)]
 pub struct MainWindow {
     window: RawWindowHandle,
@@ -26,8 +26,8 @@ impl MainWindow {
 
 impl HasWindowHandle for MainWindow {
     fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
-        // SAFETY: the main window is there as long as the app, whose state holds this, and a
-        // dialog is opened only in one of its frames.
+        // SAFETY: taken from the window of the frame being drawn (`OpalApp::ui`), which is
+        // there till the frame ends, and a dialog is opened only during a frame.
         Ok(unsafe { WindowHandle::borrow_raw(self.window) })
     }
 }

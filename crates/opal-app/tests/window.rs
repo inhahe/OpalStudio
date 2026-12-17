@@ -19,10 +19,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
     PostMessageW, SW_MINIMIZE, ShowWindow, WM_CLOSE,
 };
 
-/// The editor started, stopped when dropped (whether the test passed or not). A test ends it
-/// before its `Client` goes: the client gone first, the editor hands the end of that
-/// connection to a thread of interprocess's to be flushed, and that thread, started as the
-/// editor is killed, is refused by Windows, which the editor's panic says in the test's output.
+/// The editor started, stopped when dropped (whether the test passed or not). It goes before
+/// a `Client` of it: the client gone first, the editor hands the end of that connection to a
+/// thread of interprocess's to be flushed, and that thread, started as the editor is killed,
+/// is refused by Windows, which the editor's panic says in the test's output.
 struct Editor(Child);
 
 impl Drop for Editor {
@@ -139,8 +139,9 @@ fn start(settings: &Path, files: &[&Path]) -> Child {
 }
 
 /// An editor started in settings folder `settings`, its window minimized once it has settled;
-/// its window, and a connection to it, past hello.
-fn minimized_editor(settings: &Path) -> (Editor, HWND, Client) {
+/// a connection to it, past hello, and its window. (In that order: bound so, the editor is
+/// dropped first, as it must be; see `Editor`.)
+fn minimized_editor(settings: &Path) -> (Client, HWND, Editor) {
     let mut editor = Editor(start(settings, &[]));
     let file = settings.join("api.json");
     let pid = editor.0.id();
@@ -162,7 +163,7 @@ fn minimized_editor(settings: &Path) -> (Editor, HWND, Client) {
     });
     // Settled minimized: eframe draws no frames for it.
     std::thread::sleep(Duration::from_millis(500));
-    (editor, window, client)
+    (client, window, editor)
 }
 
 /// Whether `window` is minimized.
@@ -179,7 +180,7 @@ fn a_minimized_editor_answers_calls_and_opens_files_handed_to_it() {
     for p in [&picture, &handed] {
         image::RgbaImage::from_pixel(12, 8, image::Rgba([40, 120, 200, 255])).save(p).unwrap();
     }
-    let (mut editor, window, mut client) = minimized_editor(settings.path());
+    let (mut client, window, mut editor) = minimized_editor(settings.path());
     let opened = client.ask("open", json!({ "path": picture.display().to_string() }));
     assert!(opened.get("result").is_some(), "{opened}");
     let made = client.ask("new", json!({ "width": 20, "height": 10 }));
@@ -203,13 +204,12 @@ fn a_minimized_editor_answers_calls_and_opens_files_handed_to_it() {
         (docs["result"].as_array().map(Vec::len) == Some(3)).then_some(())
     });
     wait_for(&mut editor, Duration::from_secs(5), "the window came back", || (!minimized(window)).then_some(()));
-    drop(editor);
 }
 
 #[test]
 fn closing_a_minimized_editor_with_unsaved_images_asks_first() {
     let settings = tempfile::Builder::new().prefix("opal-window-test-").tempdir().unwrap();
-    let (mut editor, window, mut client) = minimized_editor(settings.path());
+    let (mut client, window, mut editor) = minimized_editor(settings.path());
     assert!(client.ask("new", json!({ "width": 20, "height": 10 })).get("result").is_some());
     assert!(client.ask("new_layer", json!({})).get("result").is_some());
     // As the taskbar's Close window does.
@@ -224,13 +224,12 @@ fn closing_a_minimized_editor_with_unsaved_images_asks_first() {
     });
     std::thread::sleep(Duration::from_secs(1));
     assert!(editor.0.try_wait().unwrap().is_none(), "it closed, the unsaved image lost");
-    drop(editor);
 }
 
 #[test]
 fn a_dialog_opened_while_minimized_brings_the_window_up() {
     let settings = tempfile::Builder::new().prefix("opal-window-test-").tempdir().unwrap();
-    let (mut editor, window, mut client) = minimized_editor(settings.path());
+    let (mut client, window, mut editor) = minimized_editor(settings.path());
     let blank = json!({ "width": 20, "height": 10, "background": "transparent" });
     assert!(client.ask("new", blank).get("result").is_some());
     // What a notification has to say (here, that there is nothing to crop to) is told in a
@@ -239,5 +238,4 @@ fn a_dialog_opened_while_minimized_brings_the_window_up() {
     wait_for(&mut editor, Duration::from_secs(5), "the window came up for the dialog", || {
         (!minimized(window)).then_some(())
     });
-    drop(editor);
 }

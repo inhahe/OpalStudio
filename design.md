@@ -3751,17 +3751,21 @@ the file name of another image open (one opened after the image was made), takes
 number after it that is free ("Untitled 1 2.opal"). The dialog's title names the image it
 asks about (`Save "Untitled 2" As`). "Save" in the close question and "Save all" in the quit
 question save the images with a file at once, then ask about those without one in turn (a
-save run, `AppState::save_all`): each is made the active image, and its dialog opened only
-once a frame showing it has been drawn, since the window is not drawn while the dialog is
-open; meanwhile a note over the window, as the dialog's title, names it and its place among
-them (`Save "photo.png" As (2 of 3)`: two images imported from one file have one name). The
-run counts as a dialog open (keys, the canvas, scripts' calls and close questions wait for
-it, and a quit asked during the close question's run waits as for the question). A Cancel,
-or a save refused, ends it there, and the quit with it; a write that fails or is cancelled
-meanwhile ends the quit, not the run. The system's file dialogs (Open, Save As, Export and
-the rest) are given the main window as their owner (`file_dialog`): unowned, on Windows, a
-dialog was not modal to the window, which, frozen while it is open, could be clicked in front
-of it and seem to hang. Files not yet there (a save still to be
+save run, `AppState::save_all`, `go_on_saving`): each is made the active image, and its
+dialog opened only in the frame after one that drew it as it is (the canvas drawing its view
+as last asked for, `DocState::drawn_current`, not an earlier one or nothing while a large
+image's is computed; after 3 s, once any frame has drawn it), since the window is not drawn
+while the dialog is open and keeps that frame; over it, a note, as the dialog's title, names
+the image and its place among them (`Save "photo.png" As (2 of 3)`: two images imported from
+one file have one name), shown at once, not faded in. Frames a message takes over the run are
+made up for: the image is shown again before its dialog. The run counts as a dialog open
+(keys, the canvas, scripts' calls and close questions wait for it, and a quit asked during the
+close question's run waits as for the question). A Cancel, or a save refused, ends it there,
+and the quit with it; a write that fails or is cancelled meanwhile ends the quit, not the run.
+The system's file dialogs (Open, Save As, Export and the rest) are given the main window as
+their owner (`file_dialog`, the window's handle taken from each frame): on Windows only an
+owned dialog is modal to the window, which, not drawn while it is open, could otherwise be
+clicked in front of it and seem to hang. Files not yet there (a save still to be
 written) are told apart by their folder, resolved, and name, in any case on Windows. A
 failed save that would give an image back a file another image has opened since gives it
 none.

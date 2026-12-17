@@ -47,9 +47,9 @@ pub enum Confirm {
 }
 
 /// Images without a file to be asked where to save, one at a time (by "Save all" in the quit
-/// question, or "Save" in the close question; see [`AppState::save_all`]). The window cannot
-/// be drawn while the Save As dialog is open, so each image is made the active one first, and
-/// its dialog opened only once a frame showing it has been drawn.
+/// question, or "Save" in the close question; see [`AppState::save_all`]). The window is not
+/// drawn while the Save As dialog is open, so each image is made the active one first, and its
+/// dialog opened only once a frame has drawn it, as it is, under the run's note naming it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SaveRun {
     /// The images still to ask about, the one being asked about first.
@@ -62,9 +62,27 @@ pub struct SaveRun {
     /// a dialog ends the run, and so the quit; a write that fails or is cancelled meanwhile
     /// ends the quit only.
     pub quit: bool,
-    /// The first of `left` once it has been made the active image, and the frame it was in
-    /// (`egui::Context::cumulative_frame_nr`).
-    pub shown: Option<(DocId, u64)>,
+    /// The first of `left` once it has been made the active image: the frame it was in
+    /// (`egui::Context::cumulative_frame_nr`), and when.
+    pub shown: Option<(DocId, u64, Instant)>,
+    /// The last frame the run went on in, and so drew its note (not one a message took).
+    pub noted: Option<u64>,
+    /// The last frame that drew the image to ask about as it is (its view up to date).
+    pub ready: Option<u64>,
+    /// How long to wait for that ([`SHOWN_WITHIN`]; tests may wait less).
+    pub within: std::time::Duration,
+}
+
+/// How long a save run waits for the image to ask about to be drawn as it is (its view
+/// computed), before asking about it all the same.
+const SHOWN_WITHIN: std::time::Duration = std::time::Duration::from_secs(3);
+
+impl SaveRun {
+    /// The place of the image being asked about among those of the run, and how many there
+    /// are: `(2, 3)` for "2 of 3".
+    pub fn place(&self) -> (usize, usize) {
+        (self.asked + 1, self.asked + self.left.len())
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -268,7 +286,8 @@ pub struct AppState {
     pub exit_requested: bool,
     /// Saves and exports, written off the interface thread.
     pub writer: crate::writer::Writer,
-    /// The main window, the file dialogs' owner (none in tests).
+    /// The main window, the file dialogs' owner, as the last frame drawn had it (none in
+    /// tests).
     pub main_window: Option<crate::file_dialog::MainWindow>,
     /// For tests, in place of the Save As dialog: each image it was asked about, with the
     /// file name it suggested; and the files it answers with, in turn (none left: the dialog
@@ -1363,40 +1382,53 @@ impl AppState {
     /// once all are saved. A save refused stops it there, and so does a Cancel in a dialog
     /// later.
     pub(crate) fn save_all(&mut self, ids: &[DocId], then: Then, quit: bool, ctx: &egui::Context) {
-        let (filed, unfiled): (Vec<DocId>, Vec<DocId>) = ids
-            .iter()
-            .filter(|&&id| self.doc(id).is_some())
-            .partition(|&&id| self.doc(id).is_some_and(|d| d.path.is_some()));
-        if !filed.into_iter().all(|id| self.save(id, false, then, ctx)) {
+        let (filed, unfiled): (Vec<_>, Vec<_>) =
+            ids.iter().filter_map(|&id| Some((id, self.doc(id)?.path.is_some()))).partition(|&(_, filed)| filed);
+        if !filed.into_iter().all(|(id, _)| self.save(id, false, then, ctx)) {
             return;
         }
         if unfiled.is_empty() {
             self.exit_after_work |= quit;
         } else {
-            self.save_run = Some(SaveRun { left: unfiled.into(), asked: 0, then, quit, shown: None });
+            let left = unfiled.into_iter().map(|(id, _)| id).collect();
+            let (shown, noted, ready, within) = (None, None, None, SHOWN_WITHIN);
+            self.save_run = Some(SaveRun { left, asked: 0, then, quit, shown, noted, ready, within });
         }
     }
 
-    /// Goes on with the save run, if there is one, in the frame being drawn: once a frame
-    /// showing the image to ask about has been drawn (the frame the window shows while the
-    /// dialog is open), asks where to save it; then makes the next one the active image, or
-    /// ends the run. A Cancel, or a save refused, ends it there.
+    /// Goes on with the save run, if there is one, in the frame being drawn (its panels drawn
+    /// already): once the frame before drew the image to ask about as it is, under the run's
+    /// note (the frame the window shows while the dialog is open), asks where to save it; then
+    /// makes the next one the active image, or ends the run. An image whose view is not
+    /// computed within the run's `within` is asked about once a frame has drawn it at all. Frames
+    /// the note was not drawn in (a message shown over the run) are made up for: the image is
+    /// shown again first. A Cancel, or a save refused, ends the run there.
     pub(crate) fn go_on_saving(&mut self, ctx: &egui::Context) {
-        let frame = ctx.cumulative_frame_nr();
-        let Some(run) = &mut self.save_run else { return };
+        let (frame, pass) = (ctx.cumulative_frame_nr(), ctx.cumulative_pass_nr());
+        let Some(front) = self.save_run.as_ref().map(|r| r.left.front().copied()) else { return };
+        // Whether this frame drew that image as it is, as the active one.
+        let drawn = front.and_then(|id| self.doc(id)).is_some_and(|d| d.drawn == pass && d.drawn_current);
+        let active = front.is_some() && self.active_doc == front;
+        let run = self.save_run.as_mut().expect("there");
         ctx.request_repaint();
-        if let Some(&id) = run.left.front()
-            && let Some((shown, at)) = run.shown
+        let noted = run.noted.is_some_and(|f| f + 1 >= frame);
+        run.noted = Some(frame);
+        if let Some(id) = front
+            && let Some((shown, at, since)) = run.shown
             && shown == id
-            && self.active_doc == Some(id)
+            && active
+            && noted
         {
-            // Made active in frame `at`, it is drawn in the next (its tab brought to the front
-            // at the end of this one): the dialog opens in the frame after that.
-            if frame < at + 2 {
+            // Made active in frame `at`, it is drawn from the next (its tab brought to the
+            // front at the end of that one).
+            let due = run.ready.is_some_and(|f| f + 1 == frame) || (frame >= at + 2 && since.elapsed() >= run.within);
+            if !due {
+                if drawn {
+                    run.ready = Some(frame);
+                }
                 return;
             }
-            let place = (run.asked + 1, run.asked + run.left.len());
-            let then = run.then;
+            let (place, then) = (run.place(), run.then);
             let saved = match self.ask_where_to_save(id, Some(place)) {
                 Some(path) => self.save_chosen(id, path, then, ctx),
                 None => false,
@@ -1411,7 +1443,7 @@ impl AppState {
         let Some(run) = &mut self.save_run else { return };
         match run.left.front() {
             Some(&next) => {
-                run.shown = Some((next, frame));
+                (run.shown, run.ready) = (Some((next, frame, Instant::now())), None);
                 self.show_doc(next);
             }
             None => {
@@ -1882,7 +1914,7 @@ mod budget_tests {
 }
 
 #[cfg(test)]
-mod save_tests {
+pub(crate) mod save_tests {
     use super::*;
     use crate::writer::testing::written;
 
@@ -1891,8 +1923,8 @@ mod save_tests {
         tempfile::Builder::new().prefix("opal-save-").tempdir().unwrap()
     }
 
-    /// An Opal Studio file at `path`, of one white layer.
-    fn opal_file(path: &Path) {
+    /// An Opal Studio file at `path`, of one white layer, "Background", 16 × 8 pixels.
+    pub(crate) fn opal_file(path: &Path) {
         let mut ids = IdGen::default();
         let mut doc = Document::new(16, 8);
         let image = RasterImage::filled(&IRect::from_size(16, 8), pixel_from_f32([1.0; 4]));
@@ -2131,6 +2163,58 @@ mod save_tests {
         assert!(!st.save(b, false, Then::Nothing, &ctx), "saved over a file still to be written");
         drop(go);
         written(&mut st);
+    }
+
+    #[test]
+    fn a_save_run_asks_once_a_frame_has_drawn_the_image_as_it_is_and_shows_it_again_after_a_message() {
+        let ctx = egui::Context::default();
+        let mut st = AppState::new();
+        let new = NewImage { width: 4, height: 4, background: Background::White, resolution: 72.0 };
+        st.create_image(&new);
+        let id = st.active_doc.unwrap();
+        st.create_image(&new);
+        // A frame: the canvas draws the active image, as it is or not (`drawn`), then the run
+        // goes on; or, with `None`, a message takes the frame. How many asked so far.
+        let frame = |st: &mut AppState, drawn: Option<bool>| {
+            let mut output = ctx.run_pass(egui::RawInput::default(), |ctx| {
+                if let Some(current) = drawn
+                    && let Some(d) = st.active_mut()
+                {
+                    (d.drawn, d.drawn_current) = (ctx.cumulative_pass_nr(), current);
+                }
+                if drawn.is_some() {
+                    st.go_on_saving(ctx);
+                }
+            });
+            output.textures_delta.clear();
+            st.save_as_asked.len()
+        };
+        let begin = |st: &mut AppState, within: u64| {
+            st.save_as_asked.clear();
+            st.save_all(&[id], Then::Nothing, false, &ctx);
+            st.save_run.as_mut().unwrap().within = std::time::Duration::from_millis(within);
+        };
+        let wait = || std::thread::sleep(std::time::Duration::from_millis(250));
+        // Made active, then drawn: asked about in the frame after one drew it as it is.
+        begin(&mut st, 60_000);
+        let asked: Vec<usize> = [false, false, false, true, true].map(|current| frame(&mut st, Some(current))).into();
+        assert_eq!(asked, [0, 0, 0, 0, 1], "not asked once it was drawn as it is");
+        assert!(st.save_run.is_none(), "the dialog cancelled, the run goes on");
+        // Its view never computed in time, it is asked about all the same.
+        st.show_doc(DocId(id.0 + 1));
+        begin(&mut st, 100);
+        assert_eq!([frame(&mut st, Some(false)), frame(&mut st, Some(false))], [0, 0]);
+        wait();
+        assert_eq!(frame(&mut st, Some(false)), 1, "waited on for a view never computed");
+        // A message taking frames: the image is shown again first, the wait begun again.
+        begin(&mut st, 100);
+        assert_eq!([frame(&mut st, Some(false)), frame(&mut st, Some(false))], [0, 0]);
+        wait();
+        assert_eq!(frame(&mut st, None), 0);
+        assert_eq!(frame(&mut st, Some(false)), 0, "asked about straight after the message");
+        assert_eq!(frame(&mut st, Some(false)), 0, "asked about straight after the message");
+        wait();
+        assert_eq!(frame(&mut st, Some(false)), 1);
     }
 
     #[test]
