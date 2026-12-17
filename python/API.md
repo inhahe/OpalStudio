@@ -1297,13 +1297,18 @@ An image's layers, top first: for each, its id (layer), name, kind (pixels; obje
 
 ### `image`
 
-What an image shows (or one of its layers alone), as a PNG, scaled down to fit a size (never enlarged): its bytes in base64, with its width and height.
+What an image shows (or one of its layers alone), all of its canvas or a rectangle of it, as a PNG scaled down to fit a size (never enlarged), what is selected shown if asked: its bytes in base64 (png), its width and height, the rectangle of the canvas it shows (region: [x, y, width, height] from the canvas's top-left corner), and how many of its pixels a pixel of the canvas is (scale), so that its pixel px, py shows the canvas at x + px / scale, y + py / scale.
 
 | Parameter | Kind | |
 |---|---|---|
 | `document` | document | The image, by id. Default: the active image. |
 | `layer` | layer | One layer alone, by id: as if shown, at full opacity. Default: the image as shown, all its visible layers together. |
-| `max_side` | pixels | The most pixels it may be across or down. From 16 to 8192 pixels. Default: 1024. |
+| `x` | pixels | The left edge of the rectangle of the canvas shown, in pixels from the canvas's. From -300000 to 600000 pixels. Default: 0. |
+| `y` | pixels | The top edge of the rectangle of the canvas shown, in pixels from the canvas's. From -300000 to 600000 pixels. Default: 0. |
+| `width` | pixels | The rectangle's width, in pixels. From 1 to 300000 pixels. Default: to the canvas's right edge. |
+| `height` | pixels | The rectangle's height, in pixels. From 1 to 300000 pixels. Default: to the canvas's bottom edge. |
+| `max_side` | pixels | The most pixels it may be across or down: a larger rectangle is scaled down to it, a smaller one shown pixel for pixel (never enlarged), so a small rectangle shows its part of the canvas in full detail. From 16 to 8192 pixels. Default: 1024. |
+| `selection` | `none`, `outline`, `overlay`, `mask` | How what is selected shows: not at all; its outline (where pixels are at least half selected) drawn over the picture as a line of black and white dashes; the picture tinted red where it is not selected, less where partly (as View › Selection Overlay shows it); or the selection alone, as a grey picture: white where wholly selected, black where not, grey where partly. Default: "none". |
 
 ### `pixels`
 

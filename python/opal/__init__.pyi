@@ -693,12 +693,17 @@ class Editor:
 
         document: The image, by id. Default: the active image.
         """
-    def image(self, *, document: int | None = None, layer: int | None = None, max_side: int | str | Expr = 1024) -> Any:
-        """What an image shows (or one of its layers alone), as a PNG, scaled down to fit a size (never enlarged): its bytes in base64, with its width and height.
+    def image(self, *, document: int | None = None, layer: int | None = None, x: int | str | Expr = 0, y: int | str | Expr = 0, width: int | str | Expr | None = None, height: int | str | Expr | None = None, max_side: int | str | Expr = 1024, selection: Literal["none", "outline", "overlay", "mask"] = "none") -> Any:
+        """What an image shows (or one of its layers alone), all of its canvas or a rectangle of it, as a PNG scaled down to fit a size (never enlarged), what is selected shown if asked: its bytes in base64 (png), its width and height, the rectangle of the canvas it shows (region: [x, y, width, height] from the canvas's top-left corner), and how many of its pixels a pixel of the canvas is (scale), so that its pixel px, py shows the canvas at x + px / scale, y + py / scale.
 
         document: The image, by id. Default: the active image.
         layer: One layer alone, by id: as if shown, at full opacity. Default: the image as shown, all its visible layers together.
-        max_side: The most pixels it may be across or down. From 16 to 8192 pixels. Default: 1024.
+        x: The left edge of the rectangle of the canvas shown, in pixels from the canvas's. From -300000 to 600000 pixels. Default: 0.
+        y: The top edge of the rectangle of the canvas shown, in pixels from the canvas's. From -300000 to 600000 pixels. Default: 0.
+        width: The rectangle's width, in pixels. From 1 to 300000 pixels. Default: to the canvas's right edge.
+        height: The rectangle's height, in pixels. From 1 to 300000 pixels. Default: to the canvas's bottom edge.
+        max_side: The most pixels it may be across or down: a larger rectangle is scaled down to it, a smaller one shown pixel for pixel (never enlarged), so a small rectangle shows its part of the canvas in full detail. From 16 to 8192 pixels. Default: 1024.
+        selection: How what is selected shows: not at all; its outline (where pixels are at least half selected) drawn over the picture as a line of black and white dashes; the picture tinted red where it is not selected, less where partly (as View › Selection Overlay shows it); or the selection alone, as a grey picture: white where wholly selected, black where not, grey where partly. Default: "none".
         """
     def history(self, *, document: int | None = None) -> Any:
         """An image's history, a tree: each state kept (its id, what made it, when, the state before it and those after, the one redo goes to), the state it is in, the one last saved, and how many states were dropped to keep within the memory the history may use.

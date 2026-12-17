@@ -1012,8 +1012,11 @@ const QUERIES: &[(&str, &str, &[Param])] = &[
     ),
     (
         "image",
-        "What an image shows (or one of its layers alone), as a PNG, scaled down to fit a size (never \
-         enlarged): its bytes in base64, with its width and height.",
+        "What an image shows (or one of its layers alone), all of its canvas or a rectangle of it, as a PNG \
+         scaled down to fit a size (never enlarged), what is selected shown if asked: its bytes in base64 (png), \
+         its width and height, the rectangle of the canvas it shows (region: [x, y, width, height] from the \
+         canvas's top-left corner), and how many of its pixels a pixel of the canvas is (scale), so that its pixel \
+         px, py shows the canvas at x + px / scale, y + py / scale.",
         &[
             DOCUMENT,
             Param {
@@ -1023,10 +1026,36 @@ const QUERIES: &[(&str, &str, &[Param])] = &[
                 otherwise: Otherwise::Now("the image as shown, all its visible layers together"),
             },
             Param {
+                name: "x",
+                kind: Kind::Pixels { min: -SIDE, max: 2 * SIDE },
+                help: "The left edge of the rectangle of the canvas shown, in pixels from the canvas's.",
+                otherwise: Otherwise::Value("0"),
+            },
+            Param {
+                name: "y",
+                kind: Kind::Pixels { min: -SIDE, max: 2 * SIDE },
+                help: "The top edge of the rectangle of the canvas shown, in pixels from the canvas's.",
+                otherwise: Otherwise::Value("0"),
+            },
+            side("width", "The rectangle's width, in pixels.", Otherwise::Now("to the canvas's right edge")),
+            side("height", "The rectangle's height, in pixels.", Otherwise::Now("to the canvas's bottom edge")),
+            Param {
                 name: "max_side",
                 kind: Kind::Pixels { min: 16, max: 8192 },
-                help: "The most pixels it may be across or down.",
+                help: "The most pixels it may be across or down: a larger rectangle is scaled down to it, a \
+                       smaller one shown pixel for pixel (never enlarged), so a small rectangle shows its part of \
+                       the canvas in full detail.",
                 otherwise: Otherwise::Value("1024"),
+            },
+            Param {
+                name: "selection",
+                kind: Kind::Choice(&crate::api_image::Selection::NAMES),
+                help: "How what is selected shows: not at all; its outline (where pixels are at least half \
+                       selected) drawn over the picture as a line of black and white dashes; the picture tinted \
+                       red where it is not selected, less where partly (as View › Selection Overlay shows it); or \
+                       the selection alone, as a grey picture: white where wholly selected, black where not, grey \
+                       where partly.",
+                otherwise: Otherwise::Value("\"none\""),
             },
         ],
     ),
@@ -4441,39 +4470,94 @@ impl AppState {
         Reply::Later(n)
     }
 
-    /// Makes the image `args` names, scaled to fit `max_side`, as a PNG (in memory, on a
-    /// thread of its own: nothing the user sees, unlike an export); the answer, once made,
-    /// is its bytes in base64, with its size (see [`answers`]).
+    /// Makes the image `args` names, or the rectangle of its canvas they give, scaled to fit
+    /// `max_side`, with what is selected shown as they say, as a PNG (in memory, on a thread
+    /// of its own: nothing the user sees, unlike an export); the answer, once made, is its
+    /// bytes in base64, with its size, the rectangle it shows and its scale (see
+    /// [`answers`]).
     ///
     /// [`answers`]: Self::answers
     fn image_by_args(&mut self, args: &Args, ctx: &egui::Context) -> Reply {
+        use crate::api_image::{Picture, Selection};
         let id = match self.which(args) {
             Ok(id) => id,
             Err(why) => return Reply::Now(Err(why)),
         };
-        let mut doc = self.doc(id).expect("found").doc().clone();
+        let d = self.doc(id).expect("found");
+        let mut doc = d.doc().clone();
         doc.layers = match shown_layers(&doc, args) {
             Ok(layers) => layers,
             Err(why) => return Reply::Now(Err(why)),
         };
+        // The rectangle shown is the canvas of the picture made: of the document as it is,
+        // the canvas moved.
         let c = doc.canvas;
-        let k = (args.int("max_side") as f64 / f64::from(c.width.max(c.height))).min(1.0);
+        let (x, y) = (args.int("x"), args.int("y"));
+        let width = args.opt_int("width").unwrap_or(i64::from(c.width) - x);
+        let height = args.opt_int("height").unwrap_or(i64::from(c.height) - y);
+        if width < 1 || height < 1 {
+            return Reply::Now(Err(format!(
+                "image: From {x}, {y}, the rectangle to the canvas's edge is empty: give its width and height."
+            )));
+        }
+        let (rw, rh) = (width as u32, height as u32);
+        doc.canvas = opal_core::document::Canvas { x: c.x + x, y: c.y + y, width: rw, height: rh };
+        let k = (args.int("max_side") as f64 / f64::from(rw.max(rh))).min(1.0);
         let side = |s: u32| ((f64::from(s) * k).round() as u32).max(1);
-        let (width, height) = (side(c.width), side(c.height));
-        let size = ((width, height) != (c.width, c.height)).then(|| ExportSize {
-            width,
-            height,
+        let (w, h) = (side(rw), side(rh));
+        let size = ((w, h) != (rw, rh)).then(|| ExportSize {
+            width: w,
+            height: h,
             sampling: crate::prefs::sampling(&self.prefs, "export"),
         });
+        let shown = Selection::named(args.text("selection").expect("it has a default"));
+        let mask = d.pixel_selection().map(|s| s.mask().clone());
+        let notes = match (shown, &mask) {
+            (Selection::Unshown, _) | (_, Some(_)) => Vec::new(),
+            _ => vec!["Nothing is selected.".to_owned()],
+        };
+        let mask = mask.unwrap_or_else(|| Arc::new(opal_core::mask::Mask::none()));
+        let opacity = (self.prefs.f64("selection.overlay_opacity") / 100.0) as f32;
+        let picture = Picture { region: doc.canvas.rect(), width: w, height: h };
         self.off_thread("image", ctx, move || {
             // Kept while it is made, as an export's: it caps the tiles' memory.
             let mut memory = crate::memory::Allowance::now();
-            memory.take(opal_io::image_files::export_memory(&doc, size.as_ref()))?;
-            let png = opal_io::image_files::png_in_memory(&doc, size.as_ref(), Some(crate::background::pool()))?;
-            Ok(Made {
-                done: Done::Answer(json!({ "png": base64(&png), "width": width, "height": height })),
-                keep: None,
-            })
+            let pool = crate::background::pool();
+            let pixels = u64::from(w) * u64::from(h);
+            let png = match shown {
+                Selection::Unshown => {
+                    memory.take(opal_io::image_files::export_memory(&doc, size.as_ref()))?;
+                    opal_io::image_files::png_in_memory(&doc, size.as_ref(), Some(pool))?
+                }
+                Selection::Mask => {
+                    // Its levels, and what they become.
+                    memory.take(crate::memory::Need::at_once(pixels * 3))?;
+                    let grey = pool.install(|| crate::api_image::grey(&mask, &picture));
+                    crate::api_image::png_of(&grey, w, h, image::ExtendedColorType::L8)?
+                }
+                Selection::Outline | Selection::Overlay => {
+                    memory.take(opal_io::image_files::export_memory(&doc, size.as_ref()))?;
+                    // Its pixels, and an overlay's levels.
+                    memory.take(crate::memory::Need::at_once(pixels * 6))?;
+                    let rgba = pool.install(|| {
+                        let mut rgba = crate::api_image::rgba8(&doc, size.as_ref());
+                        match shown {
+                            Selection::Outline => crate::api_image::outline(&mut rgba, &mask, &picture),
+                            _ => crate::api_image::tint(&mut rgba, &mask, &picture, opacity),
+                        }
+                        rgba
+                    });
+                    crate::api_image::png_of_rgba(&rgba, w, h)?
+                }
+            };
+            let answer = json!({
+                "png": base64(&png),
+                "width": w,
+                "height": h,
+                "region": [x, y, width, height],
+                "scale": f64::from(w) / f64::from(rw),
+            });
+            Ok(Made { done: Done::Answer(with_notes(answer, notes)), keep: None })
         })
     }
 
@@ -6072,6 +6156,63 @@ mod tests {
         // A PNG's signature, in base64.
         assert!(image["png"].as_str().unwrap().starts_with("iVBORw0KGgo"), "{image}");
         assert!(st.made.is_empty());
+    }
+
+    #[test]
+    fn the_image_query_shows_a_rectangle_of_the_canvas_and_what_is_selected() {
+        let _turn = crate::background::testing::turn();
+        let mut st = AppState::new();
+        now(&mut st, "new", json!({ "width": 200, "height": 100 })).unwrap();
+        let seen = |st: &mut AppState, given: Value| {
+            let v = call(st, "image", given).unwrap();
+            let png = unbase64(v["png"].as_str().unwrap()).unwrap();
+            let picture = image::load_from_memory(&png).unwrap();
+            assert_eq!(
+                (v["width"].as_u64(), v["height"].as_u64()),
+                (Some(picture.width().into()), Some(picture.height().into()))
+            );
+            (v, picture.to_rgba8())
+        };
+        // A rectangle, shown at its own max_side: half its size here.
+        let (v, picture) = seen(&mut st, json!({ "x": 50, "y": 25, "width": 100, "height": 50, "max_side": 50 }));
+        assert_eq!((v["region"].clone(), v["scale"].clone()), (json!([50, 25, 100, 50]), json!(0.5)));
+        assert_eq!(picture.dimensions(), (50, 25));
+        // From x alone, to the canvas's edge; nothing of the canvas, refused.
+        let (v, _) = seen(&mut st, json!({ "x": 150 }));
+        assert_eq!((v["region"].clone(), v["scale"].clone()), (json!([150, 0, 50, 100]), json!(1.0)));
+        let empty = call(&mut st, "image", json!({ "x": 200 })).unwrap_err();
+        assert!(empty.contains("empty"), "{empty}");
+        // Asked to show what is selected with nothing selected: said so.
+        let (v, picture) = seen(&mut st, json!({ "selection": "mask" }));
+        assert!(v["notes"][0].as_str().unwrap().contains("Nothing is selected"), "{v}");
+        assert!(picture.pixels().all(|p| p.0 == [0, 0, 0, 255]), "the mask of no selection is not black");
+        // The left half selected: the mask white there, black past it.
+        now(&mut st, "select_rectangle", json!({ "width": 100, "height": 100 })).unwrap();
+        let (v, mask) = seen(&mut st, json!({ "selection": "mask" }));
+        assert!(v.get("notes").is_none(), "{v}");
+        assert_eq!((mask.get_pixel(10, 50).0, mask.get_pixel(150, 50).0), ([255, 255, 255, 255], [0, 0, 0, 255]));
+        // Of a rectangle across its edge, scaled: half and half, grey where a pixel covers both.
+        let (_, mask) =
+            seen(&mut st, json!({ "x": 90, "width": 21, "height": 20, "max_side": 16, "selection": "mask" }));
+        assert_eq!(mask.dimensions(), (16, 15));
+        let row: Vec<u8> = (0..16).map(|x| mask.get_pixel(x, 7).0[0]).collect();
+        assert!(row[0] == 255 && row[15] == 0 && row.windows(2).all(|w| w[0] >= w[1]), "{row:?}");
+        // Its outline drawn over the white picture: black dashes along the edge, at x = 100.
+        let (_, outlined) = seen(&mut st, json!({ "selection": "outline" }));
+        // (Rows clear of the top and bottom edges, which it runs along too.)
+        let black = |x: u32| (5..95).filter(|&y| outlined.get_pixel(x, y).0 == [0, 0, 0, 255]).count();
+        assert!((20..=80).contains(&black(100)) && (20..=80).contains(&black(99)), "{} {}", black(99), black(100));
+        assert_eq!((black(50), black(150)), (0, 0));
+        // The overlay: red over what is not selected, the rest as it is.
+        let (_, tinted) = seen(&mut st, json!({ "selection": "overlay" }));
+        assert_eq!(
+            (tinted.get_pixel(50, 50).0, tinted.get_pixel(150, 50).0),
+            ([255, 255, 255, 255], [255, 128, 128, 255])
+        );
+        // One layer alone, a rectangle of it.
+        let bg = now(&mut st, "layers", json!({})).unwrap()[0]["layer"].clone();
+        let (v, _) = seen(&mut st, json!({ "layer": bg, "y": 90, "selection": "outline" }));
+        assert_eq!(v["region"], json!([0, 90, 200, 10]));
     }
 
     #[test]

@@ -4,6 +4,7 @@
 
 mod ai;
 mod api;
+mod api_image;
 mod app;
 mod arrange;
 mod assistant;

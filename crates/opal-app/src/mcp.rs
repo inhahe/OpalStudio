@@ -342,9 +342,10 @@ pub fn handle(message: &Value, caller: &mut dyn Caller) -> Option<Value> {
             "serverInfo": { "name": "opal-studio", "version": env!("CARGO_PKG_VERSION") },
             "instructions": "Drives the Opal Studio graphics editor running on this computer. Images and layers \
                              are named by id: `documents` and `layers` tell them; most tools act on the active \
-                             image and the selected layers when none is named. `image` shows what an image \
-                             looks like. Calls between begin_step and end_step are one step of the image's \
-                             history, which one undo takes back.",
+                             image and the selected layers when none is named (naming layers leaves the \
+                             user's selection as it is). `image` shows what an image looks like: all of it, or a \
+                             rectangle of it in detail, and what is selected, if asked. Calls between begin_step \
+                             and end_step are one step of the image's history, which one undo takes back.",
         })),
         "ping" => Ok(json!({})),
         "tools/list" => Ok(json!({ "tools": tools() })),
@@ -370,10 +371,21 @@ fn call_tool(params: &Value, caller: &mut dyn Caller) -> Result<Value, (i64, Str
         _ => return Err((-32602, "A tool's arguments are an object.".to_owned())),
     };
     let mut answer = match caller.call(name, arguments) {
-        Ok(v) if name == "image" => json!({ "content": [
-            { "type": "image", "data": v["png"], "mimeType": "image/png" },
-            { "type": "text", "text": format!("{} × {} pixels", v["width"], v["height"]) },
-        ] }),
+        Ok(v) if name == "image" => {
+            // What part of the canvas it shows, and how much smaller, with what was said.
+            let r = &v["region"];
+            let mut said = format!(
+                "{} × {} pixels, showing {} × {} of the canvas from {}, {} (scale {})",
+                v["width"], v["height"], r[2], r[3], r[0], r[1], v["scale"]
+            );
+            for note in v["notes"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+                said += &format!("\n{note}");
+            }
+            json!({ "content": [
+                { "type": "image", "data": v["png"], "mimeType": "image/png" },
+                { "type": "text", "text": said },
+            ] })
+        }
         Ok(v) => json!({ "content": [{ "type": "text", "text": serde_json::to_string_pretty(&v).expect("JSON") }] }),
         Err(why) => json!({ "content": [{ "type": "text", "text": why }], "isError": true }),
     };
@@ -468,7 +480,14 @@ mod tests {
         let seen = ask(&mut editor, "tools/call", json!({ "name": "image", "arguments": { "max_side": 32 } }));
         assert_eq!(seen["result"]["content"][0]["type"], json!("image"), "{seen}");
         assert_eq!(seen["result"]["content"][0]["mimeType"], json!("image/png"));
-        assert!(seen["result"]["content"][1]["text"].as_str().unwrap().starts_with("32 × 24"));
+        let said = seen["result"]["content"][1]["text"].as_str().unwrap();
+        assert!(said.starts_with("32 × 24 pixels, showing 64 × 48 of the canvas from 0, 0 (scale 0.5)"), "{said}");
+        // What was said of it comes too.
+        let mask = json!({ "name": "image", "arguments": { "selection": "mask", "x": 8, "width": 16, "height": 16 } });
+        let seen = ask(&mut editor, "tools/call", mask);
+        let said = seen["result"]["content"][1]["text"].as_str().unwrap();
+        assert!(said.starts_with("16 × 16 pixels, showing 16 × 16 of the canvas from 8, 0"), "{said}");
+        assert!(said.ends_with("\nNothing is selected."), "{said}");
 
         let unknown = ask(&mut editor, "tools/call", json!({ "name": "zoom_in" }));
         assert_eq!(unknown["error"]["code"], json!(-32602));

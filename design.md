@@ -3335,8 +3335,14 @@ server. Both rest on one language-neutral API.
   `preferences`, `layers` (each layer's settings, the bounds of what it holds as
   expressions and aligning measure them, `Layer::bounds`, and for one holding a single image
   object its box as a box's calls answer it, `transform::box_params`), `image` (of
-  the image as shown or of one layer alone, made in memory on a thread of its own, out of
-  the user's sight, unlike an export), `pixels`, and `history` (an image's history as a
+  the image as shown or of one layer alone, all of the canvas or a rectangle of it, shown at
+  its own `max_side` so that a small rectangle shows detail: the document with its canvas
+  moved to the rectangle, made as an export is; made in memory on a thread of its own, out
+  of the user's sight, unlike an export; with what is selected shown if asked, its outline
+  in black and white dashes over the picture, the window's red overlay, or the selection
+  alone as a grey mask (`api_image`), each worked out at the picture's size, a mask's pixel
+  the mean of the levels it covers; answered with the rectangle and the scale, which map a
+  pixel of it back to the canvas), `pixels`, and `history` (an image's history as a
   tree: each state kept, with its id, its label, when it was made, the state before it,
   those after and the one redo goes to; the state the image is in, the one last saved, and
   how many were dropped).
@@ -3493,7 +3499,8 @@ server. Both rest on one language-neutral API.
   thread, with a connection file of its own, as `--headless` runs them, stopped with the
   shim, which waits for it to have taken its connection file away) and connects to that; that call's answer says so in a text of its own, since what
   it makes lasts only as long as the shim. The `image` query (the canvas, or a layer
-  alone, as a PNG scaled to fit a size) comes back as an image. And MCP over HTTP
+  alone, or a rectangle of either, as a PNG scaled to fit a size) comes back as an image,
+  with a text saying its size, the rectangle it shows, its scale, and its notes. And MCP over HTTP
   (`mcp_http.rs`), off unless the preference turns it on (Preferences › Scripting, with its
   port, 47860 by default), served only by the editor that serves scripts: on 127.0.0.1
   alone, at `/mcp`, the streamable HTTP transport answering every request in JSON (`POST`;

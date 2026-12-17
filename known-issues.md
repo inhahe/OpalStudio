@@ -117,15 +117,6 @@ carry them out off the frame loop when no frame comes, as `headless::serve_windo
 does, without spinning while idle; a regression test that minimizes the window and makes a
 call.
 
-## The `image` query shows no region, and nothing shows the selection
-
-`crates/opal-app/src/api.rs` (`image`, ~line 4037: the whole canvas or a layer, scaled to
-`max_side`). To look closely at part of a large picture an assistant must ask for all of it
-at `max_side` 8192 and crop it itself; to see what is selected, it must `layer_via_copy`,
-fetch that layer, and undo. **Fix:** a canvas rectangle to show (at its own `max_side`), and
-a way to see the selection (its mask as a grey image, or the canvas under the selection
-overlay).
-
 ## `select_object` gives coarse masks on a large picture
 
 `crates/opal-app/src/api.rs` (`select_object_by_args`, ~line 3679), and the AI Object
