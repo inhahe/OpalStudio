@@ -1838,28 +1838,44 @@ fn shortcuts_most_specific_first() -> &'static [(egui::KeyboardShortcut, Cmd)] {
     })
 }
 
-/// The documents whose tabs are in front, in their containers.
+/// The documents whose tabs are in front, in their containers, and so on up: those on screen
+/// (tabs dragged apart may be tabs within tabs).
 fn shown_docs(tiles: &Tiles<Pane>) -> Vec<DocId> {
     tiles
         .iter()
-        .filter_map(|(_, t)| match t {
-            egui_tiles::Tile::Container(egui_tiles::Container::Tabs(tabs)) => tabs.active,
-            _ => None,
-        })
-        .filter_map(|id| match tiles.get_pane(&id) {
-            Some(Pane::Document(d)) => Some(*d),
+        .filter_map(|(&id, t)| match t {
+            egui_tiles::Tile::Pane(Pane::Document(d)) if in_front(tiles, id) => Some(*d),
             _ => None,
         })
         .collect()
 }
 
-/// Brings `pane`'s tab to the front of its container.
+/// Whether `tile` is a tab in front of its tabs, and they in front of theirs (if they are in
+/// tabs), and so on up.
+fn in_front(tiles: &Tiles<Pane>, tile: TileId) -> bool {
+    let mut child = tile;
+    let mut in_tabs = false;
+    while let Some(parent) = tiles.parent_of(child) {
+        if let Some(egui_tiles::Tile::Container(egui_tiles::Container::Tabs(tabs))) = tiles.get(parent) {
+            if tabs.active != Some(child) {
+                return false;
+            }
+            in_tabs |= child == tile;
+        }
+        child = parent;
+    }
+    in_tabs
+}
+
+/// Brings `pane`'s tab to the front of its tabs, and those to the front of theirs, and so on
+/// up, so that it is on screen.
 fn show_pane(tiles: &mut Tiles<Pane>, pane: Pane) {
-    if let Some(tile) = tiles.find_pane(&pane)
-        && let Some(parent) = tiles.parent_of(tile)
-        && let Some(egui_tiles::Tile::Container(egui_tiles::Container::Tabs(tabs))) = tiles.get_mut(parent)
-    {
-        tabs.set_active(tile);
+    let Some(mut child) = tiles.find_pane(&pane) else { return };
+    while let Some(parent) = tiles.parent_of(child) {
+        if let Some(egui_tiles::Tile::Container(egui_tiles::Container::Tabs(tabs))) = tiles.get_mut(parent) {
+            tabs.set_active(child);
+        }
+        child = parent;
     }
 }
 
@@ -2309,5 +2325,26 @@ mod tests {
         };
         assert_eq!(frame(1.0), (false, vec![]), "decided by the first frame's sizes");
         assert_eq!(frame(1.25), (true, vec![]), "a window that fits was not left");
+    }
+
+    #[test]
+    fn an_image_in_tabs_within_tabs_is_brought_on_screen_and_those_behind_them_are_not_shown() {
+        // Tabs dragged apart: B's tabs and A's side by side, in tabs with C's, C in front.
+        let (a, b, c) = (DocId(1), DocId(2), DocId(3));
+        let mut tiles = Tiles::default();
+        let [pa, pb, pc] = [a, b, c].map(|d| tiles.insert_pane(Pane::Document(d)));
+        let (ta, tb) = (tiles.insert_tab_tile(vec![pa]), tiles.insert_tab_tile(vec![pb]));
+        let row = tiles.insert_horizontal_tile(vec![tb, ta]);
+        let outer = tiles.insert_tab_tile(vec![row, pc]);
+        let Some(egui_tiles::Tile::Container(egui_tiles::Container::Tabs(tabs))) = tiles.get_mut(outer) else {
+            unreachable!()
+        };
+        tabs.set_active(pc);
+        assert_eq!(shown_docs(&tiles), [c], "images behind C's tab counted as shown");
+        // Shown, A's tabs come to the front of the outer tabs, and so B's with them.
+        show_pane(&mut tiles, Pane::Document(a));
+        let mut shown = shown_docs(&tiles);
+        shown.sort();
+        assert_eq!(shown, [a, b], "A not brought on screen");
     }
 }

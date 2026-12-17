@@ -1493,6 +1493,11 @@ The View tab's Compare group (`compare`):
   so that they are arranged with the rest.
 - Wherever images' tabs are (tiled, dragged apart, pinned), an image opened goes into the
   tabs of the active one (`app::find_docs_container`).
+- An image made active (opened, shown again, asked about by a save run) is brought on screen:
+  its tab to the front of its tabs, and those to the front of theirs, and so on up, where
+  tabs dragged apart have ended up within tabs (`app::show_pane`). The images shown are those
+  on screen so: an image whose tab is in front of tabs behind another tab is not
+  (`app::shown_docs`, `in_front`), and the active image follows the tabs to one that is.
 - A view resized (a pane's border dragged, the panes tiled) keeps the point in its middle
   there (`canvas_ui`); the offset moves by whole pixels, half of each size, so as not to
   drift.
