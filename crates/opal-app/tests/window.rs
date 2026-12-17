@@ -114,12 +114,12 @@ impl Client {
         let (tell, told) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let mut answer = String::new();
-            let read = conn.get_mut().write_all(format!("{line}\n").as_bytes()).and_then(|()| conn.read_line(&mut answer));
+            let read =
+                conn.get_mut().write_all(format!("{line}\n").as_bytes()).and_then(|()| conn.read_line(&mut answer));
             let _ = tell.send((conn, read.map(|_| answer)));
         });
-        let (conn, answer) = told
-            .recv_timeout(Duration::from_secs(10))
-            .unwrap_or_else(|_| panic!("{method} had no answer within 10 s"));
+        let (conn, answer) =
+            told.recv_timeout(Duration::from_secs(10)).unwrap_or_else(|_| panic!("{method} had no answer within 10 s"));
         self.conn = Some(conn);
         serde_json::from_str(&answer.expect("read")).expect("JSON")
     }

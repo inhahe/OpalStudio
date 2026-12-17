@@ -1269,7 +1269,9 @@ pub(crate) mod tests {
         let mut st = crate::ai::tests::editor_of(dir.path(), false, 2048, 1536, &white);
         keep_fixtures(&st);
         let doc = st.active().unwrap().id;
-        let found = |st: &AppState| [(1519, 975), (1520, 1020), (1530, 975), (1600, 1100), (100, 100)].map(|(x, y)| level(st, x, y));
+        let found = |st: &AppState| {
+            [(1519, 975), (1520, 1020), (1530, 975), (1600, 1100), (100, 100)].map(|(x, y)| level(st, x, y))
+        };
         // A script's box round it.
         let ctx = egui::Context::default();
         let args = serde_json::json!({ "box": [[1490, 950], [1550, 1050]] });
@@ -1305,8 +1307,7 @@ pub(crate) mod tests {
         let ctx = egui::Context::default();
         let select = |st: &mut AppState| {
             let args = serde_json::json!({ "box": [[1490, 950], [1520, 1050]] });
-            let crate::api::Reply::Later(n) =
-                st.call("select_object", &serde_json::from_value(args).unwrap(), &ctx)
+            let crate::api::Reply::Later(n) = st.call("select_object", &serde_json::from_value(args).unwrap(), &ctx)
             else {
                 panic!("not answered later")
             };

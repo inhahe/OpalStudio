@@ -582,9 +582,9 @@ pub fn params(cmd: Cmd) -> Option<&'static [Param]> {
                 ..ABOVE
             },
         ],
-        Undo | Redo | CopyMerged | MergeVisible | Flatten | CropToContent | RevealAll
-        | RotateCw | RotateCcw | Rotate180 | FlipHorizontal | FlipVertical | ReapplyAllPlacements | SelectAll
-        | Deselect | Reselect | InvertSelection | CropToSelection => &[DOCUMENT],
+        Undo | Redo | CopyMerged | MergeVisible | Flatten | CropToContent | RevealAll | RotateCw | RotateCcw
+        | Rotate180 | FlipHorizontal | FlipVertical | ReapplyAllPlacements | SelectAll | Deselect | Reselect
+        | InvertSelection | CropToSelection => &[DOCUMENT],
         SelectLayerPixels => &[DOCUMENT, LAYER, COMBINE],
         SelectSubject => &[DOCUMENT, SUBJECT_COMBINE],
         Clear | Cut => &[DOCUMENT, LAYERS],
@@ -4814,7 +4814,9 @@ impl AppState {
         let d = self.doc(id).expect("found");
         let (target, above) = (args.layer(), args.above());
         if target.is_some() && above.is_some() {
-            return now(Err("put_pixels: layer names the one they go into, above where a new one goes: not both.".into()));
+            return now(Err(
+                "put_pixels: layer names the one they go into, above where a new one goes: not both.".into()
+            ));
         }
         if let Err(why) = self.layer_there(Some(id), above) {
             return now(Err(format!("put_pixels: {why}")));
