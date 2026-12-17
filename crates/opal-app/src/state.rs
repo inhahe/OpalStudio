@@ -837,9 +837,8 @@ impl AppState {
             }
             // Within what is selected, keeping only what is in both; else over the canvas.
             Cmd::SelectSubject => {
-                use opal_core::mask::Combine;
-                let selected = self.active().is_some_and(|d| d.pixel_selection().is_some());
-                self.select_subject(if selected { Combine::Intersect } else { Combine::Replace });
+                let doc = self.active_doc.expect("available");
+                self.select_subject(self.subject_combine(doc));
             }
             Cmd::InvertSelection => self.invert_selection(),
             Cmd::TransformSelection => self.transform_selection(),

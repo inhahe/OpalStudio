@@ -231,8 +231,9 @@ impl AppState {
             // A notification, which nobody hears the answer to: what it says goes to the user.
             // Answered still: its connection waits for that before it reads its next request.
             (Some(a), Err(why)) if !a.call.heard => {
-                self.message(kind, a.call.name, why.clone());
+                self.message(kind, a.call.name.clone(), why.clone());
                 self.answered.push((a.n, Err(why)));
+                self.view_back(id, a.call, true);
             }
             // A notification's answer nobody reads: what was told stays for the user.
             (Some(a), Ok(())) if !a.call.heard => {
@@ -254,19 +255,7 @@ impl AppState {
             }
             (Some(a), Err(why)) => {
                 self.answered.push((a.n, Err(format!("{}: {why}", a.call.name))));
-                // As a call refused at once has it put back, unless the user has moved on: the
-                // image, and the layers the call chose in the one it edited (which, busy, the
-                // user could not choose meanwhile), not those chosen in others since.
-                if let Some((back, layers)) = a.call.view {
-                    if let Some(back) = back.filter(|_| self.active_doc == Some(id)) {
-                        self.back_to(back);
-                    }
-                    if let Some((_, state)) = layers.into_iter().find(|(d, _)| *d == id)
-                        && let Some(d) = self.doc_mut(id)
-                    {
-                        d.set_layer_selection_state(state);
-                    }
-                }
+                self.view_back(id, a.call, true);
             }
             // Told under the name of the call carrying it out, if one is (as its refusal).
             (None, Err(why)) => {
@@ -294,8 +283,26 @@ impl AppState {
         d.revision += 1;
         if let Some(a) = b.answer {
             self.answered.push((a.n, Err(format!("{}: {why}.", a.call.name))));
+            // The layers it chose given back; not the image, which the user gave it up on.
+            self.view_back(doc, a.call, false);
         }
         Some(b.label)
+    }
+
+    /// Puts back what script's call `call`, whose edit of image `id` came to nothing, found:
+    /// the layers selected in that image (which, busy, the user could not choose meanwhile),
+    /// not those chosen in others since; and if `image`, the image the user was on, unless
+    /// they have moved on from `id` (as a call refused at once has them put back).
+    fn view_back(&mut self, id: DocId, call: crate::api::Calling, image: bool) {
+        let Some((back, layers)) = call.view else { return };
+        if let Some(back) = back.filter(|_| image && self.active_doc == Some(id)) {
+            self.back_to(back);
+        }
+        if let Some((_, state)) = layers.into_iter().find(|(d, _)| *d == id)
+            && let Some(d) = self.doc_mut(id)
+        {
+            d.set_layer_selection_state(state);
+        }
     }
 
     /// Whether an edit is under way on any image.
@@ -564,8 +571,12 @@ mod tests {
         st.edit_wait = Duration::ZERO;
         let doc = st.active_doc.unwrap();
         let memory = crate::memory::Allowance::now();
+        // The user had no layer selected; the call chose one to act on.
+        let view = (Some(doc), vec![(doc, (None, std::collections::HashSet::new()))]);
+        let layer = st.doc(doc).unwrap().doc().layers[0].id;
+        st.doc_mut(doc).unwrap().select_only(layer);
         st.edit_later(doc, "Refuse", memory, |_, _, _| Err::<u32, String>("Not this time".into()), |_, _, _| {});
-        let call = crate::api::Calling { name: "refuse".into(), heard: false, view: None, layers_back: None };
+        let call = crate::api::Calling { name: "refuse".into(), heard: false, view: Some(view), layers_back: None };
         let answer = Answer { n: 9, call, with: Box::new(|_, _| serde_json::json!({})) };
         st.doc_mut(doc).unwrap().busy.as_mut().unwrap().answer = Some(answer);
         st.finish_edits();
@@ -575,6 +586,31 @@ mod tests {
             "{:?}",
             st.answered
         );
+        assert!(st.doc(doc).unwrap().selected_layers().is_empty(), "the layers it chose were left selected");
+    }
+
+    #[test]
+    fn a_script_s_edit_cancelled_gives_back_the_layers_it_chose() {
+        let mut st = app();
+        st.edit_wait = Duration::ZERO;
+        let doc = st.active_doc.unwrap();
+        let view = (Some(doc), vec![(doc, (None, std::collections::HashSet::new()))]);
+        let layer = st.doc(doc).unwrap().doc().layers[0].id;
+        st.doc_mut(doc).unwrap().select_only(layer);
+        let memory = crate::memory::Allowance::now();
+        let work = |_: &mut Document, _: &mut IdGen, p: &Progress| {
+            while !p.is_cancelled() {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            Err::<u32, String>(CANCELLED.into())
+        };
+        st.edit_later(doc, "Wait", memory, work, |_, _, _| {});
+        let call = crate::api::Calling { name: "wait".into(), heard: true, view: Some(view), layers_back: None };
+        let answer = Answer { n: 3, call, with: Box::new(|_, _| serde_json::json!({})) };
+        st.doc_mut(doc).unwrap().busy.as_mut().unwrap().answer = Some(answer);
+        st.cancel_edit(doc);
+        assert!(matches!(st.answered.last(), Some((3, Err(why))) if why.contains("cancelled")), "{:?}", st.answered);
+        assert!(st.doc(doc).unwrap().selected_layers().is_empty(), "the layers it chose were left selected");
     }
 
     #[test]

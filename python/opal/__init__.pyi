@@ -92,7 +92,7 @@ class Editor:
         """Copy what is selected on the selected layers, then erase it.
 
         document: The image, by id. Default: the active image.
-        layers: The layers, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers.
+        layers: The layers, by id: what it acts on, which leaves the layers selected as they are (select_layers chooses those). Default: the selected layers.
         """
     def copy(self, *, document: int | None = None) -> Any:
         """Copy the selected layers, as they look, to the clipboard.
@@ -164,7 +164,7 @@ class Editor:
         """Move, scale and rotate the selected layers with a box. The box is applied at once. Answers with the layers (layers) and where its box ended (box: x and y of its anchor point, from the point x and y count from; its width and height; its angle, in degrees clockwise).
 
         document: The image, by id. Default: the active image.
-        layers: The layers, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers.
+        layers: The layers, by id: what it acts on, which leaves the layers selected as they are (select_layers chooses those). Default: the selected layers.
         x: Where the box's anchor point (its top-left corner, unless anchor says) goes, across from the point from_layer and from_anchor give (the canvas's top-left corner, unless they say). From -10000000.0 to 10000000.0 pixels. Default: where the box is.
         y: Where the box's anchor point (its top-left corner, unless anchor says) goes, down from the point from_layer and from_anchor give (the canvas's top-left corner, unless they say). From -10000000.0 to 10000000.0 pixels. Default: where the box is.
         width: The box's width. From 0.01 to 1000000.0 pixels. Default: in proportion to the height given, or as it is.
@@ -180,19 +180,19 @@ class Editor:
         """Do to the selected layers what the last Transform did.
 
         document: The image, by id. Default: the active image.
-        layers: The layers, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers.
+        layers: The layers, by id: what it acts on, which leaves the layers selected as they are (select_layers chooses those). Default: the selected layers.
         """
     def transform_again_copy(self, *, document: int | None = None, layers: list[int] | None = None) -> Any:
         """Copy the selected layers and do to the copies what the last Transform did.
 
         document: The image, by id. Default: the active image.
-        layers: The layers, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers.
+        layers: The layers, by id: what it acts on, which leaves the layers selected as they are (select_layers chooses those). Default: the selected layers.
         """
     def reapply_placement(self, *, document: int | None = None, layer: int | None = None) -> Any:
         """Place the active layer again as what it was placed by says, now.
 
         document: The image, by id. Default: the active image.
-        layer: The layer, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the active layer.
+        layer: The layer, by id: what it acts on, which leaves the layers selected as they are (select_layers chooses those). Default: the active layer.
         """
     def reapply_all_placements(self, *, document: int | None = None) -> Any:
         """Place every layer placed by expressions, or from another layer, again, as they say now.
@@ -215,61 +215,61 @@ class Editor:
         """Copy the selected layers.
 
         document: The image, by id. Default: the active image.
-        layers: The layers, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers.
+        layers: The layers, by id: what it acts on, which leaves the layers selected as they are (select_layers chooses those). Default: the selected layers.
         """
     def layer_via_copy(self, *, document: int | None = None, layers: list[int] | None = None) -> Any:
         """Put what is selected on the selected layers on a layer of its own (Ctrl+J).
 
         document: The image, by id. Default: the active image.
-        layers: The layers, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers.
+        layers: The layers, by id: what it acts on, which leaves the layers selected as they are (select_layers chooses those). Default: the selected layers.
         """
     def layer_via_cut(self, *, document: int | None = None, layers: list[int] | None = None) -> Any:
         """Move what is selected on the selected layers onto a layer of its own.
 
         document: The image, by id. Default: the active image.
-        layers: The layers, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers.
+        layers: The layers, by id: what it acts on, which leaves the layers selected as they are (select_layers chooses those). Default: the selected layers.
         """
     def group_layers(self, *, document: int | None = None, layers: list[int] | None = None) -> Any:
         """Put the selected layers into a new group.
 
         document: The image, by id. Default: the active image.
-        layers: The layers, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers.
+        layers: The layers, by id: what it acts on, which leaves the layers selected as they are (select_layers chooses those). Default: the selected layers.
         """
     def delete_layer(self, *, document: int | None = None, layers: list[int] | None = None) -> Any:
         """Remove the selected layers.
 
         document: The image, by id. Default: the active image.
-        layers: The layers, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers.
+        layers: The layers, by id: what it acts on, which leaves the layers selected as they are (select_layers chooses those). Default: the selected layers.
         """
     def move_up(self, *, document: int | None = None, layer: int | None = None) -> Any:
         """Move the active layer one place up.
 
         document: The image, by id. Default: the active image.
-        layer: The layer, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the active layer.
+        layer: The layer, by id: what it acts on, which leaves the layers selected as they are (select_layers chooses those). Default: the active layer.
         """
     def move_down(self, *, document: int | None = None, layer: int | None = None) -> Any:
         """Move the active layer one place down.
 
         document: The image, by id. Default: the active image.
-        layer: The layer, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the active layer.
+        layer: The layer, by id: what it acts on, which leaves the layers selected as they are (select_layers chooses those). Default: the active layer.
         """
     def bring_to_front(self, *, document: int | None = None, layers: list[int] | None = None) -> Any:
         """Move the selected layers to the top of their group.
 
         document: The image, by id. Default: the active image.
-        layers: The layers, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers.
+        layers: The layers, by id: what it acts on, which leaves the layers selected as they are (select_layers chooses those). Default: the selected layers.
         """
     def send_to_back(self, *, document: int | None = None, layers: list[int] | None = None) -> Any:
         """Move the selected layers to the bottom of their group.
 
         document: The image, by id. Default: the active image.
-        layers: The layers, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers.
+        layers: The layers, by id: what it acts on, which leaves the layers selected as they are (select_layers chooses those). Default: the selected layers.
         """
     def reverse_layers(self, *, document: int | None = None, layers: list[int] | None = None) -> Any:
         """Turn the selected layers' order round.
 
         document: The image, by id. Default: the active image.
-        layers: The layers, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers.
+        layers: The layers, by id: what it acts on, which leaves the layers selected as they are (select_layers chooses those). Default: the selected layers.
         """
     def select_all_layers(self, *, document: int | None = None) -> Any:
         """Select every layer.
@@ -355,13 +355,13 @@ class Editor:
         """Combine the active layer with the layer below it.
 
         document: The image, by id. Default: the active image.
-        layer: The layer, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the active layer.
+        layer: The layer, by id: what it acts on, which leaves the layers selected as they are (select_layers chooses those). Default: the active layer.
         """
     def merge_selected(self, *, document: int | None = None, layers: list[int] | None = None) -> Any:
         """Combine the selected layers into one.
 
         document: The image, by id. Default: the active image.
-        layers: The layers, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers.
+        layers: The layers, by id: what it acts on, which leaves the layers selected as they are (select_layers chooses those). Default: the selected layers.
         """
     def merge_visible(self, *, document: int | None = None) -> Any:
         """Combine every visible layer into one.
@@ -372,7 +372,7 @@ class Editor:
         """Turn the active group into one pixel layer.
 
         document: The image, by id. Default: the active image.
-        layer: The layer, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the active layer.
+        layer: The layer, by id: what it acts on, which leaves the layers selected as they are (select_layers chooses those). Default: the active layer.
         """
     def stamp_visible(self, *, document: int | None = None) -> Any:
         """Add a layer holding everything visible, combined.
@@ -388,26 +388,26 @@ class Editor:
         """Turn the selected layers' images into plain pixels.
 
         document: The image, by id. Default: the active image.
-        layers: The layers, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers.
+        layers: The layers, by id: what it acts on, which leaves the layers selected as they are (select_layers chooses those). Default: the selected layers.
         """
     def defringe(self, *, document: int | None = None, layers: list[int] | None = None, width: int | str | Expr = 1) -> Any:
         """Give the selected layers' edge pixels the colour of the pixels further in.
 
         document: The image, by id. Default: the active image.
-        layers: The layers, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers.
+        layers: The layers, by id: what it acts on, which leaves the layers selected as they are (select_layers chooses those). Default: the selected layers.
         width: How close to transparency (in pixels, diagonals one) an edge pixel is to be given the colour of those further in. From 1 to 200. Default: 1.
         """
     def remove_black_matte(self, *, document: int | None = None, layers: list[int] | None = None) -> Any:
         """Take black back out of the selected layers' partly transparent edge pixels.
 
         document: The image, by id. Default: the active image.
-        layers: The layers, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers.
+        layers: The layers, by id: what it acts on, which leaves the layers selected as they are (select_layers chooses those). Default: the selected layers.
         """
     def remove_white_matte(self, *, document: int | None = None, layers: list[int] | None = None) -> Any:
         """Take white back out of the selected layers' partly transparent edge pixels.
 
         document: The image, by id. Default: the active image.
-        layers: The layers, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers.
+        layers: The layers, by id: what it acts on, which leaves the layers selected as they are (select_layers chooses those). Default: the selected layers.
         """
     def select_all(self, *, document: int | None = None) -> Any:
         """Select the whole canvas.
@@ -433,7 +433,7 @@ class Editor:
         """Select the active layer's pixels, each as much as it is opaque.
 
         document: The image, by id. Default: the active image.
-        layer: The layer, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the active layer.
+        layer: The layer, by id: what it acts on, which leaves the layers selected as they are (select_layers chooses those). Default: the active layer.
         combine: How it combines with what is selected: in its place, added to it, taken away from it, or keeping only what is in both. Default: "replace".
         """
     def select_subject(self, *, document: int | None = None, combine: Literal["replace", "add", "subtract", "intersect"] | None = None) -> Any:
@@ -446,7 +446,7 @@ class Editor:
         """Erase what is selected on the selected layers.
 
         document: The image, by id. Default: the active image.
-        layers: The layers, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers.
+        layers: The layers, by id: what it acts on, which leaves the layers selected as they are (select_layers chooses those). Default: the selected layers.
         """
     def crop_to_selection(self, *, document: int | None = None) -> Any:
         """Make the canvas the rectangle round the selection.
@@ -590,7 +590,7 @@ class Editor:
         """Turn the selected layers so the line measured is level, or plumb.
 
         document: The image, by id. Default: the active image.
-        layers: The layers, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers.
+        layers: The layers, by id: what it acts on, which leaves the layers selected as they are (select_layers chooses those). Default: the selected layers.
         """
     def clear_measurement(self, *, document: int | None = None) -> Any:
         """Remove the line the Measure tool measured.
@@ -630,21 +630,21 @@ class Editor:
         """Show or hide the active layer. Here it acts on the layers given, or else on the selected ones: each shown or hidden as visible says, or else the opposite of what it is, all as one step of history (none if nothing changes). Answers with the layers it acted on (layers).
 
         document: The image, by id. Default: the active image.
-        layers: The layers, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers.
+        layers: The layers, by id: what it acts on, which leaves the layers selected as they are (select_layers chooses those). Default: the selected layers.
         visible: Shown, or hidden. Default: each the opposite of what it is.
         """
     def toggle_lock(self, *, document: int | None = None, layers: list[int] | None = None, locked: bool | None = None) -> Any:
         """Protect the active layer from changes. Here it acts on the layers given, or else on the selected ones: each locked or not as locked says, or else the opposite of what it is, all as one step of history (none if nothing changes). Answers with the layers it acted on (layers).
 
         document: The image, by id. Default: the active image.
-        layers: The layers, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers.
+        layers: The layers, by id: what it acts on, which leaves the layers selected as they are (select_layers chooses those). Default: the selected layers.
         locked: Locked, or not. Default: each the opposite of what it is.
         """
     def rename(self, *, document: int | None = None, layer: int | None = None, name: str) -> Any:
         """Give the active layer a new name.
 
         document: The image, by id. Default: the active image.
-        layer: The layer, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the active layer.
+        layer: The layer, by id: what it acts on, which leaves the layers selected as they are (select_layers chooses those). Default: the active layer.
         name: Its new name.
         """
     def metadata(self, *, document: int | None = None) -> Any:
@@ -850,11 +850,18 @@ class Editor:
         """Changes layers' settings, as the Layers panel does: their name, opacity, whether they are shown, and whether they are locked; what is not given stays as it is. One step of history for all of it (none if nothing changes); which layers are selected stays as it is. The opacity of a locked layer, or of one in a locked group, is refused, as the panel's slider is, unless the same call unlocks what locks it. Answers with the layers, as the layers query tells them.
 
         document: The image, by id. Default: the active image.
-        layers: The layers, by id: what it acts on, which leaves the layers the user has selected as they are. Default: the selected layers.
+        layers: The layers, by id: what it acts on, which leaves the layers selected as they are (select_layers chooses those). Default: the selected layers.
         name: Its new name (one layer's at a time). Default: as it is.
         opacity: How opaque each is, from 0 (not at all) to 1 (wholly), as the layers query tells it (the Layers panel shows it in percent). From 0.0 to 1.0. Default: as it is.
         visible: Shown, or hidden. Default: as it is.
         locked: Locked against changes, or not. Default: as it is.
+        """
+    def select_layers(self, *, document: int | None = None, layers: list[int], active: int | None = None) -> Any:
+        """Selects layers in the Layers panel, as clicking them there does, one of them the active layer: the one paint, bucket_fill, magic_wand (sampling the layer), fill_primary, fill_secondary, a paste into_active and the commands given no layer act on, and new layers go above. Naming layers in other calls leaves the selection as it is; this is how a script chooses it. Not a step of history (no layer selection is). Answers with the layers selected and the active one.
+
+        document: The image, by id. Default: the active image.
+        layers: The layers to select, by id.
+        active: Which of them is the active layer, by id. Default: the first given.
         """
     def move_layer(self, *, document: int | None = None, layer: int | None = None, above: int | None = None, below: int | None = None, into: int | None = None) -> Any:
         """Moves a layer in the stack, as dragging it in the Layers panel does: just above or just below another layer (into that one's group, if it is in one), or into a group, on top of what it holds. Give one of above, below and into. One step of history; refused when it would take the layer out of a locked group, put it into one, or put it inside itself. Which layers are selected stays as it is. Answers with the layer, the group it is in then (group: null at the top level) and where it is there (index, from 0 at the bottom).

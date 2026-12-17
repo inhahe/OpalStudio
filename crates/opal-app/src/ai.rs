@@ -351,6 +351,14 @@ impl AppState {
     /// what is selected as `combine` says (where it keeps only what is in both, found within
     /// the selection's bounds alone). Offers the model first if it has not been downloaded, or
     /// runs once it is if it is being.
+    /// How Select Subject combines on image `doc` when not told otherwise, as its button
+    /// has it: within what is selected, keeping what is in both, if anything is; else in its
+    /// place.
+    pub(crate) fn subject_combine(&self, doc: DocId) -> Combine {
+        let selected = self.doc(doc).is_some_and(|d| d.pixel_selection().is_some());
+        if selected { Combine::Intersect } else { Combine::Replace }
+    }
+
     pub(crate) fn select_subject(&mut self, combine: Combine) {
         let Some(d) = self.active() else { return };
         let (doc, model) = (d.id, self.model_for(Task::Subject));
@@ -656,8 +664,7 @@ impl AppState {
                 continue;
             }
             self.ai.pending.remove(i);
-            let selected = self.doc(doc).is_some_and(|d| d.pixel_selection().is_some());
-            self.run_subject(doc, model, if selected { Combine::Intersect } else { Combine::Replace });
+            self.run_subject(doc, model, self.subject_combine(doc));
         }
     }
 

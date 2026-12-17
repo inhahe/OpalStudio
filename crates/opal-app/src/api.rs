@@ -153,7 +153,7 @@ const DOCUMENT: Param = Param {
 const LAYERS: Param = Param {
     name: "layers",
     kind: Kind::Layers,
-    help: "The layers, by id: what it acts on, which leaves the layers the user has selected as they are.",
+    help: "The layers, by id: what it acts on, which leaves the layers selected as they are (select_layers chooses those).",
     otherwise: Otherwise::Now("the selected layers"),
 };
 const COMBINE: Param = Param {
@@ -177,7 +177,7 @@ const SUBJECT_COMBINE: Param = Param {
 const LAYER: Param = Param {
     name: "layer",
     kind: Kind::Layer,
-    help: "The layer, by id: what it acts on, which leaves the layers the user has selected as they are.",
+    help: "The layer, by id: what it acts on, which leaves the layers selected as they are (select_layers chooses those).",
     otherwise: Otherwise::Now("the active layer"),
 };
 /// How a color sampler shows its colour.
@@ -1674,6 +1674,29 @@ const CHANGES: &[(&str, &str, &[Param])] = &[
         ],
     ),
     (
+        "select_layers",
+        "Selects layers in the Layers panel, as clicking them there does, one of them the active layer: the one \
+         paint, bucket_fill, magic_wand (sampling the layer), fill_primary, fill_secondary, a paste into_active and \
+         the commands given no layer act on, and new layers go above. Naming layers in other calls leaves the \
+         selection as it is; this is how a script chooses it. Not a step of history (no layer selection is). \
+         Answers with the layers selected and the active one.",
+        &[
+            DOCUMENT,
+            Param {
+                name: "layers",
+                kind: Kind::Layers,
+                help: "The layers to select, by id.",
+                otherwise: Otherwise::Required,
+            },
+            Param {
+                name: "active",
+                kind: Kind::Layer,
+                help: "Which of them is the active layer, by id.",
+                otherwise: Otherwise::Now("the first given"),
+            },
+        ],
+    ),
+    (
         "move_layer",
         "Moves a layer in the stack, as dragging it in the Layers panel does: just above or just below another \
          layer (into that one's group, if it is in one), or into a group, on top of what it holds. Give one of \
@@ -3006,6 +3029,7 @@ impl AppState {
             None if method.name == "set_colors" => Reply::Now(self.set_colors_by_args(&args)),
             None if method.name == "set_layers" => Reply::Now(self.set_layers_by_args(&args)),
             None if method.name == "move_layer" => Reply::Now(self.move_layer_by_args(&args)),
+            None if method.name == "select_layers" => Reply::Now(self.select_layers_by_args(&args)),
             None if method.name == "paint" => Reply::Now(self.paint_by_args(&args)),
             None if method.name == "bucket_fill" => self.bucket_fill_by_args(&args),
             None if method.name == "magic_wand" => self.magic_wand_by_args(&args),
@@ -3612,11 +3636,9 @@ impl AppState {
                         model.license.allows,
                     )));
                 }
-                // Within what is selected, if anything is, as the window's button looks.
-                use opal_core::mask::Combine;
-                let selected = self.active().is_some_and(|d| d.pixel_selection().is_some());
-                let otherwise = if selected { Combine::Intersect } else { Combine::Replace };
-                let combine = args.text("combine").and_then(Combine::named).unwrap_or(otherwise);
+                // Unless told, as the window's button combines.
+                let otherwise = self.subject_combine(doc.expect("available"));
+                let combine = args.text("combine").and_then(opal_core::mask::Combine::named).unwrap_or(otherwise);
                 self.select_subject(combine);
                 self.reply_when_done(|st, id| selection_json(st.doc(id).expect("its edit was applied")))
             }
@@ -3912,13 +3934,10 @@ impl AppState {
         // A locked layer's opacity stays, as the panel's slider has it, unless the call
         // unlocks what locks it (locking comes after, so a layer may be set and locked).
         if opacity.is_some() {
-            let mut unlocked = d.doc().clone();
-            for l in ids.iter().filter(|_| locked == Some(false)) {
-                unlocked.layer_mut(*l).expect("checked above").locked = false;
-            }
+            let unlocked: &[LayerId] = if locked == Some(false) { &ids } else { &[] };
             for l in &ids {
-                let layer = unlocked.layer(*l).expect("checked above");
-                if let Some(lock) = crate::commands::locked_for(&unlocked, layer) {
+                let layer = d.doc().layer(*l).expect("checked above");
+                if let Some(lock) = crate::commands::locked_for_but(d.doc(), layer, unlocked) {
                     return Err(format!("set_layers: \"{}\" is locked, so its opacity stays: unlock it.", lock.name));
                 }
             }
@@ -3954,6 +3973,24 @@ impl AppState {
         }
         let d = self.doc(id).expect("found");
         Ok(json!(ids.iter().map(|l| layer_json(d.doc().layer(*l).expect("checked above"), d)).collect::<Vec<_>>()))
+    }
+
+    /// Selects the layers `args` name, the one `active` names (else the first) the active one
+    /// (`select_layers`); answers with the layers selected then.
+    fn select_layers_by_args(&mut self, args: &Args) -> Result<Value, String> {
+        let id = self.which(args)?;
+        self.show_doc(id);
+        let ids = args.layers().expect("required");
+        let active = args.opt_int("active").map_or(ids[0], |l| LayerId(l as u64));
+        let d = self.doc_mut(id).expect("found");
+        if let Some(missing) = ids.iter().find(|l| d.doc().layer(**l).is_none()) {
+            return Err(format!("select_layers: There is no layer {} in the image.", missing.0));
+        }
+        if !ids.contains(&active) {
+            return Err(format!("select_layers: The active layer, {}, must be one of those given.", active.0));
+        }
+        d.select_layers(&ids, active);
+        Ok(self.selected_layers_json_of(id))
     }
 
     /// Moves the layer `args` name, or the active one, where they say (`move_layer`), as a
@@ -6605,6 +6642,32 @@ mod tests {
             now(&mut st, "move_layer", json!({ "layer": a, "above": b, "below": g })).unwrap_err().contains("one of")
         );
         assert_eq!(st.active().unwrap().selected_layers(), [LayerId(bg)], "moving a layer selected it");
+    }
+
+    #[test]
+    fn a_script_chooses_the_active_layer_that_painting_and_new_layers_go_by() {
+        let mut st = AppState::new();
+        now(&mut st, "new", json!({ "width": 30, "height": 30, "background": "transparent" })).unwrap();
+        let bg = now(&mut st, "layers", json!({})).unwrap()[0]["layer"].as_u64().unwrap();
+        let a = now(&mut st, "new_layer", json!({ "name": "a" })).unwrap()["layer"].as_u64().unwrap();
+        let b = now(&mut st, "new_layer", json!({ "name": "b" })).unwrap()["layer"].as_u64().unwrap();
+        let chosen = now(&mut st, "select_layers", json!({ "layers": [b, a], "active": a })).unwrap();
+        assert_eq!(chosen, json!({ "layers": [a, b], "active": a }));
+        // The first given, unless told.
+        now(&mut st, "select_layers", json!({ "layers": [bg] })).unwrap();
+        assert_eq!(st.active().unwrap().active_layer(), Some(LayerId(bg)));
+        // What acts on the active layer acts on it: a stroke painted, a new layer above it.
+        now(&mut st, "paint", json!({ "points": [[15, 15]], "size": 5 })).unwrap();
+        let layers = now(&mut st, "layers", json!({})).unwrap();
+        assert!(layers[2]["bounds"].is_array() && layers[1]["bounds"].is_null(), "{layers}");
+        let made = now(&mut st, "new_layer", json!({})).unwrap()["layer"].clone();
+        assert_eq!(now(&mut st, "layers", json!({})).unwrap()[2]["layer"], made, "not above the active layer");
+        // Refused: a layer not there, an active one not among them; the selection as it was.
+        let before = st.active().unwrap().layer_selection_state();
+        assert!(now(&mut st, "select_layers", json!({ "layers": [999] })).unwrap_err().contains("no layer 999"));
+        let refused = now(&mut st, "select_layers", json!({ "layers": [a], "active": b })).unwrap_err();
+        assert!(refused.contains("one of those given"), "{refused}");
+        assert_eq!(st.active().unwrap().layer_selection_state(), before);
     }
 
     #[test]

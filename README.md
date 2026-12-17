@@ -320,7 +320,9 @@ cargo test --workspace                     # all tests, interface tests included
   they and `transform` take the box's exact position and size (fitted inside or covering a
   rectangle, or shrunk into it only if larger, if asked) and answer with where it ended,
   `crop` a rectangle, `set_layers` a layer's name, opacity, visibility and lock (several at
-  once, one undo), `move_layer` its place in the stack, and `preferences` and
+  once, one undo), `move_layer` its place in the stack, `select_layers` which layers are
+  selected and active (layers named in other calls are acted on without being selected),
+  and `preferences` and
   `set_preference` read and change the preferences (but for those of scripting). `editor.pixels()` gives an image's pixels, or a layer's,
   as a numpy array, and `editor.put_pixels(array)` puts some in, as a new layer or into a
   layer; on Windows they pass through shared memory, so even large images move at once.

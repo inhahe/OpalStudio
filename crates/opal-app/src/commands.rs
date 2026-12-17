@@ -2099,15 +2099,33 @@ pub(crate) fn locked_for<'a>(
     doc: &'a opal_core::document::Document,
     layer: &'a opal_core::document::Layer,
 ) -> Option<&'a opal_core::document::Layer> {
-    groups_above(doc, layer.id).into_iter().find(|g| g.locked).or_else(|| first_locked(layer))
+    locked_for_but(doc, layer, &[])
+}
+
+/// [`locked_for`], as if the layers `unlocked` were not locked (a change about to unlock them).
+pub(crate) fn locked_for_but<'a>(
+    doc: &'a opal_core::document::Document,
+    layer: &'a opal_core::document::Layer,
+    unlocked: &[opal_core::document::LayerId],
+) -> Option<&'a opal_core::document::Layer> {
+    let locks = |l: &opal_core::document::Layer| l.locked && !unlocked.contains(&l.id);
+    groups_above(doc, layer.id).into_iter().find(|g| locks(g)).or_else(|| first_locked_by(layer, &locks))
 }
 
 /// The layer itself if it is locked, or else the first locked layer inside it.
 pub(crate) fn first_locked(layer: &opal_core::document::Layer) -> Option<&opal_core::document::Layer> {
-    if layer.locked {
+    first_locked_by(layer, &|l| l.locked)
+}
+
+/// The layer itself if `locks` says it is locked, or else the first such layer inside it.
+fn first_locked_by<'a>(
+    layer: &'a opal_core::document::Layer,
+    locks: &dyn Fn(&opal_core::document::Layer) -> bool,
+) -> Option<&'a opal_core::document::Layer> {
+    if locks(layer) {
         return Some(layer);
     }
-    layer.children()?.iter().find_map(|c| first_locked(c))
+    layer.children()?.iter().find_map(|c| first_locked_by(c, locks))
 }
 
 /// The active document and its selected layers (see `DocState::selected_layers`).
