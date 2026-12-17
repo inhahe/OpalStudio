@@ -3226,11 +3226,13 @@ fn a_save_all_cancelled_stops_the_quit_asks_no_more_and_gives_back_the_image_the
     let st = h.state_mut().state_mut();
     let ids = st.dirty_docs();
     assert_eq!(ids.len(), 3);
-    // The user on the third, Resize Image open on it, when the quit question is asked.
+    // The user on the third, Resize Image open on it, when the quit question is asked (by the
+    // window's close button, which no dialog holds up, unlike the commands).
     st.show_doc(ids[2]);
     h.run();
     command(&mut h, Cmd::ResizeImage);
-    command(&mut h, Cmd::Exit);
+    h.state_mut().state_mut().exit_requested = true;
+    h.run();
     h.get_by_label("Save all").click();
     // The first answered, the second cancelled.
     let notes = [1, 2, 3].map(|n| format!("Save \"Untitled {n}\" As ({n} of 3)"));
