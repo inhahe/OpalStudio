@@ -8,10 +8,10 @@
 //!   input ends: what the `opal` package starts for a script run with no editor running,
 //!   which so ends with the script's process however that ends.
 
+use crate::command_line::Script;
 use crate::server::Server;
 use crate::state::AppState;
 use eframe::egui;
-use std::ffi::OsString;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -24,31 +24,6 @@ pub fn package_dir() -> Option<PathBuf> {
     }
     let source = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../python");
     source.join("opal").is_dir().then_some(source)
-}
-
-/// The command line after `--headless`: the Python to use (if `--python` or `OPAL_PYTHON`
-/// names one; otherwise the preference's), the script, and its arguments.
-#[derive(Debug)]
-struct Run {
-    python: Option<OsString>,
-    script: OsString,
-    args: Vec<OsString>,
-}
-
-fn parse(mut given: Vec<OsString>) -> Result<Run, String> {
-    let mut python = std::env::var_os("OPAL_PYTHON");
-    if given.first().is_some_and(|a| a == "--python") {
-        given.remove(0);
-        if given.is_empty() {
-            return Err("--python needs the Python to run the script with.".to_owned());
-        }
-        python = Some(given.remove(0));
-    }
-    if given.is_empty() {
-        return Err("usage: opal-studio --headless [--python PATH] script.py [arguments…]".to_owned());
-    }
-    let script = given.remove(0);
-    Ok(Run { python, script, args: given })
 }
 
 /// Lets this process write to the terminal it was started from (a release build has no
@@ -124,16 +99,10 @@ pub fn serve_while_hidden(server: &mut Server, st: &mut AppState, ctx: &egui::Co
     }
 }
 
-/// Runs headless with the arguments after `--headless`; the process's exit code.
-pub fn run(given: Vec<OsString>) -> i32 {
+/// Runs `run`'s script headless; the process's exit code. Its Python is `--python`'s, else
+/// `OPAL_PYTHON`'s, else the preference's.
+pub fn run(run: Script) -> i32 {
     use_parent_console();
-    let run = match parse(given) {
-        Ok(run) => run,
-        Err(why) => {
-            eprintln!("{why}");
-            return 2;
-        }
-    };
     let ctx = egui::Context::default();
     let mut st = windowless_state();
     st.repaint = ctx.clone();
@@ -145,7 +114,8 @@ pub fn run(given: Vec<OsString>) -> i32 {
             return 1;
         }
     };
-    let python = run.python.as_ref().map_or_else(|| st.prefs.text("scripting.python"), |p| p.to_string_lossy().into());
+    let python = run.python.or_else(|| std::env::var_os("OPAL_PYTHON"));
+    let python = python.map_or_else(|| st.prefs.text("scripting.python"), |p| p.to_string_lossy().into());
     let mut child = match crate::console::script_command(&python, &run.script, &run.args, &file).spawn() {
         Ok(child) => child,
         Err(e) => {
@@ -196,19 +166,15 @@ fn finish(mut st: AppState, server: Server) {
 /// started it to wait for.
 pub const SERVING: &str = "serving";
 
-/// Serves an editor with no window, with the arguments after `--serve` (the connection
-/// file), until standard input ends and every client has gone; the process's exit code.
-pub fn serve(given: Vec<OsString>) -> i32 {
+/// Serves an editor with no window on connection file `file` until standard input ends and
+/// every client has gone; the process's exit code.
+pub fn serve(file: PathBuf) -> i32 {
     // What it says (a refusal, what a dialog would have said) reaches the script's terminal.
     use_parent_console();
-    let [file] = &given[..] else {
-        eprintln!("usage: opal-studio --serve FILE (it serves until its standard input ends)");
-        return 2;
-    };
     let ctx = egui::Context::default();
     let mut st = windowless_state();
     st.repaint = ctx.clone();
-    let mut server = match Server::start(PathBuf::from(file), ctx.clone()) {
+    let mut server = match Server::start(file, ctx.clone()) {
         Ok(server) => server,
         Err(e) => {
             eprintln!("The connection could not be opened: {e}");
@@ -243,14 +209,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_command_line_names_the_python_the_script_and_its_arguments() {
-        let run = parse(vec!["--python".into(), "py3".into(), "go.py".into(), "a".into(), "--b".into()]).unwrap();
-        assert_eq!(
-            (run.python, run.script, run.args),
-            (Some("py3".into()), "go.py".into(), vec!["a".into(), "--b".into()])
-        );
-        assert!(parse(vec![]).unwrap_err().contains("usage"));
-        assert!(parse(vec!["--python".into()]).unwrap_err().contains("needs"));
+    fn the_package_is_found_where_it_was_built() {
         assert!(package_dir().is_some_and(|d| d.join("opal").join("__init__.py").is_file()));
     }
 }

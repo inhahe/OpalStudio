@@ -1769,7 +1769,7 @@ fn hand_on(files: &[PathBuf]) {
 }
 
 /// The arguments that start an editor opening `files`, whatever their names: after `--`, so
-/// that none (named by whoever handed it on) is read as an option (`main`'s `launch`).
+/// that none (named by whoever handed it on) is read as an option (`command_line::launch`).
 pub(crate) fn hand_on_args(files: &[PathBuf]) -> Vec<std::ffi::OsString> {
     std::iter::once("--".into()).chain(files.iter().map(|f| f.clone().into_os_string())).collect()
 }

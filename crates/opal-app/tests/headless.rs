@@ -44,7 +44,8 @@ fn a_script_runs_headless_and_its_files_are_written_before_it_ends() {
         // Without a script: how to call it.
         let usage = Command::new(program).arg("--headless").output().unwrap();
         assert_eq!(usage.status.code(), Some(2));
-        assert!(String::from_utf8_lossy(&usage.stderr).contains("usage"), "from {program}");
+        let said = String::from_utf8_lossy(&usage.stderr);
+        assert!(said.contains("opal-studio --headless [--python PATH] SCRIPT"), "from {program}: {said}");
     }
     // A worker the script started, connected and still calling when the script ends: the
     // run waits for it.

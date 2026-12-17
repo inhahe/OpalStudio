@@ -81,10 +81,17 @@ fn help_lists_every_mode_and_option_and_ends() {
 
 #[test]
 fn version_says_which_and_ends() {
+    let version = format!("Opal Studio {}", env!("CARGO_PKG_VERSION"));
     for program in PROGRAMS {
-        let (code, out, err) = run(program, &["--version"]);
-        assert_eq!((code, out.trim_end()), (Some(0), format!("Opal Studio {}", env!("CARGO_PKG_VERSION")).as_str()));
-        assert!(err.is_empty(), "{program}: {err}");
+        // Where a mode takes its first argument too: never Python's version, nor a connection
+        // file named so.
+        for args in
+            [&["--version"][..], &["a.png", "--version"], &["--headless", "--version"], &["--serve", "--version"]]
+        {
+            let (code, out, err) = run(program, args);
+            assert_eq!((code, out.trim_end()), (Some(0), version.as_str()), "{program} {args:?}: {err}");
+            assert!(err.is_empty(), "{program} {args:?}: {err}");
+        }
     }
 }
 
@@ -98,6 +105,10 @@ fn an_option_it_does_not_take_is_refused_rather_than_opened() {
             (&["a.png", "--headless", "s.py"][..], "--headless must be the first argument."),
             (&["--python", "py", "s.py"][..], "--python goes after --headless"),
             (&["--mcp", "extra"][..], "--mcp takes no other arguments."),
+            (&["--headless"][..], "--headless needs a script to run"),
+            (&["--headless", "--python"][..], "--python needs the Python to run the script with"),
+            (&["--serve"][..], "--serve takes one argument, the connection file"),
+            (&["--serve", "-x"][..], "Unknown option -x."),
         ] {
             let (code, out, err) = run(program, args);
             assert_eq!(code, Some(2), "{program} {args:?}: {out}{err}");

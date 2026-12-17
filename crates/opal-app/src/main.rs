@@ -89,11 +89,11 @@ static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 fn main() -> eframe::Result {
     let files = match command_line::launch(std::env::args_os().skip(1).collect()) {
         Launch::Mcp => std::process::exit(mcp::run_stdio()),
-        Launch::Headless(args) => std::process::exit(headless::run(args)),
-        Launch::Serve(args) => std::process::exit(headless::serve(args)),
-        Launch::Help => std::process::exit(say(&command_line::help(), false)),
-        Launch::Version => std::process::exit(say(&command_line::version(), false)),
-        Launch::Wrong(why) => std::process::exit(say(&command_line::wrong(&why), true)),
+        Launch::Headless(script) => std::process::exit(headless::run(script)),
+        Launch::Serve(file) => std::process::exit(headless::serve(file)),
+        Launch::Help => std::process::exit(command_line::say(&command_line::help(), false)),
+        Launch::Version => std::process::exit(command_line::say(&command_line::version(), false)),
+        Launch::Wrong(why) => std::process::exit(command_line::say(&command_line::wrong(&why), true)),
         Launch::Window(files) => files,
     };
     // For scripts to start this program with no window when it is not running.
@@ -128,52 +128,10 @@ fn main() -> eframe::Result {
     eframe::run_native("Opal Studio", options, Box::new(move |cc| Ok(Box::new(app::OpalApp::new(cc, files)))))
 }
 
-/// Says `text` (what is wrong, if `error`) to whoever started the program; the exit code to end
-/// with: 2 for an error, else 0. A release build is a windowed program, with no console of its
-/// own: the text goes where its output (or its errors) go if that is a file or a pipe (the
-/// console launcher's answers these itself), else to the console of the program that started
-/// it (a command prompt that ran `opal-studio.exe`, whose prompt is back before the text, as
-/// it does not wait for a windowed program), else, started with no console at all (from
-/// Explorer, a shortcut, Run), into a message box.
-fn say(text: &str, error: bool) -> i32 {
-    let code = if error { 2 } else { 0 };
-    #[cfg(windows)]
-    if !console_or_file(error) {
-        let level = if error { rfd::MessageLevel::Error } else { rfd::MessageLevel::Info };
-        let dialog = rfd::MessageDialog::new().set_level(level).set_title("Opal Studio").set_description(text);
-        dialog.set_buttons(rfd::MessageButtons::Ok).show();
-        return code;
-    }
-    if error {
-        eprintln!("{text}");
-    } else {
-        println!("{text}");
-    }
-    code
-}
-
-/// Whether this process's standard output (or, `error`, its standard error) reaches someone:
-/// a file, a pipe or a console it has, or else the console of the program that started it,
-/// which it is attached to if there is one.
-#[cfg(windows)]
-fn console_or_file(error: bool) -> bool {
-    use windows::Win32::Storage::FileSystem::{FILE_TYPE_CHAR, FILE_TYPE_DISK, FILE_TYPE_PIPE, GetFileType};
-    use windows::Win32::System::Console::{GetStdHandle, STD_ERROR_HANDLE, STD_OUTPUT_HANDLE};
-    let which = if error { STD_ERROR_HANDLE } else { STD_OUTPUT_HANDLE };
-    // SAFETY: plain queries of this process's own standard handle, valid or not.
-    let kind = || unsafe { GetStdHandle(which) }.ok().filter(|h| !h.is_invalid()).map(|h| unsafe { GetFileType(h) });
-    if matches!(kind(), Some(FILE_TYPE_DISK | FILE_TYPE_PIPE)) {
-        return true;
-    }
-    // A console handle may be one inherited from a console this process is not attached to.
-    headless::use_parent_console();
-    kind() == Some(FILE_TYPE_CHAR)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use command_line::launch;
+    use command_line::{Script, launch};
     use std::ffi::OsString;
     use std::path::PathBuf;
 
@@ -185,8 +143,18 @@ mod tests {
     fn the_first_argument_chooses_the_mode_and_after_a_double_dash_every_one_is_a_file() {
         assert_eq!(launch(args(&[])), Launch::Window(Vec::new()));
         assert_eq!(launch(args(&["--mcp"])), Launch::Mcp);
-        assert_eq!(launch(args(&["--headless", "s.py", "-x"])), Launch::Headless(args(&["s.py", "-x"])));
-        assert_eq!(launch(args(&["--serve"])), Launch::Serve(Vec::new()));
+        assert_eq!(launch(args(&["--serve", "c.json"])), Launch::Serve("c.json".into()));
+        // A script's arguments are its own, whatever they begin with; and so is the script,
+        // given to Python as given.
+        let script = |python: Option<&str>, script: &str, a: &[&str]| {
+            Launch::Headless(Script { python: python.map(Into::into), script: script.into(), args: args(a) })
+        };
+        assert_eq!(launch(args(&["--headless", "s.py", "-x", "--help"])), script(None, "s.py", &["-x", "--help"]));
+        assert_eq!(
+            launch(args(&["--headless", "--python", "py3", "go.py", "a", "--b"])),
+            script(Some("py3"), "go.py", &["a", "--b"])
+        );
+        assert_eq!(launch(args(&["--headless", "-c", "print(1)"])), script(None, "-c", &["print(1)"]));
         let files = |a: &[&str]| Launch::Window(a.iter().map(PathBuf::from).collect());
         assert_eq!(launch(args(&["a.png", "b.png"])), files(&["a.png", "b.png"]));
         assert_eq!(
@@ -208,6 +176,15 @@ mod tests {
         for help in [&["--help"][..], &["-h"], &["a.png", "--help"], &["--headless", "-h"], &["--mcp", "--help"]] {
             assert_eq!(launch(args(help)), Launch::Help, "{help:?}");
         }
+        // Where a mode takes its first argument too: never a script, nor a connection file.
+        let versions = [
+            &["--headless", "--version"][..],
+            &["--headless", "--python", "py", "--version"],
+            &["--serve", "--version"],
+        ];
+        for version in versions {
+            assert_eq!(launch(args(version)), Launch::Version, "{version:?}");
+        }
         assert_eq!(launch(args(&["/?"])), if cfg!(windows) { Launch::Help } else { Launch::Window(vec!["/?".into()]) });
         assert_eq!(launch(args(&["a.png", "--version"])), Launch::Version);
         let wrong = |a: &[&str]| match launch(args(a)) {
@@ -219,6 +196,12 @@ mod tests {
         assert!(wrong(&["a.png", "--headless"]).starts_with("--headless must be the first argument."));
         assert!(wrong(&["--python", "py", "s.py"]).starts_with("--python goes after --headless"));
         assert_eq!(wrong(&["--mcp", "x"]), "--mcp takes no other arguments.");
+        assert!(wrong(&["--headless"]).starts_with("--headless needs a script to run"));
+        assert!(wrong(&["--headless", "--python"]).starts_with("--python needs the Python"));
+        for serve in [&["--serve"][..], &["--serve", "a", "b"]] {
+            assert!(wrong(serve).starts_with("--serve takes one argument"), "{serve:?}");
+        }
+        assert_eq!(wrong(&["--serve", "-x"]), "Unknown option -x.");
         // The first wrong argument is the one named.
         assert!(wrong(&["--bogus", "--help"]).starts_with("Unknown option --bogus."));
         // Not Unicode, still an option.

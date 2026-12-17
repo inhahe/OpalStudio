@@ -7,7 +7,9 @@
 //! arguments, on the same console: for `--headless`, `--mcp` and `--serve` it waits for it
 //! and ends with its exit code; for the window, it starts it and ends at once. It reads the
 //! command line with the editor's own code, so what the editor would only say (`--help`,
-//! `--version`, an argument it cannot take) it says itself, without starting it.
+//! `--version`, arguments it cannot take) it says itself, as the editor would, without starting
+//! it: on its console, or, started with one of its own that would close at once (from Run or a
+//! shortcut), in a message box.
 
 #[path = "command_line.rs"]
 mod command_line;
@@ -18,12 +20,9 @@ use std::process::Command;
 fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let waits = match command_line::launch(args.clone()) {
-        Launch::Help => return println!("{}", command_line::help()),
-        Launch::Version => return println!("{}", command_line::version()),
-        Launch::Wrong(why) => {
-            eprintln!("{}", command_line::wrong(&why));
-            std::process::exit(2)
-        }
+        Launch::Help => std::process::exit(command_line::say(&command_line::help(), false)),
+        Launch::Version => std::process::exit(command_line::say(&command_line::version(), false)),
+        Launch::Wrong(why) => std::process::exit(command_line::say(&command_line::wrong(&why), true)),
         Launch::Mcp | Launch::Headless(_) | Launch::Serve(_) => true,
         Launch::Window(_) => false,
     };
