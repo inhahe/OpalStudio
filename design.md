@@ -3858,8 +3858,8 @@ wrote it, else it may not replace one either (`Written::Save`'s `claim`, `Writer
 Once every one of the run's writes is done, a notice says how many were saved, and in which
 folder (`Saved 3 images to "D:\Pictures".`, or `2 of 3`: `FolderSave`, counted by
 `Then::IntoFolder`), which is seen when the quit stops, and one message says why any were
-not (`Could not save 2 of 3 images`, a line each: a folder that cannot be written fails them
-all, and is said of once). Cancel in the folder dialog ends the run there, and the quit with
+not (`Could not save 2 of 3 images`, a line each, a write cancelled among them: a folder that
+cannot be written fails them all, and is said of once). Cancel in the folder dialog ends the run there, and the quit with
 it, as in Save all; a write that fails or is cancelled stops the quit, as any does. There is
 no File › Save All outside the quit question yet.
 The system's file dialogs (Open, Save As, Export and the rest; `file_dialog`) are asked for

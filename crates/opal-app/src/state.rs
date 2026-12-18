@@ -84,12 +84,11 @@ pub struct FolderSave {
     /// The number their writes are followed by (`Then::IntoFolder`).
     pub id: u64,
     pub folder: PathBuf,
-    /// How many writes were started, how many are done (written or not), and how many were
-    /// written.
+    /// How many writes were started, and how many were written.
     pub of: usize,
-    pub done: usize,
     pub saved: usize,
-    /// Why each of those not written was not, to be said together once all are done.
+    /// Why each of those done and not written was not (failed or cancelled), to be said
+    /// together once all are done: once `saved` and these make `of`.
     pub failed: Vec<String>,
 }
 
@@ -1503,13 +1502,14 @@ impl AppState {
         let ids: Vec<DocId> = run.left.iter().copied().collect();
         let id = self.next_folder_save;
         self.next_folder_save += 1;
-        let mut of = 0;
-        for (doc, path) in self.files_in_folder(&folder, &ids) {
-            debug_assert!(self.save_refused(doc, &path).is_none(), "{} is another image's", path.display());
-            of += usize::from(self.save_to_file(doc, path, Then::IntoFolder(id), true, ctx));
+        // (Each of them open: its write is started.)
+        let files = self.files_in_folder(&folder, &ids);
+        if !files.is_empty() {
+            self.folder_saves.push(FolderSave { id, folder, of: files.len(), saved: 0, failed: Vec::new() });
         }
-        if of > 0 {
-            self.folder_saves.push(FolderSave { id, folder, of, done: 0, saved: 0, failed: Vec::new() });
+        for (doc, path) in files {
+            debug_assert!(self.save_refused(doc, &path).is_none(), "{} is another image's", path.display());
+            self.save_to_file(doc, path, Then::IntoFolder(id), true, ctx);
         }
         self.end_save_run(true);
     }
@@ -1613,14 +1613,14 @@ impl AppState {
         self.save_to_file(id, path, then, false, ctx);
     }
 
-    /// [`save_to`](Self::save_to), and whether the write was started (not if the image is not
-    /// open). `new`: to a file that must not be there, so that one made since its name was chosen
-    /// is left as it is and the save fails (nothing is at the path until the file is complete).
-    /// A save of the image to the same file asked for while such a save is still to be written
-    /// replaces the file only if that one has written it (else it must not be there either).
-    fn save_to_file(&mut self, id: DocId, path: PathBuf, then: Then, new: bool, ctx: &egui::Context) -> bool {
+    /// [`save_to`](Self::save_to). `new`: to a file that must not be there, so that one made
+    /// since its name was chosen is left as it is and the save fails (nothing is at the path until
+    /// the file is complete). A save of the image to the same file asked for while such a save is
+    /// still to be written replaces the file only if that one has written it (else it must not be
+    /// there either).
+    fn save_to_file(&mut self, id: DocId, path: PathBuf, then: Then, new: bool, ctx: &egui::Context) {
         let after = self.writer.claim(id, &path);
-        let Some(d) = self.doc_mut(id) else { return false };
+        let Some(d) = self.doc_mut(id) else { return };
         // Applied first, so that the file keeps what the image shows: an open box, and an edit
         // in progress that changes what a file keeps (as `to_save` has it). Left in progress:
         // one that changes nothing kept, and what a dialog still open shows (a modifier's
@@ -1665,7 +1665,6 @@ impl AppState {
             })
         });
         self.writer.write(written, then, job, ctx);
-        true
     }
 
     /// Reports the saves and exports done since the last frame, and does what was to follow
@@ -1732,10 +1731,6 @@ impl AppState {
                         (Failure::Error(e), Then::Answer(n)) => {
                             self.answered.push((n, Err(format!("Could not save: {e}"))))
                         }
-                        (Failure::Cancelled, _) => self.notify(format!(
-                            "Saving \"{}\" was cancelled; the file was left as it was.",
-                            file_title(&path)
-                        )),
                         (failure, Then::IntoFolder(n)) => {
                             let why = match failure {
                                 Failure::Cancelled => format!("\"{}\": the save was cancelled.", file_title(&path)),
@@ -1743,6 +1738,10 @@ impl AppState {
                             };
                             self.folder_save_done(n, Err(why));
                         }
+                        (Failure::Cancelled, _) => self.notify(format!(
+                            "Saving \"{}\" was cancelled; the file was left as it was.",
+                            file_title(&path)
+                        )),
                         (Failure::Error(e), _) => self.message(MessageKind::Error, "Could not save", e),
                     }
                 }
@@ -1795,12 +1794,11 @@ impl AppState {
     fn folder_save_done(&mut self, id: u64, saved: Result<(), String>) {
         let Some(at) = self.folder_saves.iter().position(|f| f.id == id) else { return };
         let f = &mut self.folder_saves[at];
-        f.done += 1;
         match saved {
             Ok(()) => f.saved += 1,
             Err(why) => f.failed.push(why),
         }
-        if f.done < f.of {
+        if f.saved + f.failed.len() < f.of {
             return;
         }
         let f = self.folder_saves.remove(at);
@@ -2634,7 +2632,7 @@ mod folder_save_tests {
         let ids = [image(&mut st, "Untitled 1"), image(&mut st, "Untitled 2")];
         let go = hold(&mut st, dir, &ctx);
         for id in ids {
-            assert!(st.save_to_file(id, dir.join(format!("Untitled {}.opal", id.0)), Then::Nothing, true, &ctx));
+            st.save_to_file(id, dir.join(format!("Untitled {}.opal", id.0)), Then::Nothing, true, &ctx);
         }
         // Each saved again (Save, or the close question's), changed, before it is written.
         for id in ids {
@@ -2675,6 +2673,39 @@ mod folder_save_tests {
         assert!(ids.iter().all(|&id| st.doc(id).unwrap().path.is_none()));
         assert!(!st.exit_after_work && !st.exit_requested, "quit past the failures");
         assert!(!st.notices.iter().any(|(text, _)| text.starts_with("Saved")), "{:?}", st.notices);
+    }
+
+    #[test]
+    fn a_write_cancelled_is_counted_among_the_folder_s_and_said_with_the_others_not_written() {
+        let folder = folder();
+        let dir = folder.path();
+        let ctx = egui::Context::default();
+        let mut st = AppState::new();
+        let ids = [image(&mut st, "Untitled 1"), image(&mut st, "Untitled 2"), image(&mut st, "Untitled 3")];
+        let go = hold(&mut st, dir, &ctx);
+        st.save_all(&ids, Then::Nothing, true, true, &ctx);
+        st.go_on_saving();
+        st.file_answers.push_back(dir.to_owned());
+        st.open_file_dialog(&crate::file_dialog::testing::NoWindow);
+        st.poll_file_dialog(&ctx);
+        // The first one's file made by something else meanwhile; the second one's write
+        // cancelled (the status bar's Cancel).
+        std::fs::write(dir.join("Untitled 1.opal"), b"theirs").unwrap();
+        let second = dir.join("Untitled 2.opal");
+        let cancelled = st.writer.pending().filter(|(w, _)| matches!(w, Written::Save { path, .. } if *path == second));
+        cancelled.for_each(|(_, progress)| progress.cancel());
+        drop(go);
+        written(&mut st);
+        assert!(st.folder_saves.is_empty(), "the folder's writes were not all counted");
+        let said: Vec<(&str, &str)> = st.messages.iter().map(|m| (m.title.as_str(), m.body.as_str())).collect();
+        let cancel = "\"Untitled 2.opal\": the save was cancelled.";
+        assert!(
+            matches!(said[..], [("Could not save 2 of 3 images", why)] if why.contains(MADE) && why.contains(cancel)),
+            "{said:?}"
+        );
+        let notice = format!("Saved 1 of 3 images to \"{}\".", dir.display());
+        assert!(st.notices.iter().any(|(text, _)| *text == notice), "{:?}", st.notices);
+        assert!(!st.notices.iter().any(|(text, _)| text.contains("was cancelled")), "said apart: {:?}", st.notices);
     }
 }
 
