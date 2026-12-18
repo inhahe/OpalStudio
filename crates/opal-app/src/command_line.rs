@@ -227,6 +227,8 @@ fn wrong(why: &str) -> String {
 /// rather than into a box that would wait for ever.
 fn say(text: &str, error: bool, may_box: bool) -> i32 {
     let code = if error { 2 } else { 0 };
+    #[cfg(not(windows))]
+    let _ = may_box;
     #[cfg(windows)]
     if !written(error) && may_box && someone_to_answer() {
         use windows::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_ICONINFORMATION, MB_OK, MessageBoxW};
@@ -291,16 +293,23 @@ fn written(error: bool) -> bool {
 
 /// Whether someone could answer a message box: this process is on the window station the user
 /// sees (not that of a service, or of a task run whether the user is logged on or not, where a
-/// box would wait for ever unseen), and was not started hidden (a program that starts it so
-/// wants no window).
+/// box would wait for ever unseen), in a session a user can see (not session 0, the services',
+/// whose window station counts as one seen all the same), and was not started hidden (a program
+/// that starts it so wants no window).
 #[cfg(windows)]
 fn someone_to_answer() -> bool {
     use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::System::RemoteDesktop::ProcessIdToSessionId;
     use windows::Win32::System::StationsAndDesktops::{
         GetProcessWindowStation, GetUserObjectInformationW, UOI_FLAGS, USEROBJECTFLAGS,
     };
     use windows::Win32::System::Threading::{GetStartupInfoW, STARTF_USESHOWWINDOW, STARTUPINFOW};
     use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, WSF_VISIBLE};
+    let mut session = 0;
+    // SAFETY: this process's own number, and where to put its session's.
+    if unsafe { ProcessIdToSessionId(std::process::id(), &mut session) }.is_err() || session == 0 {
+        return false;
+    }
     let mut flags = USEROBJECTFLAGS::default();
     // SAFETY: the process's window station, which is not to be closed, asked for its flags into
     // a struct of the size given.

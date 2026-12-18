@@ -3606,7 +3606,8 @@ server. Both rest on one language-neutral API.
   first too), whose console, made for it alone, would close with the text unread. But only
   if someone could answer it (`someone_to_answer`): never on a window station the user does
   not see (`WSF_VISIBLE` unset: a service's, a task run whether the user is logged on or
-  not, where the box would wait for ever), nor when started hidden (`SW_HIDE`); and never
+  not, where the box would wait for ever), nor in session 0 (the services', whose `WinSta0`
+  counts as seen though nobody can see it), nor when started hidden (`SW_HIDE`); and never
   after a mode (`--headless`, `--serve`, `--mcp`), whose arguments are a program's, which
   wants an exit code and its standard error. Then it goes to their output all the same,
   which may be nowhere, and they end at once. (A program started on the user's own desktop
@@ -3803,7 +3804,9 @@ so.
 
 Every write, `.opal` and exports alike, goes to a temporary file beside the target that
 replaces it only when complete, so a failed save never damages the existing file; its errors
-name the target, never the temporary file. Writes
+name the target, never the temporary file (`.photo.opal.<process>.tmp`, the target's name cut
+short in it where it would pass the 255 units a name may have: `opal_io::temporary_name`).
+Writes
 run on a thread of their own, one after another in the order asked (so two writes to one
 file never overlap), with the document as it was when the write was asked for: the
 interface stays live, and the status bar says what is being written, how far it has got,

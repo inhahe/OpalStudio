@@ -203,10 +203,7 @@ fn atomically(
     let file_name = path
         .file_name()
         .ok_or_else(|| IoError::Unsupported { path: path.to_owned(), message: "not a file path".into() })?;
-    let mut tmp_name = std::ffi::OsString::from(".");
-    tmp_name.push(file_name);
-    tmp_name.push(format!(".{}.tmp", std::process::id()));
-    let tmp = path.with_file_name(tmp_name);
+    let tmp = path.with_file_name(temporary_name(file_name));
     // Removes the temporary file however this ends (once renamed, there is none to remove).
     struct Remove<'a>(&'a Path);
     impl Drop for Remove<'_> {
@@ -248,6 +245,28 @@ fn atomically(
         Err(_) if progress.is_some_and(Progress::is_cancelled) => Err(IoError::Cancelled { path: path.to_owned() }),
         r => r,
     }
+}
+
+/// The name of the temporary file a write to a file named `file_name` writes first, beside it:
+/// `.photo.opal.4242.tmp` (the process's number), hidden on Unix-like systems. A name too long
+/// for that to fit within the 255 units file systems allow a name (UTF-16 units on Windows, bytes
+/// elsewhere) is cut short in it, so that every name a file can have can be written.
+fn temporary_name(file_name: &std::ffi::OsStr) -> std::ffi::OsString {
+    const LONGEST: usize = 255;
+    let end = format!(".{}.tmp", std::process::id());
+    let room = LONGEST - 1 - end.len();
+    let mut name = std::ffi::OsString::from(".");
+    // (Its encoded bytes are as many as its UTF-16 units on Windows, or more; elsewhere they are
+    // its bytes.)
+    if file_name.as_encoded_bytes().len() <= room {
+        name.push(file_name);
+    } else {
+        let lossy = file_name.to_string_lossy();
+        let cut = lossy.char_indices().map(|(i, c)| i + c.len_utf8()).take_while(|&i| i <= room).last();
+        name.push(&lossy[..cut.unwrap_or(0)]);
+    }
+    name.push(end);
+    name
 }
 
 /// Renames file `from` to `to`, which must not be there: an error of kind `AlreadyExists` if
@@ -301,25 +320,29 @@ fn wide_path(path: &Path) -> std::io::Result<Vec<u16>> {
     Ok(prefix.iter().chain(rest).copied().chain([0]).collect())
 }
 
-/// [`rename_new`] off Windows, in the first way the file system takes. A rename that will not
-/// replace a file: `renameat2` with `RENAME_NOREPLACE` on Linux, `renamex_np` with `RENAME_EXCL`
-/// on macOS. Else a hard link, which fails if `to` is there, the temporary name then removed (an
+/// [`rename_new`] off Windows, in the first way the file system takes, going on to the next only
+/// when one is not done there (any other error is the rename's). A rename that will not replace
+/// a file: `renameat2` with `RENAME_NOREPLACE` on Linux, `renamex_np` with `RENAME_EXCL` on
+/// macOS. Else a hard link, which fails if `to` is there, the temporary name then removed (an
 /// error in that ignored: the file is complete at `to`, and the caller removes `from` again).
 /// Else, on a file system with neither (FAT, on macOS), `to` is first made, empty, as a new file
 /// (failing if it is there), and the rename then replaces it: the one way in two steps, so that
-/// a file another program puts in place of that empty one between the two is replaced.
+/// a file another program puts in place of that empty one between the two is replaced. (The
+/// rename failing, the empty file is removed only if it is still there.)
 #[cfg(not(windows))]
 fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
-    use std::io::ErrorKind::AlreadyExists;
+    use std::io::ErrorKind::{PermissionDenied, Unsupported};
+    use std::os::unix::fs::MetadataExt;
     #[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
     {
         use rustix::fs::{CWD, RenameFlags, renameat_with};
+        use rustix::io::Errno;
         match renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE) {
             Ok(()) => return Ok(()),
-            Err(e) if e == rustix::io::Errno::EXIST => return Err(e.into()),
-            // Not done here (an older kernel, a file system that does not): the next way, which
-            // gives any other error again.
-            Err(_) => {}
+            // Not done here: an older kernel (ENOSYS, or EINVAL for the flag), a file system
+            // that does not (EINVAL, ENOTSUP, EOPNOTSUPP).
+            Err(e) if [Errno::NOSYS, Errno::INVAL, Errno::NOTSUP, Errno::OPNOTSUPP].contains(&e) => {}
+            Err(e) => return Err(e.into()),
         }
     }
     match std::fs::hard_link(from, to) {
@@ -327,12 +350,18 @@ fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
             let _ = std::fs::remove_file(from);
             return Ok(());
         }
-        Err(e) if e.kind() == AlreadyExists => return Err(e),
-        Err(_) => {}
+        // Not done here: no links on this file system (EPERM on Linux, ENOTSUP or EOPNOTSUPP
+        // elsewhere). Refused for want of permission, making the empty file fails alike.
+        Err(e) if matches!(e.kind(), PermissionDenied | Unsupported) => {}
+        Err(e) => return Err(e),
     }
-    std::fs::OpenOptions::new().write(true).create_new(true).open(to)?;
+    // (Its own identity, from the file it opened, whatever has been put at the path since.)
+    let made = std::fs::OpenOptions::new().write(true).create_new(true).open(to)?.metadata()?;
     std::fs::rename(from, to).inspect_err(|_| {
-        let _ = std::fs::remove_file(to);
+        let ours = |there: std::fs::Metadata| (there.dev(), there.ino()) == (made.dev(), made.ino());
+        if to.symlink_metadata().is_ok_and(ours) {
+            let _ = std::fs::remove_file(to);
+        }
     })
 }
 
@@ -468,6 +497,31 @@ mod tests {
             let r = write_atomically_unless(&path, replace, None, |out| write_all(out, b"x", &path));
             assert!(matches!(&r, Err(IoError::Io { path: p, .. }) if *p == path), "{replace:?}: {r:?}");
         }
+    }
+
+    #[test]
+    fn a_file_whose_name_is_as_long_as_names_may_be_is_written() {
+        let dir = std::env::temp_dir().join(format!("opal-atomic-name-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // 255 units, the most a name may have (in UTF-16 units on Windows, bytes elsewhere), and
+        // one in characters of two bytes, which UTF-16 counts once each.
+        let names = ["n".repeat(251) + ".txt", "é".repeat(125) + ".txt"];
+        let mut results = Vec::new();
+        for (name, replace) in names.iter().zip([Replace::Yes, Replace::No]) {
+            let path = dir.join(name);
+            let written = write_atomically_unless(&path, replace, None, |out| write_all(out, b"named", &path));
+            results.push((name.len(), written.map(|()| std::fs::read(&path).unwrap())));
+        }
+        let entries = std::fs::read_dir(&dir).unwrap().count();
+        std::fs::remove_dir_all(&dir).unwrap();
+        for (bytes, result) in results {
+            assert!(matches!(&result, Ok(back) if back == b"named"), "a name of {bytes} bytes: {result:?}");
+        }
+        assert_eq!(entries, 2, "a temporary file was left");
+        // The temporary name is cut short, never past the limit.
+        let long = std::ffi::OsString::from("x".repeat(300));
+        let tmp = temporary_name(&long);
+        assert!(tmp.len() <= 255 && tmp.to_string_lossy().ends_with(".tmp"), "{tmp:?}");
     }
 
     #[cfg(windows)]

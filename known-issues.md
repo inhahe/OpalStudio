@@ -118,7 +118,9 @@ answers, stays in front of the window, and that the window draws on behind it.
 `crates/opal-io/src/lib.rs` (`rename_new`, for `Replace::No`: "Save all to folder…", and a
 save chained to one). Off Windows the last step is `renameat2` with `RENAME_NOREPLACE` on
 Linux and `renamex_np` with `RENAME_EXCL` on macOS (rustix's `renameat_with`), else a hard
-link, else an empty file made new at the path, which the rename then replaces. It compiles
+link, else an empty file made new at the path, which the rename then replaces (each going on to
+the next only on an error that says it is not done there; the empty file removed, if the rename
+fails, only while its device and inode are still the ones made). It compiles
 for Linux and macOS (`cargo clippy -p opal-io --target …`) but has never run there. The last
 way is two steps, not one: a file another program puts in place of that empty one between
 them is replaced. It is reached only on a file system with neither a no-replace rename nor

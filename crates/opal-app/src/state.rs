@@ -1502,15 +1502,19 @@ impl AppState {
         let ids: Vec<DocId> = run.left.iter().copied().collect();
         let id = self.next_folder_save;
         self.next_folder_save += 1;
-        // (Each of them open: its write is started.)
         let files = self.files_in_folder(&folder, &ids);
-        if !files.is_empty() {
-            self.folder_saves.push(FolderSave { id, folder, of: files.len(), saved: 0, failed: Vec::new() });
+        let of = files.len();
+        if of > 0 {
+            self.folder_saves.push(FolderSave { id, folder, of, saved: 0, failed: Vec::new() });
         }
+        let before = self.writer.pending().count();
         for (doc, path) in files {
             debug_assert!(self.save_refused(doc, &path).is_none(), "{} is another image's", path.display());
             self.save_to_file(doc, path, Then::IntoFolder(id), true, ctx);
         }
+        // Each a write (each image open), else the count is never reached, and the folder's
+        // notice never comes.
+        debug_assert_eq!(self.writer.pending().count() - before, of, "a folder save's write not started");
         self.end_save_run(true);
     }
 
@@ -1684,10 +1688,11 @@ impl AppState {
             match (f.written, f.result) {
                 (Written::Save { doc, at, path, pinned, history, .. }, Ok(())) => {
                     // The image may have been closed meanwhile; what was to follow still is.
-                    // It is saved if it still goes to this file (not if saved as another since).
+                    // It is saved if it still goes to this file, named so or otherwise (not if
+                    // saved as another since).
                     let title = file_title(&path);
                     if let Some(d) = self.doc_mut(doc)
-                        && d.path.as_ref() == Some(&path)
+                        && d.path.as_deref().is_some_and(|p| same_file(p, &path))
                     {
                         d.saved_at = Some(at);
                         d.samplers_saved = pinned;
@@ -2618,6 +2623,14 @@ mod folder_save_tests {
         ];
         let folder = folder();
         let dir = folder.path();
+        // A folder that tells case apart (marked so, or on a file system of another system's)
+        // cannot show how Windows' own take names.
+        std::fs::write(dir.join("case"), b"").unwrap();
+        if !dir.join("CASE").exists() {
+            eprintln!("{} tells case apart; names were not compared with it", dir.display());
+            return;
+        }
+        std::fs::remove_file(dir.join("case")).unwrap();
         for (a, b) in NAME_PAIRS {
             let made = dir.join(a);
             std::fs::write(&made, b"").unwrap();
@@ -2780,6 +2793,30 @@ mod folder_save_tests {
         assert!(std::fs::read(&new).unwrap() == b"theirs", "saved over by the save named otherwise");
         let said: Vec<&str> = st.messages.iter().map(|m| m.body.as_str()).collect();
         assert!(said.len() == 2 && said.iter().all(|why| why.contains("was made in")), "{said:?}");
+    }
+
+    #[test]
+    fn a_save_written_counts_though_one_to_its_file_named_otherwise_follows_and_is_cancelled() {
+        let folder = folder();
+        let dir = folder.path();
+        std::fs::create_dir(dir.join("sub")).unwrap();
+        let ctx = egui::Context::default();
+        let mut st = AppState::new();
+        let id = image(&mut st, "Untitled 1");
+        let go = hold(&mut st, dir, &ctx);
+        let file = dir.join("Untitled 1.opal");
+        st.save_to(id, file.clone(), Then::Nothing, &ctx);
+        // Saved again before it is written, to its file named another way (as a script's save_as
+        // may name it); that save cancelled.
+        let named = dir.join("sub").join("..").join("Untitled 1.opal");
+        st.save_to(id, named.clone(), Then::Nothing, &ctx);
+        let second = st.writer.pending().filter(|(w, _)| matches!(w, Written::Save { path, .. } if *path == named));
+        second.for_each(|(_, progress)| progress.cancel());
+        drop(go);
+        written(&mut st);
+        let d = st.doc(id).unwrap();
+        assert_eq!(d.path.as_deref(), Some(file.as_path()));
+        assert!(!d.is_dirty(), "not saved, though its file holds it");
     }
 
     #[test]
