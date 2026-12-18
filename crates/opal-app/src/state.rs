@@ -2817,6 +2817,11 @@ mod folder_save_tests {
         written(&mut st);
         let said: Vec<(&str, usize)> = st.messages.iter().map(|m| (m.title.as_str(), m.body.lines().count())).collect();
         assert_eq!(said, [("Could not save 3 of 3 images", 3)]);
+        // Each line names the image's file, not the temporary one written first.
+        let lines: Vec<&str> = st.messages[0].body.lines().collect();
+        for (n, line) in (1..=3).zip(&lines) {
+            assert!(line.contains(&format!("Untitled {n}.opal")) && !line.contains(".tmp"), "{lines:?}");
+        }
         assert!(ids.iter().all(|&id| st.doc(id).unwrap().path.is_none()));
         assert!(!st.exit_after_work && !st.exit_requested, "quit past the failures");
         assert!(!st.notices.iter().any(|(text, _)| text.starts_with("Saved")), "{:?}", st.notices);

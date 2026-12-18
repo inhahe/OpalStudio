@@ -28,3 +28,7 @@ crc32fast = "1"
 [target.'cfg(windows)'.dependencies]
 # A rename that will not replace a file made meanwhile (see `Replace`). The version opal-app uses.
 windows = { version = "0.62", features = ["Win32_Storage_FileSystem"] }
+
+[target.'cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))'.dependencies]
+# A rename that will not replace a file (see `Replace`): renameat2, renamex_np.
+rustix = { version = "1.1", features = ["fs"] }

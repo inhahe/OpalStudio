@@ -3788,7 +3788,8 @@ its own rules (`History::set_budget`) and counts them as dropped, so the History
 so.
 
 Every write, `.opal` and exports alike, goes to a temporary file beside the target that
-replaces it only when complete, so a failed save never damages the existing file. Writes
+replaces it only when complete, so a failed save never damages the existing file; its errors
+name the target, never the temporary file. Writes
 run on a thread of their own, one after another in the order asked (so two writes to one
 file never overlap), with the document as it was when the write was asked for: the
 interface stays live, and the status bar says what is being written, how far it has got,
@@ -3848,10 +3849,15 @@ nothing left `Untitled`); if it is taken, by anything in the folder, by an image
 the run, or by another open image's file (which would be refused), names alike but for case
 (as Windows' file systems take them, `names_alike`) being one on Windows, it takes the first number after it that is free, as Save As suggests
 (`free_name`: "Untitled 1 2.opal"). Nothing is ever saved over: such a write may not replace
-a file (`opal_io::Replace::No`), so its last step, the temporary file taking the file's name,
-is a rename that fails if something has made a file of that name since it was chosen
-(`MoveFileExW` without `MOVEFILE_REPLACE_EXISTING`; elsewhere a hard link), and nothing is
-at the path until the file is complete; the error names the file. A save of the image to
+a file (`opal_io::Replace::No`). A file there already fails it before anything is written;
+and its last step, the temporary file taking the file's name, is a rename that fails if
+something has made a file of that name meanwhile (`MoveFileExW` without
+`MOVEFILE_REPLACE_EXISTING`, given a long path as `std` gives one, with the `\\?\` prefix,
+the program declaring no long-path awareness: `wide_path`; elsewhere `renameat2` with
+`RENAME_NOREPLACE` or `renamex_np` with `RENAME_EXCL`, else a hard link, else, on a file
+system with neither, an empty file made new at the path first, which the rename replaces:
+the one way in two steps; untried, see `known-issues.md`), so nothing is at the path until the
+file is complete; the error names the file. A save of the image to
 that file (named so or otherwise: `same_file`) asked for while such a write is still to be
 written (Save, the close question's, in the window that stays usable while the quit waits, a
 script's `save_as`) follows it: it replaces the file only if that write wrote it, else it may

@@ -49,8 +49,12 @@ pub enum IoError {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Replace {
     Yes,
-    /// No: the write fails with [`IoError::Exists`] if a file is there by the time it is
-    /// complete (and nothing is at the path until then).
+    /// No: the write fails with [`IoError::Exists`] if a file is there, before anything is
+    /// written or once it is complete (nothing is at the path until then): its last step cannot
+    /// replace a file (on Windows `MoveFileExW` without `MOVEFILE_REPLACE_EXISTING`), but on a
+    /// file system that has no such step and no hard links (FAT, on macOS), where the path is
+    /// first taken by an empty file the complete one replaces; there a file another program puts
+    /// in place of that one meanwhile is replaced.
     No,
 }
 
@@ -212,14 +216,20 @@ fn atomically(
     }
     let _remove = Remove(&tmp);
 
+    // (Errors name the file written, not the temporary one, which the user never sees.)
     let result = (|| {
-        let file = std::fs::File::create(&tmp).map_err(|e| IoError::io(&tmp, e))?;
+        // Taken already: said before anything is written. (Something may still take the name
+        // while this is written, which the rename finds.)
+        if replace == Replace::No && path.symlink_metadata().is_ok() {
+            return Err(IoError::Exists { path: path.to_owned() });
+        }
+        let file = std::fs::File::create(&tmp).map_err(|e| IoError::io(path, e))?;
         let mut out = std::io::BufWriter::new(Stoppable { file, progress });
         if !write(&mut out)? {
             return Ok(false);
         }
-        let file = out.into_inner().map_err(|e| IoError::io(&tmp, e.into_error()))?.file;
-        file.sync_all().map_err(|e| IoError::io(&tmp, e))?;
+        let file = out.into_inner().map_err(|e| IoError::io(path, e.into_error()))?.file;
+        file.sync_all().map_err(|e| IoError::io(path, e))?;
         drop(file);
         if let Some(p) = progress {
             p.check(path)?;
@@ -244,10 +254,8 @@ fn atomically(
 /// it is (one step, so that nothing made meanwhile can be replaced).
 #[cfg(windows)]
 fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
-    use std::os::windows::ffi::OsStrExt;
     use windows::Win32::Storage::FileSystem::{MOVEFILE_WRITE_THROUGH, MoveFileExW};
-    let wide = |p: &Path| p.as_os_str().encode_wide().chain([0]).collect::<Vec<u16>>();
-    let (from, to) = (wide(from), wide(to));
+    let (from, to) = (wide_path(from)?, wide_path(to)?);
     // SAFETY: two NUL-terminated wide strings that outlive the call. Without
     // MOVEFILE_REPLACE_EXISTING, it fails if `to` is there (ERROR_ALREADY_EXISTS).
     unsafe {
@@ -262,16 +270,70 @@ fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
     })
 }
 
-/// [`rename_new`] off Windows: a hard link, which fails if `to` is there, then `from` removed;
-/// where links cannot be made (FAT), a rename once `to` is seen not to be there.
+/// `path` as a NUL-terminated wide string for the system's calls, given as `std` gives them
+/// paths (`File::create`, `fs::rename`): made absolute and, once that is long (from 248 units,
+/// where some calls stop short of `MAX_PATH`), given the `\\?\` prefix (`\\?\UNC\` for a
+/// share's), without which the system takes no path past `MAX_PATH` from a program that does
+/// not declare itself aware of long ones, as Opal Studio does not.
+#[cfg(windows)]
+fn wide_path(path: &Path) -> std::io::Result<Vec<u16>> {
+    use std::os::windows::ffi::OsStrExt;
+    const LONG: usize = 248;
+    const SEP: u16 = b'\\' as u16;
+    const ASK: u16 = b'?' as u16;
+    const DOT: u16 = b'.' as u16;
+    const COLON: u16 = b':' as u16;
+    const VERBATIM: &[u16] = &[SEP, SEP, ASK, SEP];
+    const UNC: &[u16] = &[SEP, SEP, ASK, SEP, b'U' as u16, b'N' as u16, b'C' as u16, SEP];
+    let absolute: Vec<u16> = std::path::absolute(path)?.as_os_str().encode_wide().collect();
+    let (prefix, rest): (&[u16], &[u16]) = match absolute.as_slice() {
+        short if short.len() + 1 < LONG => (&[], short),
+        // `\\?\` or `\??\` already.
+        verbatim @ ([SEP, SEP, ASK, SEP, ..] | [SEP, ASK, ASK, SEP, ..]) => (&[], verbatim),
+        // A device's, `\\.\`: `\\?\` instead.
+        [SEP, SEP, DOT, SEP, rest @ ..] => (VERBATIM, rest),
+        // A share's, `\\server\share`.
+        [SEP, SEP, rest @ ..] => (UNC, rest),
+        // A drive's, `C:\`.
+        drive @ [_, COLON, SEP, ..] => (VERBATIM, drive),
+        other => (&[], other),
+    };
+    Ok(prefix.iter().chain(rest).copied().chain([0]).collect())
+}
+
+/// [`rename_new`] off Windows, in the first way the file system takes. A rename that will not
+/// replace a file: `renameat2` with `RENAME_NOREPLACE` on Linux, `renamex_np` with `RENAME_EXCL`
+/// on macOS. Else a hard link, which fails if `to` is there, the temporary name then removed (an
+/// error in that ignored: the file is complete at `to`, and the caller removes `from` again).
+/// Else, on a file system with neither (FAT, on macOS), `to` is first made, empty, as a new file
+/// (failing if it is there), and the rename then replaces it: the one way in two steps, so that
+/// a file another program puts in place of that empty one between the two is replaced.
 #[cfg(not(windows))]
 fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
-    match std::fs::hard_link(from, to) {
-        Ok(()) => std::fs::remove_file(from),
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(e),
-        Err(_) if to.symlink_metadata().is_ok() => Err(std::io::ErrorKind::AlreadyExists.into()),
-        Err(_) => std::fs::rename(from, to),
+    use std::io::ErrorKind::AlreadyExists;
+    #[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+    {
+        use rustix::fs::{CWD, RenameFlags, renameat_with};
+        match renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE) {
+            Ok(()) => return Ok(()),
+            Err(e) if e == rustix::io::Errno::EXIST => return Err(e.into()),
+            // Not done here (an older kernel, a file system that does not): the next way, which
+            // gives any other error again.
+            Err(_) => {}
+        }
     }
+    match std::fs::hard_link(from, to) {
+        Ok(()) => {
+            let _ = std::fs::remove_file(from);
+            return Ok(());
+        }
+        Err(e) if e.kind() == AlreadyExists => return Err(e),
+        Err(_) => {}
+    }
+    std::fs::OpenOptions::new().write(true).create_new(true).open(to)?;
+    std::fs::rename(from, to).inspect_err(|_| {
+        let _ = std::fs::remove_file(to);
+    })
 }
 
 /// `std::io::Write` errors reported against `path`.
@@ -365,16 +427,61 @@ mod tests {
             write_all(out, b"mine", &path)
         });
         // Taken meanwhile (made while this one was written): left as it is.
-        let taken = write_atomically_unless(&path, Replace::No, None, |out| {
-            std::fs::write(&path, b"theirs").unwrap();
-            write_all(out, b"mine again", &path)
+        let other = dir.join("m.txt");
+        let taken = write_atomically_unless(&other, Replace::No, None, |out| {
+            std::fs::write(&other, b"theirs").unwrap();
+            write_all(out, b"mine again", &other)
         });
-        let back = std::fs::read(&path).unwrap();
+        let (mine, back) = (std::fs::read(&path).unwrap(), std::fs::read(&other).unwrap());
         let entries = std::fs::read_dir(&dir).unwrap().count();
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(new.is_ok(), "{new:?}");
+        assert_eq!(mine, b"mine");
         assert!(matches!(taken, Err(IoError::Exists { .. })), "{taken:?}");
         assert_eq!(back, b"theirs");
-        assert_eq!(entries, 1, "the temporary file was left");
+        assert_eq!(entries, 2, "the temporary file was left");
+    }
+
+    #[test]
+    fn a_write_not_to_replace_finds_its_name_taken_before_writing() {
+        let dir = std::env::temp_dir().join(format!("opal-atomic-taken-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("t.txt");
+        std::fs::write(&path, b"theirs").unwrap();
+        let mut wrote = false;
+        let r = write_atomically_unless(&path, Replace::No, None, |out| {
+            wrote = true;
+            write_all(out, b"mine", &path)
+        });
+        let back = std::fs::read(&path).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(matches!(r, Err(IoError::Exists { .. })), "{r:?}");
+        assert!(!wrote, "written before its name was found taken");
+        assert_eq!(back, b"theirs");
+    }
+
+    #[test]
+    fn a_write_that_fails_names_the_file_not_the_temporary_one() {
+        // Into a folder that is not there.
+        let path = std::env::temp_dir().join(format!("opal-atomic-gone-{}", std::process::id())).join("g.txt");
+        for replace in [Replace::Yes, Replace::No] {
+            let r = write_atomically_unless(&path, replace, None, |out| write_all(out, b"x", &path));
+            assert!(matches!(&r, Err(IoError::Io { path: p, .. }) if *p == path), "{replace:?}: {r:?}");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_write_not_to_replace_takes_a_path_past_max_path() {
+        let dir = std::env::temp_dir().join(format!("opal-atomic-long-{}", std::process::id()));
+        let deep = dir.join("d".repeat(120)).join("e".repeat(120));
+        std::fs::create_dir_all(&deep).unwrap();
+        let path = deep.join("f".repeat(40) + ".txt");
+        assert!(path.as_os_str().len() > 300);
+        let r = write_atomically_unless(&path, Replace::No, None, |out| write_all(out, b"long", &path));
+        let back = std::fs::read(&path);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(r.is_ok(), "{r:?}");
+        assert_eq!(back.unwrap(), b"long");
     }
 }

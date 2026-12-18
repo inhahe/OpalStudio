@@ -112,3 +112,16 @@ portal's dialog, on a thread. The window's input is dropped while a dialog is op
 (`OpalApp::raw_input_hook`), so it cannot be used behind one either way. Waits on a
 non-Windows build. **Fix:** once one is set up, open each dialog on macOS and Linux, check it
 answers, stays in front of the window, and that the window draws on behind it.
+
+## Saves that may not replace a file are untried off Windows
+
+`crates/opal-io/src/lib.rs` (`rename_new`, for `Replace::No`: "Save all to folder…", and a
+save chained to one). Off Windows the last step is `renameat2` with `RENAME_NOREPLACE` on
+Linux and `renamex_np` with `RENAME_EXCL` on macOS (rustix's `renameat_with`), else a hard
+link, else an empty file made new at the path, which the rename then replaces. It compiles
+for Linux and macOS (`cargo clippy -p opal-io --target …`) but has never run there. The last
+way is two steps, not one: a file another program puts in place of that empty one between
+them is replaced. It is reached only on a file system with neither a no-replace rename nor
+hard links (FAT on macOS; Linux's FAT has `RENAME_NOREPLACE` since 4.9). Waits on a
+non-Windows build. **Fix:** run opal-io's tests there, on ext4 or APFS and on a FAT stick,
+and check which way each takes; no single-step way is known for the last case.
