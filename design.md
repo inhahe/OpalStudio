@@ -3846,7 +3846,7 @@ save it (it takes the file at once, so its tab takes the file's name), under its
 dropped, at most 200 UTF-16 units, a device name such as `CON` or `com1` given `_` after it,
 nothing left `Untitled`); if it is taken, by anything in the folder, by an image before it in
 the run, or by another open image's file (which would be refused), names alike but for case
-being one on Windows, it takes the first number after it that is free, as Save As suggests
+(as Windows' file systems take them, `names_alike`) being one on Windows, it takes the first number after it that is free, as Save As suggests
 (`free_name`: "Untitled 1 2.opal"). Nothing is ever saved over: such a write may not replace
 a file (`opal_io::Replace::No`), so its last step, the temporary file taking the file's name,
 is a rename that fails if something has made a file of that name since it was chosen
@@ -3884,8 +3884,13 @@ it (a quit asked meanwhile is held, as for a close question), and the window's i
 dropped while it is open on any system (`OpalApp::raw_input_hook`), as Windows drops it; a
 button held as it opened, let go unseen, is let go of once it closes, where egui last knew
 the pointer as it opened (the pointer may since have gone from the window, egui then
-knowing it nowhere), so that what it dragged stays where it was left. Files not yet there
-(a save still to be written) are told apart by their folder, resolved, and name, in any case on Windows. A
+knowing it nowhere), so that what it dragged stays where it was left. A file there and a
+name that is not are two files (the system would have found the one by the other's name: in
+a folder that tells case apart, say). Files not yet there (a save still to be written) are
+told apart by their folder, resolved, and name, alike but for case on Windows as its file
+systems take names (`state::names_alike`: `CompareStringOrdinal`, ignoring case, by the
+system's table of capitals, one letter for one: `ß` is not `SS`, the ligature `ﬁ` not `FI`,
+and a final `ς` neither `σ` nor `Σ`, as NTFS has it). A
 failed save that would give an image back a file another image has opened since gives it
 none.
 A save writes the image as it shows: an edit in progress is applied first (`AppState::save_to`),

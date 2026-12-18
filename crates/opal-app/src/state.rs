@@ -2027,15 +2027,18 @@ fn tile_budget(percent: f64, total: Option<u64>) -> Option<u64> {
 }
 
 /// Whether `a` and `b` name the same file: the very same path, or the same once resolved (in
-/// another case on Windows, relative or absolute, through a link). A file not there yet (one a
-/// save still to be written makes) is told by its folder, resolved, and its name, alike as the
-/// system takes names.
+/// another case on Windows, relative or absolute, through a link). One there and the other not,
+/// they are two (the system, finding the one, would have found the other by its name: in a
+/// folder that tells case apart, say). Neither there yet (files saves still to be written make),
+/// each is told by its folder, resolved, and its name, alike as the system takes names.
 pub(crate) fn same_file(a: &Path, b: &Path) -> bool {
     if a == b {
         return true;
     }
-    if let (Ok(x), Ok(y)) = (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
-        return x == y;
+    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(x), Ok(y)) => return x == y,
+        (Ok(_), Err(e)) | (Err(e), Ok(_)) if e.kind() == std::io::ErrorKind::NotFound => return false,
+        _ => {}
     }
     let resolved = |p: &Path| {
         let folder = p.parent().filter(|f| !f.as_os_str().is_empty()).unwrap_or(Path::new("."));
@@ -2047,17 +2050,23 @@ pub(crate) fn same_file(a: &Path, b: &Path) -> bool {
     }
 }
 
-/// Whether two file names name one file in a folder: on Windows, in any case. (Letter by
-/// letter, in lower or in upper case: Windows' file systems compare names by their own table
-/// of capitals, by which `ς`, `σ` and `Σ` are one, and two names alike in either case are taken
-/// as one, the doubt going to naming a file taken.)
+/// Whether two file names name one file in a folder: on Windows, alike but for case as its file
+/// systems take them, which `CompareStringOrdinal` compares by: each letter made a capital by
+/// the system's table, one for one (so `ß` is not `SS`, nor the ligature `ﬁ` `FI`, and the table
+/// leaves some letters as they are that Unicode gives a capital: a final `ς` is not `σ`, nor
+/// `ı` `I`). Elsewhere, the very same.
 fn names_alike(a: &str, b: &str) -> bool {
-    if !cfg!(windows) {
-        return a == b;
+    #[cfg(windows)]
+    {
+        use windows::Win32::Globalization::{CSTR_EQUAL, CompareStringOrdinal};
+        let (a, b): (Vec<u16>, Vec<u16>) = (a.encode_utf16().collect(), b.encode_utf16().collect());
+        // SAFETY: two slices, which the call only reads.
+        unsafe { CompareStringOrdinal(&a, &b, true) == CSTR_EQUAL }
     }
-    let lower = |s: &str| s.chars().flat_map(char::to_lowercase).collect::<String>();
-    let upper = |s: &str| s.chars().flat_map(char::to_uppercase).collect::<String>();
-    lower(a) == lower(b) || upper(a) == upper(b)
+    #[cfg(not(windows))]
+    {
+        a == b
+    }
 }
 
 /// The first file name of `stem` and `.opal` that is not `taken`: `photo.opal`, else
@@ -2530,6 +2539,8 @@ mod folder_save_tests {
             image(&mut st, "Sketch"),
             image(&mut st, "sketch"),
             image(&mut st, "ΟΔΟΣ"),
+            image(&mut st, "οδοσ"),
+            // A final sigma, which Windows' file systems tell apart from the others.
             image(&mut st, "οδος"),
         ];
         // Another image open, to be saved in the folder, under a name alike but for case (on
@@ -2553,9 +2564,85 @@ mod folder_save_tests {
                 "Sketch.opal",
                 if windows { "sketch 2.opal" } else { "sketch.opal" },
                 "ΟΔΟΣ.opal",
-                if windows { "οδος 2.opal" } else { "οδος.opal" },
+                if windows { "οδοσ 2.opal" } else { "οδοσ.opal" },
+                "οδος.opal",
             ]
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn two_names_are_alike_just_when_the_file_system_takes_them_for_one() {
+        // Some alike but for case as Windows' file systems take them, some alike only as
+        // Unicode's case mappings have them (`ß` and `SS`, the ligature `ﬁ` and `FI`, a final `ς`
+        // and `σ`, the dotless `ı` and `I`, the Kelvin sign and `K`), some not alike.
+        const NAME_PAIRS: [(&str, &str); 22] = [
+            ("photo.opal", "PHOTO.OPAL"),
+            ("élan", "ÉLAN"),
+            ("я", "Я"),
+            ("σ", "Σ"),
+            ("ΟΔΟΣ", "οδοσ"),
+            ("ΟΔΟΣ", "οδος"),
+            ("ς", "Σ"),
+            ("Maße", "MASSE"),
+            ("ß", "ẞ"),
+            ("ﬁ", "FI"),
+            ("ı", "I"),
+            ("İ", "i"),
+            ("ſ", "S"),
+            ("\u{212A}", "k"),
+            ("\u{212B}", "å"),
+            ("Ω", "\u{2126}"),
+            ("µ", "μ"),
+            ("ǅ", "ǆ"),
+            ("ｆ", "Ｆ"),
+            ("ÿ", "Ÿ"),
+            ("Ꭰ", "ꭰ"),
+            ("a", "b"),
+        ];
+        let folder = folder();
+        let dir = folder.path();
+        for (a, b) in NAME_PAIRS {
+            let made = dir.join(a);
+            std::fs::write(&made, b"").unwrap();
+            let one = dir.join(b).symlink_metadata().is_ok();
+            std::fs::remove_file(&made).unwrap();
+            let as_fs = if one { "one" } else { "two" };
+            assert_eq!(names_alike(a, b), one, "{a:?} and {b:?}, which the file system takes for {as_fs}");
+            assert_eq!(names_alike(b, a), one, "{b:?} and {a:?}, which the file system takes for {as_fs}");
+        }
+    }
+
+    #[test]
+    fn a_file_there_and_a_name_that_is_not_are_two_files() {
+        let folder = folder();
+        let dir = folder.path();
+        // Saved as "Maße.opal" (not written yet), and a file "Masse.opal" there: two.
+        std::fs::write(dir.join("Masse.opal"), b"theirs").unwrap();
+        assert!(!same_file(&dir.join("Maße.opal"), &dir.join("Masse.opal")));
+        // In a folder that tells case apart (on Windows, one so marked), a name in another case
+        // than a file's is not that file.
+        #[cfg(windows)]
+        {
+            let cased = dir.join("cased");
+            std::fs::create_dir(&cased).unwrap();
+            let marked = std::process::Command::new("fsutil")
+                .args(["file", "setCaseSensitiveInfo"])
+                .arg(&cased)
+                .arg("enable")
+                .output()
+                .is_ok_and(|o| o.status.success());
+            if !marked {
+                eprintln!("a folder could not be made to tell case apart (fsutil); that part was not tried");
+                return;
+            }
+            std::fs::write(cased.join("Photo.opal"), b"one").unwrap();
+            assert!(!cased.join("photo.opal").exists(), "the folder does not tell case apart");
+            assert!(!same_file(&cased.join("Photo.opal"), &cased.join("photo.opal")));
+            assert!(!same_file(&cased.join("photo.opal"), &cased.join("Photo.opal")));
+            // Neither there, the names decide as the system's file systems mostly take them.
+            assert!(same_file(&cased.join("Draft.opal"), &cased.join("draft.opal")));
+        }
     }
 
     #[test]
