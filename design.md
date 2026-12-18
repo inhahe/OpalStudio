@@ -3851,10 +3851,13 @@ the run, or by another open image's file (which would be refused), names alike b
 a file (`opal_io::Replace::No`), so its last step, the temporary file taking the file's name,
 is a rename that fails if something has made a file of that name since it was chosen
 (`MoveFileExW` without `MOVEFILE_REPLACE_EXISTING`; elsewhere a hard link), and nothing is
-at the path until the file is complete; the error names the file. A save of the image asked
-for while such a write is still to be written (Save, the close question's, in the window
-that stays usable while the quit waits) follows it: it replaces the file only if that write
-wrote it, else it may not replace one either (`Written::Save`'s `claim`, `Writer::claim`).
+at the path until the file is complete; the error names the file. A save of the image to
+that file (named so or otherwise: `same_file`) asked for while such a write is still to be
+written (Save, the close question's, in the window that stays usable while the quit waits, a
+script's `save_as`) follows it: it replaces the file only if that write wrote it, else it may
+not replace one either (`Written::Save`'s `claim`, `Writer::claim`; set before the write to
+whether the file is the image's own already, so that a write that panics leaves it so, and
+once written to yes: `staked`).
 Once every one of the run's writes is done, a notice says how many were saved, and in which
 folder (`Saved 3 images to "D:\Pictures".`, or `2 of 3`: `FolderSave`, counted by
 `Then::IntoFolder`), which is seen when the quit stops, and one message says why any were

@@ -157,13 +157,16 @@ impl Writer {
         !self.pending.is_empty()
     }
 
-    /// The claim of the last save still to be reported of document `doc` to `path`, if that one
-    /// has one (see [`Written::Save`]): a save asked for after it, written after it, may
-    /// replace the file only if the claim says it is the image's own by then. (A save of it with
-    /// none was asked for while the file was the image's already.)
+    /// The claim of the last save still to be reported of document `doc` to `path` (named so or
+    /// otherwise: [`same_file`](crate::state::same_file)), if that one has one (see
+    /// [`Written::Save`]): a save asked for after it, written after it, may replace the file
+    /// only if the claim says it is the image's own by then. (A save of it with none was asked
+    /// for while the file was the image's already.)
     pub fn claim(&self, doc: DocId, path: &std::path::Path) -> Option<Arc<AtomicBool>> {
         self.pending.iter().rev().find_map(|p| match &p.written {
-            Written::Save { doc: d, path: at, claim, .. } if *d == doc && at == path => Some(claim.clone()),
+            Written::Save { doc: d, path: at, claim, .. } if *d == doc && crate::state::same_file(at, path) => {
+                Some(claim.clone())
+            }
             _ => None,
         })?
     }

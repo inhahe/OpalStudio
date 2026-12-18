@@ -1650,11 +1650,9 @@ impl AppState {
             let replace = !new && after.is_none_or(|a| a.load(Ordering::Relaxed));
             let keep = tree.as_ref().map_or(native::KeepHistory::No, native::KeepHistory::Yes);
             let how = if replace { opal_io::Replace::Yes } else { opal_io::Replace::No };
-            let saved = native::save_keeping(&doc, &ids, &pinned, keep, &path, how, p);
-            if let Some(claim) = claim {
-                // The image's own: replaced, it was already (failing, it is left as it was).
-                claim.store(replace || saved.is_ok(), Ordering::Relaxed);
-            }
+            let saved = staked(claim.as_deref(), replace, || {
+                native::save_keeping(&doc, &ids, &pinned, keep, &path, how, p)
+            });
             saved.map_err(|e| match e {
                 opal_io::IoError::Exists { .. } => format!(
                     "\"{}\" was made in \"{}\" by something else while it was being saved; it was left as it was.",
@@ -2024,6 +2022,25 @@ impl ScreenMode {
 /// `total` memory; none set (they never go) if the total is not known.
 fn tile_budget(percent: f64, total: Option<u64>) -> Option<u64> {
     total.map(|t| (t as f64 * percent.clamp(0.0, 100.0) / 100.0) as u64)
+}
+
+/// Writes a save's file with `write`, setting its claim, if it has one (see `Written::Save`),
+/// to whether the file is the image's own once the write is done: so already (`own`: replaced
+/// then, or left as it was, however the write ends, a panic too), or written by it. (Set before
+/// the write, for a write that panics; a later save reads it only once this one is done.)
+fn staked(
+    claim: Option<&AtomicBool>,
+    own: bool,
+    write: impl FnOnce() -> Result<(), opal_io::IoError>,
+) -> Result<(), opal_io::IoError> {
+    if let Some(claim) = claim {
+        claim.store(own, Ordering::Relaxed);
+    }
+    let written = write();
+    if let (Some(claim), Ok(())) = (claim, &written) {
+        claim.store(true, Ordering::Relaxed);
+    }
+    written
 }
 
 /// Whether `a` and `b` name the same file: the very same path, or the same once resolved (in
@@ -2740,6 +2757,49 @@ mod folder_save_tests {
         let mine = dir.join(format!("Untitled {}.opal", ids[1].0));
         assert_eq!(opal_io::native::load(&mine, None).unwrap().doc.layers.len(), 3);
         assert!(!st.doc(ids[1]).unwrap().is_dirty());
+    }
+
+    #[test]
+    fn a_save_to_the_new_file_named_otherwise_follows_the_save_that_makes_it() {
+        let folder = folder();
+        let dir = folder.path();
+        std::fs::create_dir(dir.join("sub")).unwrap();
+        let ctx = egui::Context::default();
+        let mut st = AppState::new();
+        let id = image(&mut st, "Untitled 1");
+        let go = hold(&mut st, dir, &ctx);
+        let new = dir.join("Untitled 1.opal");
+        st.save_to_file(id, new.clone(), Then::Nothing, true, &ctx);
+        // Saved again before it is written, to its file named another way (as a script's
+        // save_as may name it): a relative way to it, and on Windows in another case.
+        let named = if cfg!(windows) { "untitled 1.opal" } else { "Untitled 1.opal" };
+        st.save_to(id, dir.join("sub").join("..").join(named), Then::Nothing, &ctx);
+        // Made by something else meanwhile.
+        std::fs::write(&new, b"theirs").unwrap();
+        drop(go);
+        written(&mut st);
+        assert!(std::fs::read(&new).unwrap() == b"theirs", "saved over by the save named otherwise");
+        let said: Vec<&str> = st.messages.iter().map(|m| m.body.as_str()).collect();
+        assert!(said.len() == 2 && said.iter().all(|why| why.contains("was made in")), "{said:?}");
+    }
+
+    #[test]
+    fn a_save_s_claim_holds_however_its_write_ends_a_panic_too() {
+        let error = || opal_io::IoError::Cancelled { path: "x.opal".into() };
+        for own in [false, true] {
+            // Panicking: the file left as it was, the image's own if it was.
+            let claim = AtomicBool::new(!own);
+            let panicked = std::panic::catch_unwind(|| staked(Some(&claim), own, || panic!("an encoder went wrong")));
+            assert!(panicked.is_err());
+            assert_eq!(claim.load(Ordering::Relaxed), own, "a write that panicked, the file the image's own: {own}");
+            // Failing: likewise; written: the image's own.
+            let claim = AtomicBool::new(!own);
+            assert!(staked(Some(&claim), own, || Err(error())).is_err());
+            assert_eq!(claim.load(Ordering::Relaxed), own, "a write that failed, the file the image's own: {own}");
+            let claim = AtomicBool::new(false);
+            assert!(staked(Some(&claim), own, || Ok(())).is_ok());
+            assert!(claim.load(Ordering::Relaxed), "a file written not the image's own");
+        }
     }
 
     #[test]
