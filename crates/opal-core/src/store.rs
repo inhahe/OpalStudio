@@ -673,10 +673,11 @@ fn open_scratch() -> Result<std::fs::File, String> {
     Ok(file)
 }
 
-fn write_at(file: &std::fs::File, mut bytes: &[u8], mut offset: u64) -> std::io::Result<()> {
+fn write_at(file: &std::fs::File, bytes: &[u8], offset: u64) -> std::io::Result<()> {
     #[cfg(windows)]
     {
         use std::os::windows::fs::FileExt;
+        let (mut bytes, mut offset) = (bytes, offset);
         while !bytes.is_empty() {
             let n = file.seek_write(bytes, offset)?;
             if n == 0 {
@@ -694,10 +695,11 @@ fn write_at(file: &std::fs::File, mut bytes: &[u8], mut offset: u64) -> std::io:
     }
 }
 
-fn read_at(file: &std::fs::File, mut out: &mut [u8], mut offset: u64) -> std::io::Result<()> {
+fn read_at(file: &std::fs::File, out: &mut [u8], offset: u64) -> std::io::Result<()> {
     #[cfg(windows)]
     {
         use std::os::windows::fs::FileExt;
+        let (mut out, mut offset) = (out, offset);
         while !out.is_empty() {
             let n = file.seek_read(out, offset)?;
             if n == 0 {
