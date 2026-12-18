@@ -26,17 +26,6 @@ pub fn package_dir() -> Option<PathBuf> {
     source.join("opal").is_dir().then_some(source)
 }
 
-/// Lets this process write to the terminal it was started from (a release build has no
-/// console of its own), and so the script, which shares it.
-pub(crate) fn use_parent_console() {
-    #[cfg(windows)]
-    // SAFETY: AttachConsole has no preconditions; it fails harmlessly when there is no
-    // parent console, or one is attached already.
-    unsafe {
-        let _ = windows::Win32::System::Console::AttachConsole(windows::Win32::System::Console::ATTACH_PARENT_PROCESS);
-    }
-}
-
 /// How long an editor with no window waits for a call before it does again what is done
 /// between frames, when nothing that will be answered is under way.
 const IDLE: Duration = Duration::from_millis(50);
@@ -102,7 +91,9 @@ pub fn serve_while_hidden(server: &mut Server, st: &mut AppState, ctx: &egui::Co
 /// Runs `run`'s script headless; the process's exit code. Its Python is `--python`'s, else
 /// `OPAL_PYTHON`'s, else the preference's.
 pub fn run(run: Script) -> i32 {
-    use_parent_console();
+    // What it says, and the script's output, reach the terminal it was started from.
+    #[cfg(windows)]
+    crate::command_line::use_parent_console();
     let ctx = egui::Context::default();
     let mut st = windowless_state();
     st.repaint = ctx.clone();
@@ -170,7 +161,8 @@ pub const SERVING: &str = "serving";
 /// every client has gone; the process's exit code.
 pub fn serve(file: PathBuf) -> i32 {
     // What it says (a refusal, what a dialog would have said) reaches the script's terminal.
-    use_parent_console();
+    #[cfg(windows)]
+    crate::command_line::use_parent_console();
     let ctx = egui::Context::default();
     let mut st = windowless_state();
     st.repaint = ctx.clone();

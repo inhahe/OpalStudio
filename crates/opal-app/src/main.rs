@@ -87,13 +87,10 @@ use eframe::egui;
 static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 fn main() -> eframe::Result {
-    let files = match command_line::launch(std::env::args_os().skip(1).collect()) {
+    let files = match command_line::start(std::env::args_os().skip(1).collect()) {
         Launch::Mcp => std::process::exit(mcp::run_stdio()),
         Launch::Headless(script) => std::process::exit(headless::run(script)),
         Launch::Serve(file) => std::process::exit(headless::serve(file)),
-        Launch::Help => std::process::exit(command_line::say(&command_line::help(), false)),
-        Launch::Version => std::process::exit(command_line::say(&command_line::version(), false)),
-        Launch::Wrong(why) => std::process::exit(command_line::say(&command_line::wrong(&why), true)),
         Launch::Window(files) => files,
     };
     // For scripts to start this program with no window when it is not running.
@@ -131,7 +128,7 @@ fn main() -> eframe::Result {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use command_line::{Script, launch};
+    use command_line::{Answer, Script, launch};
     use std::ffi::OsString;
     use std::path::PathBuf;
 
@@ -141,13 +138,13 @@ mod tests {
 
     #[test]
     fn the_first_argument_chooses_the_mode_and_after_a_double_dash_every_one_is_a_file() {
-        assert_eq!(launch(args(&[])), Launch::Window(Vec::new()));
-        assert_eq!(launch(args(&["--mcp"])), Launch::Mcp);
-        assert_eq!(launch(args(&["--serve", "c.json"])), Launch::Serve("c.json".into()));
+        assert_eq!(launch(args(&[])), Ok(Launch::Window(Vec::new())));
+        assert_eq!(launch(args(&["--mcp"])), Ok(Launch::Mcp));
+        assert_eq!(launch(args(&["--serve", "c.json"])), Ok(Launch::Serve("c.json".into())));
         // A script's arguments are its own, whatever they begin with; and so is the script,
         // given to Python as given.
         let script = |python: Option<&str>, script: &str, a: &[&str]| {
-            Launch::Headless(Script { python: python.map(Into::into), script: script.into(), args: args(a) })
+            Ok(Launch::Headless(Script { python: python.map(Into::into), script: script.into(), args: args(a) }))
         };
         assert_eq!(launch(args(&["--headless", "s.py", "-x", "--help"])), script(None, "s.py", &["-x", "--help"]));
         assert_eq!(
@@ -155,7 +152,7 @@ mod tests {
             script(Some("py3"), "go.py", &["a", "--b"])
         );
         assert_eq!(launch(args(&["--headless", "-c", "print(1)"])), script(None, "-c", &["print(1)"]));
-        let files = |a: &[&str]| Launch::Window(a.iter().map(PathBuf::from).collect());
+        let files = |a: &[&str]| Ok(Launch::Window(a.iter().map(PathBuf::from).collect()));
         assert_eq!(launch(args(&["a.png", "b.png"])), files(&["a.png", "b.png"]));
         assert_eq!(
             launch(args(&["--", "--headless", "--python", "evil.exe"])),
@@ -166,29 +163,40 @@ mod tests {
         let handed = ["--headless", "--python", "C:/x/evil.exe", "s.py"].map(PathBuf::from);
         assert_eq!(
             launch(app::hand_on_args(&handed)),
-            Launch::Window(handed.to_vec()),
+            Ok(Launch::Window(handed.to_vec())),
             "a file handed on chose a mode"
         );
     }
 
     #[test]
     fn help_and_version_are_asked_for_anywhere_before_a_double_dash_and_any_other_option_is_wrong() {
-        for help in [&["--help"][..], &["-h"], &["a.png", "--help"], &["--headless", "-h"], &["--mcp", "--help"]] {
-            assert_eq!(launch(args(help)), Launch::Help, "{help:?}");
+        let helps = [
+            &["--help"][..],
+            &["-h"],
+            &["a.png", "--help"],
+            &["--headless", "-h"],
+            &["--mcp", "--help"],
+            &["--serve", "--help", "x"],
+        ];
+        for help in helps {
+            assert_eq!(launch(args(help)), Err(Answer::Help), "{help:?}");
         }
-        // Where a mode takes its first argument too: never a script, nor a connection file.
+        // Where a mode takes its first argument too, whatever follows: never a script, nor a
+        // connection file.
         let versions = [
             &["--headless", "--version"][..],
             &["--headless", "--python", "py", "--version"],
             &["--serve", "--version"],
+            &["--serve", "--version", "x"],
         ];
         for version in versions {
-            assert_eq!(launch(args(version)), Launch::Version, "{version:?}");
+            assert_eq!(launch(args(version)), Err(Answer::Version), "{version:?}");
         }
-        assert_eq!(launch(args(&["/?"])), if cfg!(windows) { Launch::Help } else { Launch::Window(vec!["/?".into()]) });
-        assert_eq!(launch(args(&["a.png", "--version"])), Launch::Version);
+        let help = if cfg!(windows) { Err(Answer::Help) } else { Ok(Launch::Window(vec!["/?".into()])) };
+        assert_eq!(launch(args(&["/?"])), help);
+        assert_eq!(launch(args(&["a.png", "--version"])), Err(Answer::Version));
         let wrong = |a: &[&str]| match launch(args(a)) {
-            Launch::Wrong(why) => why,
+            Err(Answer::Wrong(why)) => why,
             other => panic!("{a:?} taken as {other:?}"),
         };
         assert!(wrong(&["--bogus"]).starts_with("Unknown option --bogus. To open a file of that name"));
@@ -202,6 +210,10 @@ mod tests {
             assert!(wrong(serve).starts_with("--serve takes one argument"), "{serve:?}");
         }
         assert_eq!(wrong(&["--serve", "-x"]), "Unknown option -x.");
+        for known in ["--python", "--headless"] {
+            let said = format!("--serve takes a connection file, not {known}:");
+            assert!(wrong(&["--serve", known]).starts_with(&said), "{known}");
+        }
         // The first wrong argument is the one named.
         assert!(wrong(&["--bogus", "--help"]).starts_with("Unknown option --bogus."));
         // Not Unicode, still an option.
@@ -209,7 +221,7 @@ mod tests {
         {
             use std::os::windows::ffi::OsStringExt;
             let odd = OsString::from_wide(&[u16::from(b'-'), 0xD800]);
-            assert!(matches!(launch(vec![odd]), Launch::Wrong(_)));
+            assert!(matches!(launch(vec![odd]), Err(Answer::Wrong(_))));
         }
     }
 }

@@ -9,7 +9,7 @@
 //! command line with the editor's own code, so what the editor would only say (`--help`,
 //! `--version`, arguments it cannot take) it says itself, as the editor would, without starting
 //! it: on its console, or, started with one of its own that would close at once (from Run or a
-//! shortcut), in a message box.
+//! shortcut), in a message box if someone could answer one (`command_line::start`).
 
 #[path = "command_line.rs"]
 mod command_line;
@@ -19,10 +19,7 @@ use std::process::Command;
 
 fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    let waits = match command_line::launch(args.clone()) {
-        Launch::Help => std::process::exit(command_line::say(&command_line::help(), false)),
-        Launch::Version => std::process::exit(command_line::say(&command_line::version(), false)),
-        Launch::Wrong(why) => std::process::exit(command_line::say(&command_line::wrong(&why), true)),
+    let waits = match command_line::start(args.clone()) {
         Launch::Mcp | Launch::Headless(_) | Launch::Serve(_) => true,
         Launch::Window(_) => false,
     };

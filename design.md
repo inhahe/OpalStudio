@@ -2104,15 +2104,19 @@ the selection itself (see *Transform Selection*).
   console launcher shares, see *Scripting*); the window's arguments are files, but for an
   option (an argument beginning with `-`, or `/?` on Windows): `--help` (`-h`, `/?`) prints
   the usage, every mode and option a line each (`command_line::help`), and `--version`
-  `Opal Studio <version>`, wherever they are (and where a mode takes its first argument:
-  `--headless --version` is never Python's, `--serve --version` never a connection file),
-  and the program ends with exit code 0; any other (a mode's anywhere but first, `--python`
-  without `--headless`, or one it does not know) is refused, naming it, saying how to open a
-  file of that name, and pointing to `--help`, with exit code 2, rather than opened as a
-  file. The modes' own arguments are checked there too, and refused alike: `--mcp` takes
-  none, `--headless` a script (given to Python as given, `-c` and `-` too) after an optional
-  `--python PATH`, `--serve` one connection file (`command_line::Script`). After a `--`
-  every argument is a file, whatever it begins with.
+  `Opal Studio <version>`, wherever they are (and where a mode takes its first argument,
+  whatever follows: `--headless --version` is never Python's, `--serve --version` never a
+  connection file), and the program ends with exit code 0; any other (a mode's anywhere but
+  first, `--python` without `--headless`, or one it does not know) is refused, naming it,
+  saying how to open a file of that name, and pointing to `--help`, with exit code 2, rather
+  than opened as a file. The modes' own arguments are checked there too, and refused alike:
+  `--mcp` takes none, `--headless` a script (given to Python as given, `-c` and `-` too)
+  after an optional `--python PATH` (`command_line::Script`), `--serve` one connection file,
+  which is not an option (`command_line::serve`: one it knows is named as such, `--serve
+  takes a connection file, not --python`, any other as unknown). What the arguments only ask
+  to be told (`command_line::Answer`: the help, the version, what is wrong) both binaries
+  say through `command_line::start` (see *Scripting*). After a `--` every argument is a
+  file, whatever it begins with.
 - **One history state:** the whole session in the box, from paste to commit, is one entry
   ("Paste" or "Transform"). Cancel leaves the document as it was.
 - **The clipboard:** PNG first (keeping 16-bit color and transparency), then the other
@@ -3590,14 +3594,24 @@ server. Both rest on one language-neutral API.
   with their exit code. It reads the command line with the editor's own code
   (`command_line.rs`, a module of both binaries), so `--help`, `--version` and arguments the
   editor would refuse it answers itself, as the editor would, without starting it. Both say
-  them (`command_line::say`) where their output (or errors) go if someone will see them
-  there: a file or a pipe, or a console another process shares (`GetConsoleProcessList`),
-  which outlives them. The editor, a windowed program with no console, is first attached to
-  that of the program that started it, if it has one (`AttachConsole`; a command prompt
-  does not wait for a windowed program, so its prompt is back before the text). Else, in a
-  message box: the editor started from Explorer, a shortcut or Run, or the launcher started
-  so (Run finds the `.com` first too), whose console, made for it alone, would close with
-  the text unread.
+  them (`command_line::start`, the one place either binary does) where their output (or
+  errors) go if someone will see them there, or whoever started them chose where that is
+  (`written`): a file or a pipe, a console another process shares (`GetConsoleProcessList`),
+  which outlives them, or one made with no window (`GetConsoleWindow`: a program starting
+  them so wants none). The editor, a windowed program with no console, is first attached to
+  that of the program that started it, if it has one (`command_line::use_parent_console`,
+  which `--headless` and `--serve` use too; a command prompt does not wait for a windowed
+  program, so its prompt is back before the text). Else, in a message box: the editor
+  started from Explorer, a shortcut or Run, or the launcher started so (Run finds the `.com`
+  first too), whose console, made for it alone, would close with the text unread. But only
+  if someone could answer it (`someone_to_answer`): never on a window station the user does
+  not see (`WSF_VISIBLE` unset: a service's, a task run whether the user is logged on or
+  not, where the box would wait for ever), nor when started hidden (`SW_HIDE`); and never
+  after a mode (`--headless`, `--serve`, `--mcp`), whose arguments are a program's, which
+  wants an exit code and its standard error. Then it goes to their output all the same,
+  which may be nowhere, and they end at once. (A program started on the user's own desktop
+  with nothing redirected, by a task run only while the user is logged on, say, still shows
+  the box, which waits for the user.)
 - **In the editor:** a Run Script command, a console panel showing output and errors, and a
   preference for which Python interpreter to use. A script's changes are grouped into one
   history state, so one undo takes back a whole script run. *Built:* all of it. Run Script

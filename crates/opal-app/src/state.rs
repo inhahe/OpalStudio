@@ -1650,9 +1650,8 @@ impl AppState {
             let replace = !new && after.is_none_or(|a| a.load(Ordering::Relaxed));
             let keep = tree.as_ref().map_or(native::KeepHistory::No, native::KeepHistory::Yes);
             let how = if replace { opal_io::Replace::Yes } else { opal_io::Replace::No };
-            let saved = staked(claim.as_deref(), replace, || {
-                native::save_keeping(&doc, &ids, &pinned, keep, &path, how, p)
-            });
+            let saved =
+                staked(claim.as_deref(), replace, || native::save_keeping(&doc, &ids, &pinned, keep, &path, how, p));
             saved.map_err(|e| match e {
                 opal_io::IoError::Exists { .. } => format!(
                     "\"{}\" was made in \"{}\" by something else while it was being saved; it was left as it was.",

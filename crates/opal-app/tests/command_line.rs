@@ -51,7 +51,8 @@ const PROGRAMS: [&str; 2] = [env!("CARGO_BIN_EXE_opal-studio"), env!("CARGO_BIN_
 #[test]
 fn help_lists_every_mode_and_option_and_ends() {
     let version = format!("Opal Studio {}", env!("CARGO_PKG_VERSION"));
-    let mut asks: Vec<&[&str]> = vec![&["--help"], &["-h"], &["a.png", "--help"], &["--headless", "--help"]];
+    let mut asks: Vec<&[&str]> =
+        vec![&["--help"], &["-h"], &["a.png", "--help"], &["--headless", "--help"], &["--serve", "--help", "x"]];
     if cfg!(windows) {
         asks.push(&["/?"]);
     }
@@ -85,9 +86,13 @@ fn version_says_which_and_ends() {
     for program in PROGRAMS {
         // Where a mode takes its first argument too: never Python's version, nor a connection
         // file named so.
-        for args in
-            [&["--version"][..], &["a.png", "--version"], &["--headless", "--version"], &["--serve", "--version"]]
-        {
+        for args in [
+            &["--version"][..],
+            &["a.png", "--version"],
+            &["--headless", "--version"],
+            &["--serve", "--version"],
+            &["--serve", "--version", "x"],
+        ] {
             let (code, out, err) = run(program, args);
             assert_eq!((code, out.trim_end()), (Some(0), version.as_str()), "{program} {args:?}: {err}");
             assert!(err.is_empty(), "{program} {args:?}: {err}");
@@ -109,6 +114,7 @@ fn an_option_it_does_not_take_is_refused_rather_than_opened() {
             (&["--headless", "--python"][..], "--python needs the Python to run the script with"),
             (&["--serve"][..], "--serve takes one argument, the connection file"),
             (&["--serve", "-x"][..], "Unknown option -x."),
+            (&["--serve", "--python"][..], "--serve takes a connection file, not --python"),
         ] {
             let (code, out, err) = run(program, args);
             assert_eq!(code, Some(2), "{program} {args:?}: {out}{err}");

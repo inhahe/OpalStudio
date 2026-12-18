@@ -374,7 +374,10 @@ cargo test --workspace                     # all tests, interface tests included
   not take is refused, naming it (exit code 2), rather than opened as a file: a file whose
   name begins with `-` goes after `--` (`opal-studio -- -draft.png`). Run from a command
   prompt as `opal-studio`, they print there; started with no console at all (from Run, or
-  a shortcut), it shows them in a message box.
+  a shortcut), it shows them in a message box. It never shows one where nobody could answer
+  it (run by a service, a task set to run whether you are logged on or not, or a program
+  that starts it hidden), nor after `--headless`, `--serve` or `--mcp`: those end at once,
+  with their exit code.
 - **AI assistants.** `opal-studio --mcp` is an MCP server for assistants whose clients
   launch their servers, its tools the same commands and queries, the image coming back as
   an image so the assistant sees what it is doing. For Claude Code, for example:
